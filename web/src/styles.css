@@ -5122,6 +5122,17 @@ button {
   align-self: center;
 }
 
+/* A hairline between the "look at the session" buttons (outline, status) and
+   the action buttons (search, new session) — the two groups do different
+   things and the row is too narrow for a label to say so. */
+.tab-tools-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--border);
+  flex: 0 0 auto;
+}
+
 .tab-tool-btn {
   display: inline-flex;
   align-items: center;
@@ -5252,7 +5263,7 @@ button {
   top: 40px;
   right: 8px;
   width: min(320px, calc(100cqw - 24px));
-  max-height: min(60vh, 420px);
+  max-height: min(72vh, 540px);
   display: flex;
   flex-direction: column;
   background: var(--bg-elevated);
@@ -5266,30 +5277,74 @@ button {
 .status-panel-body {
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 2px 4px;
+  padding: 2px 0;
 }
 
 .panel-section {
-  padding: 6px 8px;
   min-width: 0;
 }
 .panel-section + .panel-section {
   border-top: 1px solid var(--border);
 }
-.panel-section-title {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--text-secondary);
-  margin-bottom: 4px;
-}
-
-.panel-row {
+/* The header IS the toggle: the whole row is the click target. */
+.panel-section-head {
   display: flex;
   align-items: center;
   gap: 6px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: inherit;
+  text-align: left;
+}
+.panel-section-head:hover {
+  background: var(--bg-subtle);
+}
+.panel-section-title {
+  flex: 1 1 auto;
   min-width: 0;
-  padding: 2px 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+}
+/* A quiet count next to the title — a collapsed section still says something. */
+.panel-section-count {
+  flex: 0 0 auto;
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.panel-section-chevron {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  color: var(--text-secondary);
+  opacity: 0.65;
+}
+/* Content sits indented under its header, so the eye can group it. */
+.panel-section-body {
+  padding: 0 10px 8px 10px;
+  min-width: 0;
+}
+
+/* Key/value line inside the status panel. Named panel-field, NOT panel-row:
+   the manage page owns a card-style .panel-row (styles.css:1387) and the two
+   used to bleed borders into this panel. */
+.panel-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 2.5px 0;
   font-size: 12.5px;
   color: var(--text);
 }
@@ -5310,11 +5365,25 @@ button {
   flex: 1 1 auto;
   min-width: 0;
 }
+/* The run state is the headline of the panel — it gets a soft pill so the
+   eye lands on it first, not on the key/value rows below. */
+.panel-run-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  background: var(--bg-subtle);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
 .panel-note {
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--text-secondary);
-  padding: 2px 0;
+  padding: 3px 0;
 }
 .panel-ext-key {
   flex: 0 0 auto;
@@ -5336,36 +5405,34 @@ button {
   white-space: nowrap;
 }
 
+/* State badge — a soft pill, no hard border: it marks a state, it is not a
+   button, and the outline made the panel look busy. */
 .panel-badge {
   flex: 0 0 auto;
   font-size: 10.5px;
   line-height: 1;
   padding: 3px 7px;
   border-radius: 999px;
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   color: var(--text-secondary);
   background: var(--bg-subtle);
   white-space: nowrap;
 }
 .panel-badge.job-running {
   color: var(--accent-text);
-  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .panel-badge.job-waiting {
   color: var(--warning);
-  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
 }
 .panel-badge.job-done {
   color: var(--success);
-  border-color: color-mix(in srgb, var(--success) 45%, transparent);
-  background: color-mix(in srgb, var(--success) 12%, transparent);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
 }
 .panel-badge.job-failed {
   color: var(--danger);
-  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
 }
 
 .panel-job {
@@ -5446,21 +5513,22 @@ button {
   color: var(--text-secondary);
 }
 /* US3-1: the in-progress row is the highlight, same treatment as the
-   outline's current entry. */
+   outline's current entry — a soft tint, not a solid block. */
 .panel-todo-item.todo-active {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
 }
 
 .panel-row-btn {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
   min-width: 0;
   border: none;
   background: transparent;
   text-align: left;
   padding: 4px 6px;
+  margin: 1px 0;
   border-radius: var(--r-sm);
   cursor: pointer;
   color: var(--text);
@@ -5481,6 +5549,15 @@ button {
   font-size: 11px;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+/* The output row's "Edited / New-rewrite" tag is an aside, not a state — it
+   stays flat (no pill) so the file path keeps the eye. */
+.panel-row-btn .panel-badge {
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
 }
 
 /* In-session search bar (US2) ----------------------------------------------- */

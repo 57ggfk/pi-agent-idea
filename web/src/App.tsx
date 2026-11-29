@@ -153,20 +153,11 @@ export default function App() {
                     <span className="btn-lbl">{t("chat.outline.shortLabel")}</span>
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  className="tab-tool-btn"
-                  data-testid="search-btn"
-                  aria-label={t("chat.search.label")}
-                  {...tip(t("chat.search.label"))}
-                  onClick={() => toggleSearch()}
-                >
-                  <Icon name="search" className="ic-sm" />
-                  <span className="btn-lbl">{t("chat.search.shortLabel")}</span>
-                </button>
                 {/* Status panel (specs/20261128-092912-status-panel FR-001):
                     always present — an empty session still has a run status to
-                    show — and deliberately badge-less (D-1 拍板). */}
+                    show — and deliberately badge-less (D-1 拍板). It sits right
+                    of the outline button: both are "look at the session"
+                    views, so they read as one group. */}
                 <button
                   type="button"
                   className="tab-tool-btn"
@@ -177,6 +168,18 @@ export default function App() {
                 >
                   <Icon name="gauge" className="ic-sm" />
                   <span className="btn-lbl">{t("chat.statusPanel.shortLabel")}</span>
+                </button>
+                <span className="tab-tools-sep" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="tab-tool-btn"
+                  data-testid="search-btn"
+                  aria-label={t("chat.search.label")}
+                  {...tip(t("chat.search.label"))}
+                  onClick={() => toggleSearch()}
+                >
+                  <Icon name="search" className="ic-sm" />
+                  <span className="btn-lbl">{t("chat.search.shortLabel")}</span>
                 </button>
                 <button
                   type="button"

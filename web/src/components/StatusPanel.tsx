@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { usePiStore } from "../store/store";
 import { useT } from "../i18n/useT";
 import { formatTokens } from "../store/types";
@@ -110,6 +110,55 @@ const SUBAGENT_STATUS_KEYS: Record<string, keyof Dict> = {
 
 /** Stable empty list — see the subagentRuns selector below. */
 const EMPTY_RUNS: SubagentRun[] = [];
+
+/**
+ * One collapsible section (accordion). The header is the whole click target:
+ * title on the left, a chevron on the right that turns down when open. The
+ * default is open — the panel's job is to answer "what is happening" at a
+ * glance, and a hidden section would hide the answer.
+ *
+ * `count` renders a quiet number next to the title (how many jobs, how many
+ * pending items) so a collapsed section still says something useful.
+ */
+function PanelSection({
+  title,
+  count,
+  children,
+  testId,
+}: {
+  title: string;
+  count?: number;
+  children: ReactNode;
+  testId: string;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const bodyId = `${testId}-body`;
+  return (
+    <section className="panel-section" data-testid={testId}>
+      <button
+        type="button"
+        className="panel-section-head"
+        data-testid={`${testId}-head`}
+        aria-expanded={expanded}
+        aria-controls={bodyId}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span className="panel-section-title">{title}</span>
+        {count != null && count > 0 ? (
+          <span className="panel-section-count" data-testid={`${testId}-section-count`}>
+            {count}
+          </span>
+        ) : null}
+        <Icon name={expanded ? "chev-down" : "chev-right"} className="panel-section-chevron" />
+      </button>
+      {expanded ? (
+        <div className="panel-section-body" id={bodyId} data-testid={`${testId}-content`}>
+          {children}
+        </div>
+      ) : null}
+    </section>
+  );
+}
 
 /**
  * One background-job row (FR-011): job name + four-state badge + chain step
@@ -236,22 +285,21 @@ export default function StatusPanel() {
       </div>
       <div className="status-panel-body" data-testid="status-panel-body">
         {/* -- run status: always present (its four states carry the empty case) -- */}
-        <section className="panel-section" data-testid="panel-run">
-          <div className="panel-section-title">{t("panel.section.run")}</div>
-          <div className="panel-row">
+        <PanelSection title={t("panel.section.run")} testId="panel-run">
+          <div className="panel-run-line">
             <span className={`status-dot ${piStatus} ${isStreaming ? "busy" : ""}`} />
             <span className="panel-run-state" data-testid="panel-run-state">
               {t(RUN_STATE_LABEL_KEYS[runState])}
             </span>
           </div>
           {model ? (
-            <div className="panel-row" data-testid="panel-run-model">
+            <div className="panel-field" data-testid="panel-run-model">
               <span className="panel-row-key">{t("panel.run.model")}</span>
               <span className="panel-row-val">{model.name ?? model.id}</span>
             </div>
           ) : null}
           {percent != null ? (
-            <div className="panel-row" data-testid="panel-run-ctx">
+            <div className="panel-field" data-testid="panel-run-ctx">
               <span className="panel-row-key">{t("panel.run.context")}</span>
               {/* The row already labels this "上下文" — the value must not
                   repeat the word (status.ctx carries its own prefix for the
@@ -263,7 +311,7 @@ export default function StatusPanel() {
             </div>
           ) : null}
           {cost != null ? (
-            <div className="panel-row" data-testid="panel-run-cost">
+            <div className="panel-field" data-testid="panel-run-cost">
               <span className="panel-row-key">{t("panel.run.cost")}</span>
               <span className="panel-row-val">${cost.toFixed(4)}</span>
             </div>
@@ -275,19 +323,22 @@ export default function StatusPanel() {
             </div>
           ) : null}
           {extensionStatuses.map((entry) => (
-            <div className="panel-row" key={entry.statusKey} data-testid="panel-ext-status">
+            <div className="panel-field" key={entry.statusKey} data-testid="panel-ext-status">
               <span className="panel-ext-key">{entry.statusKey}</span>
               <span className="panel-ext-text">{entry.text}</span>
             </div>
           ))}
-        </section>
+        </PanelSection>
 
         {/* -- background jobs: hidden until pi-subagents registers its widget
                (channel A, probe-036 §4); installed-but-empty shows the empty
                state instead of hiding (US5-3 / plan U3). -- */}
         {subagentAsync.seen ? (
-          <section className="panel-section" data-testid="panel-jobs">
-            <div className="panel-section-title">{t("panel.section.jobs")}</div>
+          <PanelSection
+            title={t("panel.section.jobs")}
+            count={subagentAsync.snapshot?.runs.length}
+            testId="panel-jobs"
+          >
             {subagentAsync.snapshot === null ? (
               <div className="panel-note" data-testid="panel-jobs-empty">
                 {t("panel.jobs.empty")}
@@ -302,7 +353,7 @@ export default function StatusPanel() {
                 ) : null}
               </>
             )}
-          </section>
+          </PanelSection>
         ) : null}
 
         {/* -- sub-agents: the individual runs, recovered from the transcript
@@ -310,8 +361,11 @@ export default function StatusPanel() {
                jobs section answers "what is running right now", this one
                answers "what sub-agents did this session use". -- */}
         {subagentRuns.length > 0 ? (
-          <section className="panel-section" data-testid="panel-subagents">
-            <div className="panel-section-title">{t("panel.section.subagents")}</div>
+          <PanelSection
+            title={t("panel.section.subagents")}
+            count={subagentRuns.length}
+            testId="panel-subagents"
+          >
             {subagentRuns.map((run, i) => (
               <div
                 key={run.runId || `${run.agent}-${i}`}
@@ -328,13 +382,16 @@ export default function StatusPanel() {
                 </span>
               </div>
             ))}
-          </section>
+          </PanelSection>
         ) : null}
 
         {/* -- checklist: hidden with no todo snapshot at all (FR-012) -- */}
         {todos !== null ? (
-          <section className="panel-section" data-testid="panel-todo">
-            <div className="panel-section-title">{t("panel.section.todo")}</div>
+          <PanelSection
+            title={t("panel.section.todo")}
+            count={todos.length}
+            testId="panel-todo"
+          >
             {[...activeTodos, ...restTodos].map((item, i) => (
               <div
                 key={`${item.text}-${i}`}
@@ -348,13 +405,16 @@ export default function StatusPanel() {
                 <span className="panel-todo-text">{item.text}</span>
               </div>
             ))}
-          </section>
+          </PanelSection>
         ) : null}
 
         {/* -- pending: mirrors `approvals`; hidden when nothing is waiting -- */}
         {approvals.length > 0 ? (
-          <section className="panel-section" data-testid="panel-pending">
-            <div className="panel-section-title">{t("panel.section.pending")}</div>
+          <PanelSection
+            title={t("panel.section.pending")}
+            count={approvals.length}
+            testId="panel-pending"
+          >
             <div className="panel-note" data-testid="panel-pending-count">
               {t("panel.pending.count", { n: approvals.length })}
             </div>
@@ -372,12 +432,15 @@ export default function StatusPanel() {
                 <span className="panel-item-text">{a.title || a.message}</span>
               </button>
             ))}
-          </section>
+          </PanelSection>
         ) : null}
 
         {/* -- output: always present; empty state is specced, not a blank (US4-4) -- */}
-        <section className="panel-section" data-testid="panel-output">
-          <div className="panel-section-title">{t("panel.section.output")}</div>
+        <PanelSection
+          title={t("panel.section.output")}
+          count={outputs.length}
+          testId="panel-output"
+        >
           {outputs.length === 0 ? (
             <div className="panel-note" data-testid="panel-output-empty">
               {t("panel.output.empty")}
@@ -408,7 +471,7 @@ export default function StatusPanel() {
               </button>
             ))
           )}
-        </section>
+        </PanelSection>
       </div>
     </div>
   );

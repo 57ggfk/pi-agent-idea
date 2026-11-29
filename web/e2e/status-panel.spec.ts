@@ -182,22 +182,22 @@ test("US3: checklist renders the Cursor tri-state with active first and highligh
   await openPanel(page);
 
   const items = page.getByTestId("panel-todo-item");
-  await expect(items).toHaveCount(5); // 2 ✓ 1 ◌ 2 ○
+  await expect(items).toHaveCount(8); // 2 ✓ 1 ◌ 5 ○
   // Active item is pinned to the top, dashed-circle glyph, highlighted.
   const first = items.nth(0);
   await expect(first).toHaveClass(/todo-active/);
   await expect(first).toContainText("Wire the telemetry hook");
   await expect(first.locator(".panel-todo-glyph")).toHaveText("◌");
   // The snapshot order holds behind the pinned active item: the two done
-  // first, then the two pending (2✓ 2○).
+  // first, then the pending ones (2✓ 5○).
   await expect(items.nth(1).locator(".panel-todo-glyph")).toHaveText("✓");
   await expect(items.nth(1)).toContainText("Ship the login flow");
   await expect(items.nth(2).locator(".panel-todo-glyph")).toHaveText("✓");
   await expect(items.nth(3).locator(".panel-todo-glyph")).toHaveText("○");
   await expect(items.nth(4).locator(".panel-todo-glyph")).toHaveText("○");
-  // Class-driven tri-state is countable: exactly 2 done, 2 pending, 1 active.
+  // Class-driven tri-state is countable: exactly 2 done, 5 pending, 1 active.
   await expect(page.locator('[data-testid="panel-todo-item"].todo-done')).toHaveCount(2);
-  await expect(page.locator('[data-testid="panel-todo-item"].todo-pending')).toHaveCount(2);
+  await expect(page.locator('[data-testid="panel-todo-item"].todo-pending')).toHaveCount(5);
 });
 
 test("US4: output dedupes 3 paths (one edited twice), badges kinds, click opens the IDE diff (FR-006)", async ({ page }) => {
@@ -388,15 +388,20 @@ test("FR-010/plan U6: in a short viewport the panel caps at max-height and scrol
   const ar = await page.locator(".app").boundingBox();
   expect(pr).not.toBeNull();
   expect(ar).not.toBeNull();
-  // max-height: min(60vh, 420px) = 360px at 600 — the panel bottom must stay
-  // inside the app, and the content scrolls within the panel body.
-  expect(pr!.height).toBeLessThanOrEqual(360.5);
+  // The panel is capped so it cannot grow past the viewport: assert the
+  // property (capped + inside the app), not the exact pixel value — the cap
+  // is a style knob and a hard-coded number here broke on every retune.
+  const cap = await panel.evaluate((el) => getComputedStyle(el).maxHeight);
+  expect(cap).not.toBe("none");
+  expect(pr!.height).toBeLessThanOrEqual(ar!.height + 0.5);
   expect(pr!.y + pr!.height).toBeLessThanOrEqual(ar!.y + ar!.height + 0.5);
   const body = page.getByTestId("status-panel-body");
   const overflow = await body.evaluate((el) => ({
     scroll: el.scrollHeight,
     client: el.clientHeight,
   }));
+  // The checklist is long enough to overflow the capped panel, so the body
+  // scrolls INSIDE the panel — the window itself never grows a scrollbar.
   expect(overflow.scroll).toBeGreaterThan(overflow.client); // internal scroll engaged
   // The window itself gains no scrollbars from the panel.
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
@@ -419,4 +424,41 @@ test("FR-009: the panel chrome translates — switching to Chinese relabels sect
   await expect(page.getByTestId("status-panel")).toContainText("产出");
   const cjk = await page.getByTestId("status-panel").evaluate((el) => /[\u4e00-\u9fa5]/.test(el.textContent ?? ""));
   expect(cjk).toBe(true);
+});
+
+test("the sections are accordions: open by default, and the header toggles them", async ({ page }) => {
+  await sendAndWait(page, "accordion probe");
+  await openPanel(page);
+
+  // Open by default — the panel answers "what is happening" at a glance.
+  const outputHead = page.getByTestId("panel-output-head");
+  await expect(outputHead).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("panel-output-content")).toBeVisible();
+
+  // The header is the toggle: clicking it collapses the body.
+  await outputHead.click();
+  await expect(outputHead).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("panel-output-content")).toHaveCount(0);
+
+  // And clicking again brings it back.
+  await outputHead.click();
+  await expect(outputHead).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("panel-output-content")).toBeVisible();
+});
+
+test("the status button sits next to the outline button (both are session views)", async ({ page }) => {
+  await sendAndWait(page, "button order probe");
+  await expect(page.getByTestId("status-panel-btn")).toBeVisible();
+
+  // The status button belongs to the outline group — it comes right after the
+  // outline button, before the search button.
+  const order = await page.evaluate(() => {
+    const tools = document.querySelector(".tab-tools");
+    if (!tools) return null;
+    return [...tools.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
+  });
+  expect(order).not.toBeNull();
+  const o = order as string[];
+  expect(o.indexOf("status-panel-btn")).toBe(o.indexOf("outline-btn") + 1);
+  expect(o.indexOf("search-btn")).toBeGreaterThan(o.indexOf("status-panel-btn"));
 });

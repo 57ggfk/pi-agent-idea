@@ -2739,6 +2739,9 @@ export class MockBridge implements Bridge {
           { label: "Wire the telemetry hook", state: "active" },
           { label: "Cut the 0.6.0 release notes", state: "pending" },
           { label: "Update the demo video", state: "pending" },
+          { label: "Migrate the saved transcripts", state: "pending" },
+          { label: "Add the retry backoff", state: "pending" },
+          { label: "Review the plugin compatibility matrix", state: "pending" },
         ],
       };
       await sleep(30);
