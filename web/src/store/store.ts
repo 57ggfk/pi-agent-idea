@@ -219,7 +219,12 @@ function toPendingRefs(files: unknown): PendingRef[] {
  */
 function skillErrorText(error: unknown): string {
   const text = errorText(error).trim();
-  return truncate(maskSecrets(text.length > 0 ? text : "unknown error"));
+  // errorText() stringifies whatever it does not recognise, so a missing
+  // reason arrives as the literal "undefined" — that must never reach the
+  // menu's detail line. Plain English on purpose: the skill path keeps its
+  // status local, and the feature's key list (FR-12) has no key for it.
+  const reason = text.length > 0 && text !== "undefined" ? text : "the skill list could not be loaded";
+  return truncate(maskSecrets(reason));
 }
 
 export interface PendingPrompt {

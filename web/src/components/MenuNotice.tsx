@@ -4,7 +4,9 @@ import type { TFunction } from "i18next";
  * i18n key of the "+" menu's empty line for a section that has no entries yet.
  *
  * The key travels as a constant because the plan fixes the key list (FR-12):
- * a caller may not invent a key name at the call site.
+ * a caller may not invent a key name at the call site. It is exported so the
+ * next phase — the plus-menu component — can hold the one allowed empty-state
+ * key in a typed constant instead of writing the string again.
  */
 export const PLUS_NOTICE_NO_COMMANDS_KEY = "plus.state.noCommands";
 

@@ -114,6 +114,20 @@ describe("skill list (the plus menu's skill section)", () => {
     expect(state.skillsError).toContain("bridge is gone");
   });
 
+  it("a refusal without a reason still says something", async () => {
+    // errorText() stringifies what it does not recognise, so a missing reason
+    // arrives as the literal "undefined" — that must not reach the menu.
+    h.state.methods.set("manage.skillsList", () => ({ ok: false }));
+
+    await usePiStore.getState().loadSkills();
+
+    const state = usePiStore.getState();
+    expect(state.skillsStatus).toBe("failed");
+    expect(state.skillsError).not.toBe("undefined");
+    expect(state.skillsError).not.toBe("");
+    expect(state.skillsError).toContain("skill list");
+  });
+
   it("a later success clears the earlier failure", async () => {
     h.state.methods.set("manage.skillsList", () => ({ ok: false, error: "pi exploded" }));
     await usePiStore.getState().loadSkills();
@@ -128,7 +142,20 @@ describe("skill list (the plus menu's skill section)", () => {
   });
 
   it("the skill list is never asked for before the menu opens", async () => {
-    // init() ran in beforeEach — the list must not be part of the startup read.
+    // The startup read has to be watched where it really happens. init() is a
+    // one-shot (the store's initStarted guard), so the beforeEach call is a
+    // no-op for every test but the first — asserting on the log it left
+    // behind would prove nothing. A fresh module instance performs a real
+    // startup read, and the bridge log below is then what init() asked for.
+    vi.resetModules();
+    const { usePiStore: fresh } = await import("./store");
+    h.state.calls.length = 0;
+
+    await fresh.getState().init();
+
+    // The list must not be part of the startup read: a project can carry
+    // hundreds of skills, and preloading them would slow every boot down for
+    // a menu nobody opened yet.
     expect(h.state.calls.map((c) => c.method)).not.toContain("manage.skillsList");
   });
 
