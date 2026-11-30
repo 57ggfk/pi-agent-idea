@@ -117,11 +117,56 @@ in-flight 期间到达的刷新等读完后补一次。落到 FR-011 实现上�
 1. **五个 `subagent:*` 事件在有真实后台作业时是否出现在 stdout 未线测**（空闲会话无作业，
    本探针未触发真实模型调用）。静态证据（pi.events 进程内 + rpc-mode 无转发路径）预期**不会**上线；
    FR-011 按通道 A 实现，若后续真机发现事件也上线则作为补充。
+   → **2026-11-30 复核结论见 tasks T9.3**（真实后台作业期间抓 stdout）。
 2. 通道 A **有作业时**的 widgetLines 快照实例、通道 B **成功变体**（含 status/details/messages）、
-   `details.progress[]` / `details.results[]` / `details.runs[]` 的**完整字段清单**——都需要真实
+   `details.progress[]` / `details.results[]` 的**完整字段清单**——都需要真实
    子代理作业（模型调用），本探针没有触发（避免烧 API 配额）。字段结构以第 5 节 .d.ts 为准。
+   （`details.runs[]` 已于 2026-11-30 线上实测，见 §9.1。）
 3. 探针以 `node` 直连 cli.js，等价于 PiLocator 的 node-script 分支；未走 `where pi` 的 `.cmd` shim
    路径（同一入口脚本）。cwd 是临时目录，非项目 basePath。
 4. 插件启动参数中的 `--extension`×3（approval / model-reload / ide-env）未带——对 subagents 面板
    无影响的插件自有扩展。
 5. 每次探针在 `~/.pi/agent/sessions/` 留一个新会话文件（pi 正常行为，与插件每次开会话一致）。
+
+## 9. 2026-11-30 真机复核（通道 D 重放路径 + 探针踩坑）
+
+### 9.1 `get_messages` **会**回吐 `custom:subagent-notify`（解除 T4.3 降级）
+
+pi 内部链路（源码面）：
+
+- `rpc-mode.js:545` `case "get_messages": return success(id, "get_messages", { messages: session.messages })`
+- `session.messages` ← `buildSessionProjection()` → `buildSessionPath()`（走 parentId 链，**不按类型过滤**）
+  → `projectContextEntry()` → `sessionEntryToContextMessages()`：
+  `if (entry.type === "custom_message") return [createCustomMessage(entry.customType, entry.content, entry.display, entry.details, entry.timestamp)]`
+- `createCustomMessage()` 产出 **`{role:"custom", customType, content, display, details, timestamp}`**
+  —— 与前端 `subagentRunsFromMessages` 的期待（`role:"custom"` + `customType:"subagent-notify"`
+  + `details.runs[]`）**完全一致**。
+
+实测（脚本 `scripts/probe-051f-pi-rpc-entries.mjs`，直连 pi RPC 切到含子代理的父会话）：
+
+    get_messages: 111 条
+    kinds: {system:1, user:8, assistant:43, toolResult:51, custom:subagent-notify:8}
+    get_entries: 117 条
+    entry types: {model_change:2, thinking_level_change:2, message:103, session_info:2, custom_message:8}
+    custom_message[0] = {customType:"subagent-notify", details.runs[0] = {agent:"worker", status:"completed", runId:"4fc4949e-…"}}
+
+IDE 真机（真实 IDEA 2026.2，切到同一父会话）：store 重建出 **8 条** `subagentRuns`
+（7 completed + 1 failed，runId 与磁盘逐条对应），面板「子代理」分区计数 8，
+逐行渲染 `worker · 已完成` / `worker · 失败`（截图 `66-idea-parent-session-subagents.png`）。
+
+### 9.2 两个把结论带偏的坑
+
+1. **切错会话**：会话列表里既有**父会话**（含 `subagent-notify`），也有**子代理自己的会话**
+   （`subagent-worker-<runId>`，只有 bash/read 工具调用）。切到后者时面板没有「子代理」分区——
+   **这是正确行为**（那个会话里本就没有子代理记录），差点被误判成通道 D 失效。
+   判定子代理数据必须看**父会话**。
+2. **会话列表的 DOM 顺序 ≠ store `sessions` 数组顺序**：按下标点击会切错目标。
+   探针应按 `file` 路径匹配目标会话，或直接调 store 的 `switchSession(file)`。
+
+### 9.3 桥协议层的探针手法（可复用）
+
+- `POST /bridge` 是 **202 立即返回**，回执走 `GET /bridge/poll` 长轮询；**页面自己的 poll 循环会先消费掉回执**，
+  页面内另发 POST 抢不到（实测 `seenRespIds: []`）。
+- 要抓回执得走 **CDP `Network` domain**（`Network.enable` + `Network.getResponseBody`），
+  被动记录、不与页面抢（脚本 `scripts/probe-051e-capture-get-messages.mjs`）。
+- `window.__piStore` 是 store 自带的诊断钩子（`store.ts:3198`），可直接读 state、触发 `switchSession`。

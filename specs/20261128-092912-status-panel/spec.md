@@ -135,7 +135,13 @@ chain 步骤流（哪些步骤已完成、正在跑第几步、还有几步）�
   （真实 pi 1.6.1 + pi-subagents 0.89.2：抓到 12 个真实快照帧，面板渲染出
   `worker | 步骤 1/1 | 运行中 | ● worker`）。
   降级路径（会话重载后从 transcript 重建）：subagent 工具结果 `details.results[]`、
-  `subagent-notify` 消息 `details.runs[]`（通道 D，尚未真机确认回吐，见 tasks T9.2）；
+  `subagent-notify` 消息 `details.runs[]`（通道 D）。
+  **2026-11-30 真机确认（tasks T9.2）：通道 D 的重放路径成立**——pi 的
+  `get_messages` 回执**含** `role:"custom"` + `customType:"subagent-notify"` 消息，
+  其 `details.runs[]{agent,status,runId}` 与磁盘会话文件逐条一致；真实 IDEA 2026.2
+  切到该父会话后 store 重建出 8 条子代理记录，面板「子代理」分区计数 8
+  （7 已完成 + 1 失败）。故通道 A（快照，覆盖**此刻在跑**的作业）与通道 D
+  （transcript，覆盖**本会话用过**的子代理）是互补的两条腿，缺一不可。
   前台子代理进度随父会话工具卡（`tool_execution_update` 的 `details.progress[]`）。
   扩展未装时该分区隐藏，不显示空壳（F-24 之戒：状态不得残留过期）。
   **注**：`subagent:*` 五个宿主事件是 pi 的进程内总线事件，RPC 模式下不上线

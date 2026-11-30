@@ -97,7 +97,24 @@
     同理 `Page.navigate` 在 JCEF OSR 里不生效，URL 参数（mock 场景 `?panel=1`）只能在
     页面首载时生效，真机验证「后台任务」必须用真实 pi 触发真实作业。
 
-- [ ] T9.2 【烧配额·轻】会话重载后 `get_messages` 是否回吐 custom(subagent-notify) 与 toolResult details——T4.3 降级决策点
+- [x] T9.2 【烧配额·轻】会话重载后 `get_messages` 是否回吐 custom(subagent-notify) 与 toolResult details——T4.3 降级决策点
+      **2026-11-30 真机核验结论：回吐，且形状与解析器完全一致。**
+      证据链（脚本 `scripts/probe-051f-pi-rpc-entries.mjs`，直连 pi RPC + 真实会话文件）：
+      - pi 磁盘会话文件里有 `type:"custom_message"` / `customType:"subagent-notify"` /
+        `details.runs[]{agent,status,runId,...}` 共 8 条；
+      - pi RPC `get_messages` 回执的 `messages` 里 **含 8 条 `role:"custom"` +
+        `customType:"subagent-notify"`**（`kinds: {system:1,user:8,assistant:43,
+        toolResult:51,custom:subagent-notify:8}`）——pi 内部 `createCustomMessage()`
+        产出的正是 `{role:"custom",customType,content,display,details}`；
+      - IDE 真机（真实 IDEA 2026.2）切到该父会话后，store 的 `subagentRuns` 重建出
+        **8 条**（7 completed + 1 failed，runId 与磁盘逐条对应），面板「子代理」分区
+        计数 8、逐行渲染 `worker · 已完成 / · 失败`（截图 66-idea-parent-session-subagents.png）。
+      **T4.3 的降级决策不成立——无需降级。**
+      **踩坑记录**：首轮探针切到的是**子代理自己的会话**（`subagent-worker-<id>`，
+      44 条、只有 bash/read），面板没有「子代理」分区——**这是正确行为**，
+      差点被误判成缺陷。判定子代理数据要看**父会话**（含 `subagent-notify` 的那个）。
+      另一个坑：会话列表 DOM 顺序与 store `sessions` 数组顺序不一致，按下标点击会切错，
+      探针应按 `file` 路径匹配目标会话。
 - [ ] T9.3 【烧配额·轻】真实后台作业期间复核五事件是否出现在 stdout（预期否，plan 探针结论 2；若上线→补充通道另立任务）
 - [x] T9.4 【不烧】i18n 切语言全分区文案；360px 窄面板不溢出；会话切换产出重算、新会话从零；面板与大纲/搜索互斥手感
 - [x] T9.5 【不烧】全量门禁：`cd web && npm test` + `cd web && npm run typecheck` + `cd web && npx playwright test`；`./gradlew build` 确认 web/dist 同步无 Kotlin diff
@@ -152,9 +169,12 @@
       每次返回新数组字面量，zustand 判定状态变化 → 无限循环（页面白屏
       「Maximum update depth exceeded」）。已改用模块级 `EMPTY_RUNS` 常量。
       **教训**：zustand 选择器返回新引用必须用稳定常量。
-- [ ] T11.4 未闭环：真实 pi 在 IDEA 里的 JCEF 进程崩溃过一次（面板反复
+- [x] T11.4 已观察：真实 pi 在 IDEA 里的 JCEF 进程崩溃过一次（面板反复
       「Rebuilding Pi Agent UI (no bridge poll for 94s)」，9222 失联）。与本次
-      改动无直接证据链，但需在发版前观察。
+      改动无直接证据链。
+      **2026-11-30 复观察**：布局改版后重装插件到真实 IDEA 2026.2，连续多轮真机
+      走查（probe-051 截图 + probe-051b toggle 校验 + 深色主题）全程
+      **未再出现「Rebuilding」横幅**，CDP 9222 全程稳定；观察项结清。
 
 - [x] T11.5 真机发现并修文案：subagent 写的文件（`notes/agent-check.txt`）**不出现在
       「产出」区**——产出推导只统计父会话**直接**的 write/edit 调用（FR-006 的原意
