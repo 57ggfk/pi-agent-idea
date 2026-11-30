@@ -56,7 +56,8 @@ export const PLUS_MENU_UNSUPPORTED_TYPE_KEY = "plus.error.unsupportedType";
 
 /**
  * Extensions treated as images when the browser cannot tell the MIME type.
- * Same set the file picker's image filter uses.
+ * The browser's MIME type is authoritative; this list is only the fallback
+ * for the files it leaves blank.
  */
 export const PLUS_MENU_IMAGE_EXTENSIONS: readonly string[] = [
   ".jpg",
@@ -188,6 +189,8 @@ function buildSkillItems(skills: readonly SkillInfo[], text: PlusMenuText): Plus
  */
 function buildBuiltinCommandItems(text: PlusMenuText): PlusMenuItem[] {
   return BUILTIN_COMMANDS.map((c) => {
+    // The fallback is deliberate: an untyped caller may hand over a
+    // partial map, and a missing description must not blank the entry.
     const description = text.builtin[c.descKey] ?? text.command.description;
     return {
       kind: "command" as const,
