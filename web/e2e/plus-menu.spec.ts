@@ -296,3 +296,53 @@ test("the other overlays and the plus menu exclude each other", async ({ page })
   await expect(page.getByTestId("options-menu")).toBeVisible();
   await expect(page.getByTestId(MENU)).toHaveCount(0);
 });
+
+test("the file reference entry continues the query the user already typed", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await input.type("@sto");
+  await expect(page.getByTestId("file-menu")).toBeVisible();
+  const before = await page.getByTestId("file-menu").locator(".file-item").count();
+  // The + menu takes over, and the typed query is still the filter.
+  await page.getByTestId("plus-menu-btn").click();
+  await expect(page.getByTestId(MENU)).toBeVisible();
+  await page.getByTestId("plus-menu-item").filter({ hasText: "Reference project file" }).click();
+  await expect(page.getByTestId("file-menu")).toBeVisible();
+  // No second "@" — the draft is untouched, so nothing stray goes to the model.
+  expect(await input.inputValue()).toBe("@sto");
+  expect(await page.getByTestId("file-menu").locator(".file-item").count()).toBe(before);
+});
+
+test("the file reference entry opens the @ menu even after Escape dismissed it", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await input.type("@");
+  await expect(page.getByTestId("file-menu")).toBeVisible();
+  await input.press("Escape");
+  await expect(page.getByTestId("file-menu")).toHaveCount(0);
+  // The + menu must be able to bring it back — the click does something.
+  await page.getByTestId("plus-menu-btn").click();
+  await expect(page.getByTestId(MENU)).toBeVisible();
+  await page.getByTestId("plus-menu-item").filter({ hasText: "Reference project file" }).click();
+  await expect(page.getByTestId("file-menu")).toBeVisible();
+});
+
+test("a pasted project file stays a reference, not a failed attachment", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  // A file:// uri — what copying a file in the project tree puts on the
+  // clipboard (015 / 016 / 018). It names a real path, so it is a reference.
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(["x"], "notes.txt", { type: "text/plain" }));
+    dt.setData("text/uri-list", "file:///tmp/project/notes.txt");
+    document.querySelector('[data-testid="composer-input"]')!.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+    );
+  });
+  // The reference channel answers — the draft carries an @ token. The
+  // path is resolved over the bridge, so wait for it instead of guessing.
+  await expect(input).toHaveValue(/@/, { timeout: 10_000 });
+  // and there is no "not supported" notice: a reference is not a failure.
+  await expect(page.getByTestId("plus-unsupported-type")).toHaveCount(0);
+});

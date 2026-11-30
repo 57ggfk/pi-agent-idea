@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { usePiStore, type SendMode } from "../store/store";
 import { needsRefresh } from "../store/sources";
 import { autosize, autosizeAndReveal, clampComposerHeight, resetComposerHeight } from "../lib/autosize";
-import { collectPathRefs, type PathRef } from "../lib/clipboardRefs";
+import { collectPathRefs, parseUriList, pathLikeTextRef, type PathRef } from "../lib/clipboardRefs";
 import { findTokens, removeRange, tokenBackspaceAt } from "../lib/inlineChips";
 import { injectionTrailing, trailingFor } from "../lib/injectionTrailing";
 import {
@@ -1167,11 +1167,25 @@ export default function Composer() {
    * query and the menu would not open at all.
    */
   const insertAtQuery = (query: string) => {
-    const base = text;
-    const needsSeparator = base.length > 0 && !/\s$/.test(base);
-    const next = base + (needsSeparator ? " " : "") + query;
-    applyText(next);
+    // A draft that already ends in an @-query keeps it: the user asked for
+    // the file menu, and their query is the filter they want it filtered by.
+    // Appending a second "@" would leave the old query behind as stray text
+    // in the message.
+    const existing = AT_QUERY_RE.exec(text);
+    let next: string;
+    if (existing) {
+      next = text;
+    } else {
+      const base = text;
+      const needsSeparator = base.length > 0 && !/\s$/.test(base);
+      next = base + (needsSeparator ? " " : "") + query;
+      applyText(next);
+    }
     setFileHighlight(0);
+    // The @ menu was dismissed with Escape at some point; that flag is only
+    // cleared by a real keystroke, and this is not one — without clearing it
+    // the menu would stay shut and the click would do nothing.
+    setFileDismissed(false);
     const caret = next.length;
     requestAnimationFrame(() => {
       const ta = taRef.current;
@@ -1691,30 +1705,57 @@ export default function Composer() {
           }}
           onPaste={(e) => {
             const cb = e.clipboardData;
-            // Every pasted file goes through addFiles, images and the rest:
-            // a pasted .txt must reach the same "not supported" notice the
-            // file picker shows, instead of vanishing (FR-15).
             const pastedFiles = Array.from(cb.files);
             const pasted = pastedFiles.filter((f) => f.type.startsWith("image/"));
-            if (pasted.length > 0) {
-              e.preventDefault();
-              void addFiles(pastedFiles);
-              return;
-            }
-            if (pastedFiles.length > 0) {
-              e.preventDefault();
-              void addFiles(pastedFiles);
-              return;
-            }
             // A copied file / project-tree node still pastes as a reference
             // (015), but 018 US3 tightened the text flavour: only a whole
             // payload of one whitespace-free path counts. Multi-line markdown
             // pastes are text now — the default browser insertion runs.
             const plain = cb.getData("text/plain") ?? "";
-            const dropped = collectPathRefs(sweepFiles(cb), cb.getData("text/uri-list") ?? "", plain);
+            const entries = sweepFiles(cb);
+            // A file item that names a REAL path (more than one segment) is a
+            // project file the user copied — a reference, and a reference is
+            // not a failure (015 / 016 / 018). A file item that carries only a
+            // NAME is not a path (016): the plugin cannot attach it, so it
+            // gets the notice instead (FR-15).
+            const projectFiles = entries.filter(
+              (entry) => !entry.isImage && (entry.fullPath ?? "").split("/").filter(Boolean).length > 1,
+            );
+            // The references, in the order the flavours are trusted: a file
+            // item with a real path, then a file:// uri-list, then a whole
+            // payload that is one path (015 / 016 / 018). A file item that
+            // carries only a NAME is not one of them — it is a file the
+            // plugin cannot take (016), and it gets the notice (FR-15).
+            const uriRefs = parseUriList(cb.getData("text/uri-list") ?? "");
+            const textRef = pathLikeTextRef(plain);
+            const dropped: PathRef[] =
+              projectFiles.length > 0
+                ? projectFiles.map((entry) => ({ path: entry.fullPath!, dir: entry.isDirectory }))
+                : uriRefs.length > 0
+                  ? uriRefs
+                  : textRef
+                    ? [textRef]
+                    : [];
+            if (pasted.length > 0) {
+              e.preventDefault();
+              // The images go in; a file that is not an image rides along so
+              // it gets the notice instead of vanishing (FR-15).
+              void addFiles(pastedFiles);
+              return;
+            }
             if (dropped.length > 0) {
               e.preventDefault();
+              // A pasted file that names a project path is a REFERENCE, not a
+              // failed attachment (015 / 016 / 018) — it must not be turned
+              // into an error by the notice below.
               void resolveAndInsert(dropped);
+              return;
+            }
+            if (pastedFiles.length > 0) {
+              // A file that is neither an image nor a path: the plugin cannot
+              // take it, and the user is told so (FR-15).
+              e.preventDefault();
+              void addFiles(pastedFiles);
               return;
             }
             // 044 FR-001: a large plain-text paste folds into a chip (the full
