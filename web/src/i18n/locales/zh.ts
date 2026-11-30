@@ -105,6 +105,18 @@ export const zh: Dict = {
   "plus.state.failed": "加载失败",
   "plus.state.retry": "重试",
   "plus.state.noCommands": "暂无可用命令",
+  "plus.button.aria": "添加内容",
+  "plus.section.add": "添加",
+  "plus.section.skill": "技能",
+  "plus.section.command": "命令",
+  "plus.item.image.label": "插入图片",
+  "plus.item.image.desc": "把图片作为附件加入这条消息",
+  "plus.item.fileRef.label": "引用项目文件",
+  "plus.item.fileRef.desc": "搜索项目里的文件，交给 agent 读取",
+  "plus.item.skill.label": "引用 Skill",
+  "plus.item.skill.desc": "调用一个已启用的技能，把它的说明作为上下文交给 agent",
+  "plus.item.command.label": "执行命令",
+  "plus.item.command.desc": "运行 pi 的内置命令或扩展命令",
 
   // -- send button & queue modes ---------------------------------------------
   "send.label": "发送",

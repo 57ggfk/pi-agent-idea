@@ -33,16 +33,32 @@ export interface PlusMenuItem {
   keywords: string;
 }
 
+/** The i18n key of a section heading (FR-11). */
+export type PlusMenuSectionKey =
+  | "plus.section.add"
+  | "plus.section.skill"
+  | "plus.section.command";
+
 export interface PlusMenuSection {
   /** i18n key of the section heading (FR-11). */
-  titleKey: string;
+  titleKey: PlusMenuSectionKey;
   items: PlusMenuItem[];
+  /**
+   * One line saying what the group is for — the heading alone ("Skills")
+   * does not say that picking one hands its instructions to the agent.
+   */
+  description?: string;
+  /**
+   * The accessible name of the group. A screen reader announces the group
+   * ("Reference skill"), not just its heading ("Skills").
+   */
+  ariaLabel?: string;
 }
 
 /** Section heading keys — the menu shows three groups, in this order. */
-export const PLUS_MENU_SECTION_ADD = "plus.section.add";
-export const PLUS_MENU_SECTION_SKILL = "plus.section.skill";
-export const PLUS_MENU_SECTION_COMMAND = "plus.section.command";
+export const PLUS_MENU_SECTION_ADD: PlusMenuSectionKey = "plus.section.add";
+export const PLUS_MENU_SECTION_SKILL: PlusMenuSectionKey = "plus.section.skill";
+export const PLUS_MENU_SECTION_COMMAND: PlusMenuSectionKey = "plus.section.command";
 
 /**
  * How many characters a description may use (FR-13). The menu shows one
@@ -118,22 +134,32 @@ export function buildPlusMenuSections(
   const sections: PlusMenuSection[] = [
     {
       titleKey: PLUS_MENU_SECTION_ADD,
+      description: text.fileRef.description,
+      ariaLabel: text.fileRef.label,
       items: [imageItem(text), fileRefItem(text)],
     },
   ];
 
   const skills = buildSkillItems(source.skills ?? [], text);
   if (skills.length > 0) {
-    sections.push({ titleKey: PLUS_MENU_SECTION_SKILL, items: skills });
+    sections.push({
+      titleKey: PLUS_MENU_SECTION_SKILL,
+      description: text.skill.description,
+      ariaLabel: text.skill.label,
+      items: skills,
+    });
   }
 
   sections.push({
     titleKey: PLUS_MENU_SECTION_COMMAND,
+    description: text.command.description,
+    ariaLabel: text.command.label,
     items: [...buildBuiltinCommandItems(text), ...buildCommandItems(source.commands ?? [], text)],
   });
 
   return sections;
 }
+
 
 /** The static "insert image" entry. */
 function imageItem(text: PlusMenuText): PlusMenuItem {
@@ -223,6 +249,29 @@ function buildCommandItems(commands: readonly CommandInfo[], text: PlusMenuText)
         keywords: buildKeywords(c.name, description, text.command.label),
       };
     });
+}
+
+/**
+ * Flattens the sections into one list, in the order the menu shows them.
+ *
+ * The composer drives the highlight and `aria-activedescendant` over this
+ * list, so the order has to be the order the entries are rendered in.
+ */
+export function flattenPlusMenuItems(
+  sections: readonly PlusMenuSection[],
+): PlusMenuItem[] {
+  return sections.flatMap((section) => section.items);
+}
+
+/**
+ * DOM id of the nth entry of the flattened list.
+ *
+ * The id lives here because two places need it and they must not drift: the
+ * renderer puts it on the row, the composer puts it into
+ * `aria-activedescendant`.
+ */
+export function plusMenuItemDomId(index: number): string {
+  return `plus-menu-item-${index}`;
 }
 
 /**

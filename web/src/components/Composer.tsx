@@ -18,7 +18,7 @@ import {
   type PasteTokenWords,
 } from "../lib/pasteCollapse";
 import { findTempRefPaths } from "../lib/tempRefs";
-import { BUILTIN_COMMANDS, type BuiltinCommand } from "../lib/builtinCommands";
+import { BUILTIN_COMMANDS, type BuiltinCommand, type SlashBuiltinDescKey } from "../lib/builtinCommands";
 import { useT } from "../i18n/useT";
 import type { TFunction } from "i18next";
 import type { CommandInfo } from "../store/types";
@@ -26,7 +26,9 @@ import ModelPicker from "./ModelPicker";
 import SendButton from "./SendButton";
 import ThinkingPicker from "./ThinkingPicker";
 import OptionsPopover from "./OptionsPopover";
-import MenuNotice, { composerNoticeCopy, type MenuState } from "./MenuNotice";
+import MenuNotice, { composerNoticeCopy, plusNoticeCopy, type MenuState } from "./MenuNotice";
+import PlusMenu from "./PlusMenu";
+import { buildPlusMenuSections, type PlusMenuItem } from "../lib/plusMenu";
 import { tip } from "./Tooltip";
 import Icon from "./Icon";
 
@@ -191,6 +193,10 @@ export default function Composer() {
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [fileDismissed, setFileDismissed] = useState(false);
   const [fileHighlight, setFileHighlight] = useState(0);
+  // The "+" menu's own state. Phase 3b moves the visibility into the shared
+  // menu-layer state machine; until then the menu owns its open flag here.
+  const [plusOpen, setPlusOpen] = useState(false);
+  const [plusHighlight, setPlusHighlight] = useState(0);
   const send = usePiStore((s) => s.sendImages);
   const abort = usePiStore((s) => s.abort);
   const forkSession = usePiStore((s) => s.forkSession);
@@ -199,6 +205,7 @@ export default function Composer() {
   // typing stays allowed (Q2), sending does not.
   const pendingSwitch = usePiStore((s) => s.pendingSwitch);
   const commands = usePiStore((s) => s.commands);
+  const skills = usePiStore((s) => s.skills);
   const runBuiltinCommand = usePiStore((s) => s.runBuiltinCommand);
   const files = usePiStore((s) => s.files);
   const filesSource = usePiStore((s) => s.sources.files);
@@ -831,6 +838,30 @@ export default function Composer() {
   // pi's TUI-layer built-ins (lib/builtinCommands.ts) lead the menu, like the
   // pi TUI itself does. They execute on plugin surfaces and never reach the
   // prompt path — sending "/model" verbatim would feed it to the LLM.
+  /**
+   * The "+" menu's content.
+   *
+   * The menu shows what can be added to this message: the two actions, the
+   * skills pi has loaded, and the commands pi knows. The skill list is fetched
+   * when the menu opens — it can be long, and nobody needs it before.
+   */
+  const plusSections = useMemo(
+    () =>
+      buildPlusMenuSections(
+        { skills, commands },
+        {
+          image: { label: t("plus.item.image.label"), description: t("plus.item.image.desc") },
+          fileRef: { label: t("plus.item.fileRef.label"), description: t("plus.item.fileRef.desc") },
+          skill: { label: t("plus.item.skill.label"), description: t("plus.item.skill.desc") },
+          command: { label: t("plus.item.command.label"), description: t("plus.item.command.desc") },
+          builtin: Object.fromEntries(
+            BUILTIN_COMMANDS.map((c) => [c.descKey, t(c.descKey)]),
+          ) as Record<SlashBuiltinDescKey, string>,
+        },
+      ),
+    [skills, commands, t],
+  );
+
   const builtinEntries: SlashEntry[] = useMemo(
     () =>
       BUILTIN_COMMANDS.map((c) => ({
@@ -1535,15 +1566,20 @@ export default function Composer() {
           ref={controlsRef}
         >
           <div className="tools-left">
-            <button
-              type="button"
-              className="icon-btn"
-              {...tip(t("composer.attach"))}
-              aria-label={t("composer.attach")}
-              onClick={() => fileRef.current?.click()}
-            >
-              <Icon name="paperclip" />
-            </button>
+            <PlusMenu
+              open={plusOpen}
+              onOpenChange={setPlusOpen}
+              sections={plusSections}
+              highlight={plusHighlight}
+              onHighlightChange={setPlusHighlight}
+              onSelect={(item: PlusMenuItem) => {
+                // Phase 3b/4 own what an item does; for now the menu closes.
+                setPlusOpen(false);
+                setPlusHighlight(0);
+                void item;
+              }}
+              noticeCopy={plusNoticeCopy(t, t("plus.state.noCommands"))}
+            />
             <span className="divider" aria-hidden="true" />
             <ModelPicker />
             <ThinkingPicker />

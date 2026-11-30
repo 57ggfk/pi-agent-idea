@@ -5966,3 +5966,93 @@ button.tool-file-link {
   padding: 0;
   text-align: left;
 }
+/* -- the composer's "+" menu (the unified add-content popover) ---------------
+   The popover is measured against the tool window at runtime (see
+   PlusMenu.tsx), so the CSS only describes the box and its rows — the
+   position and the width are written by the component. */
+.plus-menu-root {
+  position: relative;
+}
+
+.plus-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  max-height: 320px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: var(--sp-1) 0;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop);
+  z-index: 50;
+}
+
+/* A group heading: the category name, plus the one line saying what the
+   category is for. A heading without its purpose reads like a label with
+   nothing behind it. */
+.plus-menu-section + .plus-menu-section {
+  border-top: 1px solid var(--border);
+  margin-top: var(--sp-1);
+  padding-top: var(--sp-1);
+}
+
+.plus-menu-section-title {
+  padding: var(--sp-2) var(--sp-3) 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.plus-menu-section-desc {
+  padding: 2px var(--sp-3) var(--sp-1);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+/* An entry: icon, label, and the one-line purpose below it. */
+.plus-menu-item {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas:
+    "icon label"
+    "icon desc";
+  align-items: start;
+  column-gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  cursor: pointer;
+  color: var(--text);
+}
+
+.plus-menu-item:hover,
+.plus-menu-item[data-highlighted="true"] {
+  background: var(--accent-soft);
+}
+
+.plus-menu-item-icon {
+  grid-area: icon;
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+
+.plus-menu-item-label {
+  grid-area: label;
+  font-size: var(--fs-base);
+  line-height: 1.3;
+}
+
+/* The description is one line and is truncated by the logic layer — a long
+   skill description must not push the rest of the menu out of view. */
+.plus-menu-item-desc {
+  grid-area: desc;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+

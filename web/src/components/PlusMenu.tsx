@@ -1,0 +1,220 @@
+import { useEffect, useLayoutEffect, useRef } from "react";
+import { useT } from "../i18n/useT";
+import { tip } from "./Tooltip";
+import Icon from "./Icon";
+import MenuNotice, { type MenuNoticeCopy } from "./MenuNotice";
+import {
+  flattenPlusMenuItems,
+  plusMenuItemDomId,
+  type PlusMenuItem,
+  type PlusMenuSection,
+} from "../lib/plusMenu";
+
+/**
+ * The composer's "+" menu.
+ *
+ * One popover collects the four things a user can add to a message — an image,
+ * a project file, a skill, a command — so they no longer have to be
+ * remembered as typing prefixes (@, /, /skill:).
+ *
+ * The component owns no keyboard handling and no open state: the composer owns
+ * both (FR-8 / FR-10). The keyboard lives in the textarea's keydown handler,
+ * because a document-level listener would also see the Enter that runs a menu
+ * item and would send the message on top of it.
+ */
+
+/** The three states a section can be in besides "has entries". */
+export interface PlusMenuNotice {
+  state: "loading" | "failed" | "empty";
+  /** The failure reason — shown, never swallowed. */
+  error?: string;
+  onRetry?: () => void;
+}
+
+export interface PlusMenuProps {
+  /** Whether the menu is open — the composer owns the single source of truth. */
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  /** The sections to render, in order. */
+  sections: PlusMenuSection[];
+  /** The three-state notice per section, keyed by the section's titleKey. */
+  notices?: Partial<Record<string, PlusMenuNotice>>;
+  /** Index of the highlighted item in the flattened item list. */
+  highlight: number;
+  onHighlightChange(index: number): void;
+  onSelect(item: PlusMenuItem): void;
+  /** The notice copy — the component knows no dictionary of its own. */
+  noticeCopy: MenuNoticeCopy;
+}
+
+export default function PlusMenu({
+  open,
+  onOpenChange,
+  sections,
+  notices,
+  highlight,
+  onHighlightChange,
+  onSelect,
+  noticeCopy,
+}: PlusMenuProps) {
+  const { t } = useT();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // The flattened list is what the keyboard walks: ArrowDown has to cross a
+  // section border, so the highlight is an index into every item.
+  const items = flattenPlusMenuItems(sections);
+  // The index of each item in that flat list — the item object itself is not a
+  // safe key here, because two sections may carry the same id.
+  const indexOf = new Map<PlusMenuItem, number>();
+  items.forEach((item, i) => indexOf.set(item, i));
+
+  // A click outside closes the menu. The trigger sits inside the root, so
+  // clicking it does not close it here — the button's own click toggles.
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (!rootRef.current?.contains(e.target as Node)) onOpenChange(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open, onOpenChange]);
+
+  /**
+   * Places the menu inside the tool window.
+   *
+   * The menu is measured against the window, never against a guessed width:
+   * the tool window clips whatever hangs outside it, so a menu painted past
+   * the edge is a menu nobody can use (docs/UI_ISSUES.md). The anchor is the
+   * top edge of the composer box — anchoring to the trigger button would park
+   * the menu on top of the textarea.
+   */
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const menu = menuRef.current;
+      const root = rootRef.current;
+      if (!menu || !root) return;
+      const anchor = root.getBoundingClientRect();
+      const host = document.querySelector(".app");
+      const bounds = (host ?? document.documentElement).getBoundingClientRect();
+      const margin = 8;
+      // No lower bound: a floor of 160px would overflow a window narrower
+      // than 176px, which is exactly the case that used to break.
+      const width = Math.max(0, Math.min(300, bounds.width - margin * 2));
+      const minLeft = bounds.left + margin - anchor.left;
+      const maxLeft = bounds.right - margin - width - anchor.left;
+      const left = Math.min(Math.max(0, minLeft), Math.max(minLeft, maxLeft));
+      menu.style.left = String(Math.round(left)) + "px";
+      menu.style.right = "auto";
+      menu.style.width = String(Math.round(width)) + "px";
+      const inner = document.querySelector(".composer-inner");
+      const innerTop = inner ? inner.getBoundingClientRect().top : anchor.top;
+      const topEdge = Math.min(innerTop, anchor.top) - 6;
+      menu.style.bottom = String(Math.round(anchor.bottom - topEdge)) + "px";
+      const headroom = topEdge - bounds.top - margin;
+      menu.style.maxHeight = String(Math.max(0, Math.round(headroom))) + "px";
+    };
+    place();
+    window.addEventListener("resize", place);
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    if (rootRef.current) ro?.observe(rootRef.current);
+    return () => {
+      window.removeEventListener("resize", place);
+      ro?.disconnect();
+    };
+  }, [open, sections]);
+
+  return (
+    <div className="plus-menu-root" ref={rootRef}>
+      <button
+        type="button"
+        className="icon-btn"
+        data-testid="plus-menu-btn"
+        aria-label={t("plus.button.aria")}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-controls={open ? "plus-menu" : undefined}
+        {...tip(t("plus.button.aria"))}
+        // mousedown prevents the default focus move, so the textarea keeps the
+        // caret while the menu opens; the toggle stays on click, where the
+        // keyboard reaches it too.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => onOpenChange(!open)}
+      >
+        <Icon name="plus" />
+      </button>
+      {open ? (
+        <div
+          className="plus-menu"
+          id="plus-menu"
+          data-testid="plus-menu"
+          role="menu"
+          aria-label={t("plus.button.aria")}
+          ref={menuRef}
+        >
+          {sections.map((section) => {
+            const notice = notices?.[section.titleKey];
+            return (
+              <div
+                className="plus-menu-section"
+                key={section.titleKey}
+                role="group"
+                aria-label={section.ariaLabel}
+                data-section={section.titleKey}
+              >
+                <div
+                  className="plus-menu-section-title"
+                  data-testid="plus-menu-section-title"
+                  data-section={section.titleKey}
+                >
+                  {t(section.titleKey)}
+                </div>
+                {section.description ? (
+                  <div className="plus-menu-section-desc">{section.description}</div>
+                ) : null}
+                {notice ? (
+                  <MenuNotice
+                    state={notice.state}
+                    testId={"plus-menu-" + section.titleKey}
+                    copy={noticeCopy}
+                    error={notice.error}
+                    onRetry={() => notice.onRetry?.()}
+                  />
+                ) : (
+                  section.items.map((item) => {
+                    const index = indexOf.get(item) ?? 0;
+                    return (
+                      <div
+                        key={item.kind + "-" + item.id}
+                        id={plusMenuItemDomId(index)}
+                        className="plus-menu-item"
+                        role="menuitem"
+                        data-testid="plus-menu-item"
+                        data-kind={item.kind}
+                        data-id={item.id}
+                        data-highlighted={index === highlight ? "true" : undefined}
+                        aria-selected={index === highlight}
+                        onMouseDown={(e) => {
+                          // mousedown, not click: the textarea must not lose
+                          // focus before the item runs.
+                          e.preventDefault();
+                          onSelect(item);
+                        }}
+                        onMouseEnter={() => onHighlightChange(index)}
+                      >
+                        <Icon name={item.icon} className="plus-menu-item-icon" />
+                        <span className="plus-menu-item-label">{item.label}</span>
+                        <span className="plus-menu-item-desc">{item.description}</span>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}

@@ -104,6 +104,18 @@ export const en = {
   "plus.state.failed": "Failed to load",
   "plus.state.retry": "Retry",
   "plus.state.noCommands": "No commands available yet",
+  "plus.button.aria": "Add content",
+  "plus.section.add": "Add",
+  "plus.section.skill": "Skills",
+  "plus.section.command": "Commands",
+  "plus.item.image.label": "Insert image",
+  "plus.item.image.desc": "Attach an image to this message",
+  "plus.item.fileRef.label": "Reference project file",
+  "plus.item.fileRef.desc": "Search project files and hand them to the agent",
+  "plus.item.skill.label": "Reference skill",
+  "plus.item.skill.desc": "Invoke an enabled skill and pass its instructions to the agent",
+  "plus.item.command.label": "Run command",
+  "plus.item.command.desc": "Run a pi built-in or extension command",
 
   // -- send button & queue modes ---------------------------------------------
   "send.label": "Send",
