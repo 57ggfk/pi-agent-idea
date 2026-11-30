@@ -10,7 +10,14 @@ import {
   sanitizeLlmTitle,
   validateSessionTitle,
 } from "../lib/sessionTitle";
-import { manageApi, type AuthLoginEventData, type AuthLoginEvent, type AuthLoginPrompt, type EnvDetectResult } from "../manage";
+import {
+  manageApi,
+  type AuthLoginEventData,
+  type AuthLoginEvent,
+  type AuthLoginPrompt,
+  type EnvDetectResult,
+  type SkillInfo,
+} from "../manage";
 
 /**
  * Panel-side mirror of one pi OAuth login. `events` is capped: providers emit
@@ -49,9 +56,12 @@ import {
 import {
   beginLoad,
   emptySources,
+  errorText,
   failedForAutoRetry,
+  maskSecrets,
   rejectLoad,
   resolveLoad,
+  truncate,
   type SourceId,
   type Sources,
 } from "./sources";
@@ -199,6 +209,17 @@ function toPendingRefs(files: unknown): PendingRef[] {
     }
   }
   return out;
+}
+
+/**
+ * The failure text of a skill load, shaped like every other error the UI
+ * shows: masked (a credential must never ride along) and cut to the length a
+ * menu can display. A missing reason still says something — a silent failure
+ * is the bug this whole feature exists to avoid.
+ */
+function skillErrorText(error: unknown): string {
+  const text = errorText(error).trim();
+  return truncate(maskSecrets(text.length > 0 ? text : "unknown error"));
 }
 
 export interface PendingPrompt {
@@ -603,6 +624,29 @@ interface PiStore {
   retryFailedSources(): void;
   /** Project files, re-read when the `@` menu opens on stale data (FR-006). */
   loadFiles(): Promise<void>;
+  /**
+   * Skills as `manage.skillsList` reports them — the "+" menu's skill
+   * section. The type is the one the manage panel already uses
+   * (`web/src/manage.ts`); no second skill shape exists.
+   */
+  skills: SkillInfo[];
+  /**
+   * Load state of the skill list.
+   *
+   * Local on purpose: the shared `sources` machine is keyed by `SourceId`,
+   * and a new id there would force a new diagnostics label — a key the
+   * feature's i18n list does not allow. The menu needs three states, not a
+   * diagnostics row.
+   */
+  skillsStatus: "idle" | "loading" | "ready" | "failed";
+  /** Why the last skill load failed — the menu shows it as a detail line. */
+  skillsError?: string;
+  /**
+   * Reads the skill list. Called when the "+" menu opens and never before:
+   * a project can carry hundreds of skills, and preloading them would slow
+   * every startup down for a menu nobody opened yet.
+   */
+  loadSkills(): Promise<void>;
 
   /** Pending tool-approval dialogs forwarded by the pi-approve extension. */
   approvals: PendingApproval[];
@@ -1532,6 +1576,8 @@ export const usePiStore = create<PiStore>((set, get) => {
     thinkingLevels: [],
     commands: [],
     files: [],
+    skills: [],
+    skillsStatus: "idle",
     sessions: [],
     manualTitle: false,
     autoTitled: false,
@@ -2877,6 +2923,27 @@ export const usePiStore = create<PiStore>((set, get) => {
         const resp = await b.request<{ files?: string[] }>("files.list", { force: true });
         set({ files: resp.files ?? [] });
       });
+    },
+
+    async loadSkills() {
+      const b = bridge;
+      if (!b) {
+        // No bridge: nothing was attempted, so the list stays "idle". A
+        // "failed" here could never be retried and would show the user a
+        // fault it cannot fix.
+        return;
+      }
+      set({ skillsStatus: "loading", skillsError: undefined });
+      try {
+        const result = await manageApi(b).skillsList();
+        if (!result.ok) {
+          set({ skillsStatus: "failed", skillsError: skillErrorText(result.error) });
+          return;
+        }
+        set({ skills: result.skills ?? [], skillsStatus: "ready", skillsError: undefined });
+      } catch (e) {
+        set({ skillsStatus: "failed", skillsError: skillErrorText(e) });
+      }
     },
 
     clearPendingPrompt() {
