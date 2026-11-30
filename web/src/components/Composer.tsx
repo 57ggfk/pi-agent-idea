@@ -31,6 +31,7 @@ import PlusMenu, { type PlusMenuNotice } from "./PlusMenu";
 import {
   buildPlusMenuSections,
   flattenPlusMenuItems,
+  judgeImageFile,
   plusMenuItemDomId,
   PLUS_MENU_SECTION_COMMAND,
   PLUS_MENU_SECTION_SKILL,
@@ -197,6 +198,15 @@ export default function Composer() {
   }, [cancelPreviewClose]);
   // FR-011: pastes beyond the file threshold are offered a save-as-file route.
   const [bigPasteHint, setBigPasteHint] = useState<{ id: number; content: string; kind: PasteKind; lines: number } | null>(null);
+  /**
+   * A file the plugin cannot take as an image.
+   *
+   * Such a file used to vanish without a word: the file picker dropped it in
+   * a silent `continue`, and the paste path filtered it out before it even
+   * reached that point. A user who picked a .txt and saw nothing happen could
+   * not tell a broken plugin from a wrong guess (FR-4 / FR-15).
+   */
+  const [unsupportedFiles, setUnsupportedFiles] = useState<string[]>([]);
   // 044 FR-014: temp paste files referenced by the draft but already cleaned.
   const [tempRefWarning, setTempRefWarning] = useState<string[] | null>(null);
   const nextPasteIdRef = useRef(1);
@@ -882,6 +892,7 @@ export default function Composer() {
       buildPlusMenuSections(
         { skills, commands },
         {
+          add: { label: t("plus.section.add"), description: t("plus.item.image.desc") },
           image: { label: t("plus.item.image.label"), description: t("plus.item.image.desc") },
           fileRef: { label: t("plus.item.fileRef.label"), description: t("plus.item.fileRef.desc") },
           skill: { label: t("plus.item.skill.label"), description: t("plus.item.skill.desc") },
@@ -1075,13 +1086,42 @@ export default function Composer() {
   /**
    * Runs a "+" menu entry.
    *
-   * Phase 4 gives each kind its action; until then the menu closes, which is
-   * the one thing every action has in common.
+   * Every kind reuses the channel the typed path uses — a picture goes
+   * through the file input, a file reference through the "@" completion, a
+   * skill through the text pi parses, a command through the command path.
+   * "Added from the menu" and "typed" must not be two different things
+   * (spec US2).
    */
   const runPlusItem = (item: PlusMenuItem) => {
     setPlusOpen(false);
     setPlusHighlight(0);
-    void item;
+    if (item.kind === "image") {
+      // The very same hidden input the old paperclip button opened.
+      fileRef.current?.click();
+      return;
+    }
+    if (item.kind === "file-ref") {
+      // The "@" completion menu is the only way to pick a project file in
+      // this version — there is no IDE file chooser (that would need a new
+      // bridge method, and the feature adds none).
+      insertAtQuery("@");
+      return;
+    }
+    if (item.kind === "skill") {
+      insertSkill(item.label);
+      return;
+    }
+    // A command: pi's built-ins run on the plugin's own surfaces, the rest
+    // are inserted as text — the same split the slash menu makes.
+    const builtin = BUILTIN_COMMANDS.find((c) => c.name === item.id);
+    if (builtin) {
+      applyText("");
+      setSlashDismissed(false);
+      runBuiltinCommand(builtin.action);
+      return;
+    }
+    applyText(`/${item.id} `);
+    taRef.current?.focus();
   };
 
   const applySlashCommand = (entry: SlashEntry) => {
@@ -1097,12 +1137,15 @@ export default function Composer() {
     taRef.current?.focus();
   };
 
-  /** Replaces the trailing "@query" token with "@path " and moves the caret. */
+  /** Replaces the trailing "@query" token with "@path  " and moves the caret. */
   const insertFile = (path: string) => {
     const m = AT_QUERY_RE.exec(text);
     if (!m) return;
     const atIdx = m.index + m[0].indexOf("@");
-    const next = text.slice(0, atIdx) + `@${path} `;
+    // 045: a reference token carries the unified two-space trailing, so the
+    // token does not re-open the "@" menu and the two paths that create one
+    // (this and insertRefTokens) produce the same text (FR-5a).
+    const next = text.slice(0, atIdx) + `@${path}  `;
     applyText(next);
     setFileHighlight(0);
     const caret = next.length;
@@ -1115,10 +1158,65 @@ export default function Composer() {
     });
   };
 
+  /**
+   * Puts a query at the end of the draft so the "@" menu takes over.
+   *
+   * The "@" has to be the LAST thing in the draft and preceded by a
+   * character that cannot end a word (AT_QUERY_RE) — so a separator goes
+   * BEFORE it, never after: a trailing space would put the caret outside the
+   * query and the menu would not open at all.
+   */
+  const insertAtQuery = (query: string) => {
+    const base = text;
+    const needsSeparator = base.length > 0 && !/\s$/.test(base);
+    const next = base + (needsSeparator ? " " : "") + query;
+    applyText(next);
+    setFileHighlight(0);
+    const caret = next.length;
+    requestAnimationFrame(() => {
+      const ta = taRef.current;
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(caret, caret);
+      }
+    });
+  };
+
+  /**
+   * Inserts a skill invocation.
+   *
+   * pi parses "/skill:name " both at the head of a message and in the middle
+   * of it — but only the head form works when the draft starts with another
+   * slash command or with a local execution prefix ("!" / "$ "), because
+   * those switch pi off the mid-prompt form. So the token goes to the end
+   * normally, and to the front when the draft starts with one of those.
+   */
+  const insertSkill = (name: string) => {
+    const token = `/skill:${name} `;
+    const startsWithCommand = /^(\/|!|\$)/.test(text.trimStart());
+    const next = startsWithCommand ? token + text : text + token;
+    applyText(next);
+    const caret = next.length;
+    requestAnimationFrame(() => {
+      const ta = taRef.current;
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(caret, caret);
+      }
+    });
+  };
+
   const addFiles = async (fileList: FileList | File[]) => {
     const added: PendingImage[] = [];
+    // The files this plugin cannot attach, so the user gets told instead of
+    // watching them disappear (FR-4).
+    const rejected: string[] = [];
     for (const file of Array.from(fileList)) {
-      if (!file.type.startsWith("image/")) continue;
+      const judgement = judgeImageFile(file);
+      if (!judgement.isImage) {
+        rejected.push(file.type || file.name);
+        continue;
+      }
       try {
         const data = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
@@ -1136,6 +1234,7 @@ export default function Composer() {
       }
     }
     if (added.length) setImages((prev) => [...prev, ...added]);
+    if (rejected.length > 0) setUnsupportedFiles(rejected);
   };
 
   /** Synchronous sweep of a DataTransfer's file items — the object is
@@ -1412,6 +1511,21 @@ export default function Composer() {
           </button>
         </div>
       ) : null}
+      {/* A file the plugin cannot take as an image — the user is told what
+          happened and what to do instead (FR-4 / FR-15). */}
+      {unsupportedFiles.length > 0 ? (
+        <div className="paste-big-hint" data-testid="plus-unsupported-type">
+          <span>{t("plus.error.unsupportedType", { type: unsupportedFiles.join("、") })}</span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-testid="plus-unsupported-type-dismiss"
+            onClick={() => setUnsupportedFiles([])}
+          >
+            {t("common.dismiss")}
+          </button>
+        </div>
+      ) : null}
       {/* 044 #4: auto-saving a huge paste to a temp file failed — the folded
           chip kept the content; this is the perceivable failure notice. */}
       {bigPasteHint ? (
@@ -1436,7 +1550,9 @@ export default function Composer() {
         <input
           ref={fileRef}
           type="file"
-          accept="image/*"
+          // No accept filter: a file the plugin cannot attach has to reach
+          // the composer so the user gets told why (FR-4). Filtering here
+          // would hide the file and the reason with it.
           multiple
           style={{ display: "none" }}
           onChange={(e) => {
@@ -1575,10 +1691,19 @@ export default function Composer() {
           }}
           onPaste={(e) => {
             const cb = e.clipboardData;
-            const pasted = Array.from(cb.files).filter((f) => f.type.startsWith("image/"));
+            // Every pasted file goes through addFiles, images and the rest:
+            // a pasted .txt must reach the same "not supported" notice the
+            // file picker shows, instead of vanishing (FR-15).
+            const pastedFiles = Array.from(cb.files);
+            const pasted = pastedFiles.filter((f) => f.type.startsWith("image/"));
             if (pasted.length > 0) {
               e.preventDefault();
-              void addFiles(pasted);
+              void addFiles(pastedFiles);
+              return;
+            }
+            if (pastedFiles.length > 0) {
+              e.preventDefault();
+              void addFiles(pastedFiles);
               return;
             }
             // A copied file / project-tree node still pastes as a reference
