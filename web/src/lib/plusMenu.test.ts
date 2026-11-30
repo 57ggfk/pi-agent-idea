@@ -174,9 +174,16 @@ describe("buildPlusMenuSections", () => {
       TEXT,
     );
     const item = sections.find((s) => s.titleKey === PLUS_MENU_SECTION_SKILL)!.items[0];
+    expect(item.label).toBe("PDF-Tools");
+    // The search index holds the name in lower case, so a query in any case
+    // finds it. (A real skill entry cannot exercise the label branch on its
+    // own — the index is derived from the label, so the keywords branch
+    // always matches as well. The matcher fixtures above cover that branch.)
     expect(item.keywords).toBe(item.keywords.toLowerCase());
+    expect(item.keywords).toContain("pdf-tools");
     expect(matchesPlusMenuQuery(item, "pdf-tools")).toBe(true);
     expect(matchesPlusMenuQuery(item, "PDF-TOOLS")).toBe(true);
+    expect(matchesPlusMenuQuery(item, "pdf")).toBe(true);
   });
 
   it("keeps every entry — the menu scrolls, nothing is cut off", () => {
@@ -260,26 +267,38 @@ describe("judgeImageFile", () => {
 });
 
 describe("matchesPlusMenuQuery", () => {
-  const item = {
-    label: "Reference project file",
-    keywords: "file reference project",
-  };
+  // The fixtures keep the searched word out of the *other* field on purpose.
+  // The matcher checks "label OR keywords", so a fixture whose keywords
+  // repeat the label's words lets a case-sensitive label comparison hide
+  // behind the keywords branch — the suite would stay green while half of
+  // the requirement was broken.
+  const labelOnly = { label: "PDF-Tools", keywords: "skill invoke" };
+  const keywordsOnly = { label: "Insert image", keywords: "pdf-tools" };
 
   it("matches an empty query against everything", () => {
-    expect(matchesPlusMenuQuery(item, "")).toBe(true);
-    expect(matchesPlusMenuQuery(item, "   ")).toBe(true);
+    expect(matchesPlusMenuQuery(labelOnly, "")).toBe(true);
+    expect(matchesPlusMenuQuery(labelOnly, "   ")).toBe(true);
   });
 
   it("matches the label case-insensitively", () => {
-    expect(matchesPlusMenuQuery(item, "reference")).toBe(true);
-    expect(matchesPlusMenuQuery(item, "REFERENCE")).toBe(true);
+    // the label carries the mixed-case spelling, the query the lowercase one
+    expect(matchesPlusMenuQuery(labelOnly, "pdf-tools")).toBe(true);
   });
 
-  it("matches the keywords", () => {
-    expect(matchesPlusMenuQuery(item, "project")).toBe(true);
+  it("matches the keywords case-insensitively", () => {
+    // the query's case must not matter either
+    expect(matchesPlusMenuQuery(keywordsOnly, "PDF-TOOLS")).toBe(true);
+  });
+
+  it("normalizes the keywords before comparing them", () => {
+    // the matcher must not rely on the caller having lowercased them
+    expect(
+      matchesPlusMenuQuery({ label: "Insert image", keywords: "PDF-Tools" }, "pdf-tools"),
+    ).toBe(true);
   });
 
   it("does not match an unrelated query", () => {
-    expect(matchesPlusMenuQuery(item, "zzz")).toBe(false);
+    expect(matchesPlusMenuQuery(labelOnly, "zzz")).toBe(false);
+    expect(matchesPlusMenuQuery(keywordsOnly, "zzz")).toBe(false);
   });
 });
