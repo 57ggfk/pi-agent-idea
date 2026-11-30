@@ -318,7 +318,7 @@ export default function StatusPanel() {
           ) : null}
           {piStatus === "exited" ? (
             // FR-008: a pointer, not a second restart button.
-            <div className="panel-note" data-testid="panel-run-exit-hint">
+            <div className="panel-hint" data-testid="panel-run-exit-hint">
               {t("panel.run.exitHint")}
             </div>
           ) : null}
@@ -340,7 +340,7 @@ export default function StatusPanel() {
             testId="panel-jobs"
           >
             {subagentAsync.snapshot === null ? (
-              <div className="panel-note" data-testid="panel-jobs-empty">
+              <div className="panel-hint" data-testid="panel-jobs-empty">
                 {t("panel.jobs.empty")}
               </div>
             ) : (
@@ -349,7 +349,7 @@ export default function StatusPanel() {
                   <JobRow key={run.id} run={run} snapshot={subagentAsync.snapshot!} />
                 ))}
                 {jobStepChain(subagentAsync.snapshot).truncated ? (
-                  <div className="panel-note">{t("panel.jobs.truncated")}</div>
+                  <div className="panel-hint">{t("panel.jobs.truncated")}</div>
                 ) : null}
               </>
             )}
@@ -415,7 +415,7 @@ export default function StatusPanel() {
             count={approvals.length}
             testId="panel-pending"
           >
-            <div className="panel-note" data-testid="panel-pending-count">
+            <div className="panel-hint" data-testid="panel-pending-count">
               {t("panel.pending.count", { n: approvals.length })}
             </div>
             {approvals.map((a) => (
@@ -442,7 +442,7 @@ export default function StatusPanel() {
           testId="panel-output"
         >
           {outputs.length === 0 ? (
-            <div className="panel-note" data-testid="panel-output-empty">
+            <div className="panel-hint" data-testid="panel-output-empty">
               {t("panel.output.empty")}
             </div>
           ) : (

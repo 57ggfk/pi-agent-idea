@@ -5379,7 +5379,10 @@ button {
   font-weight: 500;
   color: var(--text);
 }
-.panel-note {
+/* A quiet explanatory line. Named panel-hint, NOT panel-note: the manage
+   page owns a panel-note with an accent bar and a filled background
+   (styles.css:4635) and it bled into this panel. */
+.panel-hint {
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-secondary);
