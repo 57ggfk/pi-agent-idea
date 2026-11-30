@@ -37,6 +37,7 @@ export type BridgeMethod =
   | "files.list"
   | "files.saveTemp"
   | "files.exist"
+  | "files.relpath"
   | "ide.repaint"
   | "ide.openFile"
   | "ide.openSnippet"
