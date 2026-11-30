@@ -99,6 +99,12 @@ export const en = {
   "composer.pasteSaveFailed": "Auto-saving to a file failed ({{kind}}, {{count}} lines) — the content stayed in the folded chip; try again later.",
   "composer.tempRefGone": "The referenced temp file has been cleaned up, so the message cannot be sent: {{paths}}. Remove or edit the reference.",
 
+  // -- plus menu (the composer's "+" button) --------------------------------
+  "plus.state.loading": "Loading…",
+  "plus.state.failed": "Failed to load",
+  "plus.state.retry": "Retry",
+  "plus.state.noCommands": "No commands available yet",
+
   // -- send button & queue modes ---------------------------------------------
   "send.label": "Send",
   "send.queueMode": "Queue mode",

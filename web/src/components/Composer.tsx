@@ -26,6 +26,7 @@ import ModelPicker from "./ModelPicker";
 import SendButton from "./SendButton";
 import ThinkingPicker from "./ThinkingPicker";
 import OptionsPopover from "./OptionsPopover";
+import MenuNotice, { composerNoticeCopy, type MenuState } from "./MenuNotice";
 import { tip } from "./Tooltip";
 import Icon from "./Icon";
 
@@ -108,72 +109,6 @@ interface PasteEntry {
   kind: PasteKind;
   /** The line count the token carries. */
   lines: number;
-}
-
-type MenuState = "list" | "loading" | "failed" | "empty";
-
-/**
- * What a completion menu shows when it has no row to offer.
- *
- * The three non-list states must be distinguishable at a glance (spec 003
- * FR-002): "loading" is in progress, "empty" is an answer, "failed" is a fault
- * — and only the last one offers a retry. Sharing one text for all three is
- * exactly the bug this replaces.
- */
-function MenuNotice({
-  state,
-  testId,
-  label,
-  error,
-  busy,
-  onRetry,
-}: {
-  state: Exclude<MenuState, "list">;
-  testId: string;
-  label: string;
-  error?: string;
-  busy?: boolean;
-  onRetry: () => void;
-}) {
-  const { t } = useT();
-  const what = t(label === "files" ? "composer.menu.files" : "composer.menu.commands");
-  if (state === "loading") {
-    return (
-      <div className="menu-empty menu-loading" data-testid={`${testId}-loading`} data-state="loading">
-        {t("composer.menu.loading", { what })}
-      </div>
-    );
-  }
-  if (state === "failed") {
-    return (
-      <div className="menu-empty menu-failed" data-testid={`${testId}-failed`} data-state="failed">
-        <div className="menu-failed-title">{t("composer.menu.failed", { what })}</div>
-        {error ? (
-          <div className="menu-failed-detail" data-testid={`${testId}-failed-detail`}>
-            {error}
-          </div>
-        ) : null}
-        <button
-          type="button"
-          className="menu-action"
-          data-testid={`${testId}-retry`}
-          disabled={busy}
-          // mousedown, not click: the textarea must not lose focus first.
-          onMouseDown={(e) => {
-            e.preventDefault();
-            onRetry();
-          }}
-        >
-          {busy ? t("composer.retrying") : t("composer.retry")}
-        </button>
-      </div>
-    );
-  }
-  return (
-    <div className="menu-empty" data-testid={`${testId}-empty`} data-state="empty">
-      {t("composer.menu.empty", { what })}
-    </div>
-  );
 }
 
 export default function Composer() {
@@ -1240,7 +1175,7 @@ export default function Composer() {
             <MenuNotice
               state={fileMenuState}
               testId="file-menu"
-              label="files"
+              copy={composerNoticeCopy(t, "files")}
               error={filesSource.error}
               busy={filesSource.inflight}
               onRetry={() => void retrySource("files")}
@@ -1286,7 +1221,7 @@ export default function Composer() {
             <MenuNotice
               state={slashMenuState}
               testId="slash-menu"
-              label="commands"
+              copy={composerNoticeCopy(t, "commands")}
               error={commandsSource.error}
               busy={commandsSource.inflight}
               onRetry={() => void retrySource("commands")}

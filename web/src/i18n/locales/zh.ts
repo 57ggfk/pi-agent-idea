@@ -100,6 +100,12 @@ export const zh: Dict = {
   "composer.pasteSaveFailed": "自动转存为文件失败（{{kind}}，{{count}} 行）——内容已保留在折叠块中，可稍后重试。",
   "composer.tempRefGone": "引用的临时文件已被清理，无法发送：{{paths}}。请删除或修改该引用。",
 
+  // -- 加号菜单（composer 的「+」按钮）---------------------------------------
+  "plus.state.loading": "加载中…",
+  "plus.state.failed": "加载失败",
+  "plus.state.retry": "重试",
+  "plus.state.noCommands": "暂无可用命令",
+
   // -- send button & queue modes ---------------------------------------------
   "send.label": "发送",
   "send.queueMode": "队列模式",
