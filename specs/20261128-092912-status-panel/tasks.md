@@ -115,9 +115,28 @@
       差点被误判成缺陷。判定子代理数据要看**父会话**（含 `subagent-notify` 的那个）。
       另一个坑：会话列表 DOM 顺序与 store `sessions` 数组顺序不一致，按下标点击会切错，
       探针应按 `file` 路径匹配目标会话。
-- [ ] T9.3 【烧配额·轻】真实后台作业期间复核五事件是否出现在 stdout（预期否，plan 探针结论 2；若上线→补充通道另立任务）
+- [x] T9.3 【烧配额·轻】真实后台作业期间复核五事件是否出现在 stdout（预期否，plan 探针结论 2；若上线→补充通道另立任务）
+      **2026-11-30 复核（脚本 `scripts/probe-051g-subagent-events.mjs`，直连 pi RPC 发真实 prompt）：**
+      stdout 上的事件名清单为
+      `{extension_ui_request:2, agent_start:4, turn_start:4, message_start:6, message_end:6,
+      turn_end:4, agent_end:4, auto_retry_start:3, entry_appended:3, auto_retry_end:1, agent_settled:1}`
+      —— **零个 `subagent:*` 事件**，与 plan 探针结论 2（进程内总线事件、RPC 模式不上线）一致。
+      **通道 A 仍是后台任务分区的唯一数据源**，`subagent:*` 订阅在 RPC 模式下无意义。
+      **探针踩坑**：pi 的事件**没有** `type:"event"` 包装（`rpc-mode.js` 里是
+      `output(toJsonEvent(event))`，事件本身就是 `{type:"<event-name>"}`）；
+      按 `type==="event"` 分类会一条都收不到。另外 prompt 命令的参数名是 `message` 不是 `text`。
+      **同时抓到通道 A 的实证**：同一次运行里 stdout 出现 2 个 `extension_ui_request`，
+      其中一个是 `method:"setWidget"`, `widgetKey:"subagent-async"`——**子代理确实跑了**
+      （pi-subagents 发了快照帧），只是 `subagent:*` 事件不上线。
+      这坐实了结论：**通道 A（setWidget 快照）是后台任务分区的唯一数据源**，
+      `subagent:*` 订阅在 RPC 模式下无意义——FR-011 的实现选型正确，无需另立任务。
 - [x] T9.4 【不烧】i18n 切语言全分区文案；360px 窄面板不溢出；会话切换产出重算、新会话从零；面板与大纲/搜索互斥手感
 - [x] T9.5 【不烧】全量门禁：`cd web && npm test` + `cd web && npm run typecheck` + `cd web && npx playwright test`；`./gradlew build` 确认 web/dist 同步无 Kotlin diff
+      **2026-11-30 全量实测**：vitest 654/654 · typecheck 干净 · **playwright 512/512 通过（62 文件 / 28.3 分钟）**
+      · `./gradlew build` BUILD SUCCESSFUL · 类名碰撞守卫 36 类 0 冲突。
+      另按「发版前对安装包内容做出现次数校验」核对了 jar：
+      `webui/assets/index-DhBvdrSu.js` 里 `panel-subagents` / `panel-section-head` /
+      `status-panel-btn` 各 1 次、`subagent-notify` 3 次——**安装包与源码一致**。
 - [x] T9.6 【不烧】spec.md FR-011 数据机制句回填（spec.md:127-131「订阅宿主事件…触发读 status」→ 通道 A `setWidget(subagent-async)`，引 probe.md §3/§4 作佐证）——消除 spec/plan 有意偏差的表述失配，供 `/speckit.analyze` 一致性检查通过（plan「与 spec 的偏差声明」节）
 
 ## 依赖与顺序
