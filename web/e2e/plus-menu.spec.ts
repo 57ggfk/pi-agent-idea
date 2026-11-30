@@ -189,7 +189,6 @@ test("a file the plugin cannot take says so — from the picker and from the pas
   await page.evaluate(() => {
     const dt = new DataTransfer();
     dt.items.add(new File(["hello"], "pasted.txt", { type: "text/plain" }));
-    document
     document.querySelector('[data-testid="composer-input"]')!.dispatchEvent(
       new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
     );
