@@ -23,8 +23,10 @@ test("@ file completion filters and inserts the selected path", async ({ page })
   await expect(menu.locator(".file-item").first()).toContainText("src/store/store.ts");
 
   await page.keyboard.press("Enter");
-  await expect(input).toHaveValue("@src/store/store.ts ");
-  // Menu closes once the token is complete (trailing space ends the query).
+  // 045 / FR-5a: a reference token carries the unified two-space trailing,
+  // the same text a drag or a paste produces.
+  await expect(input).toHaveValue("@src/store/store.ts  ");
+  // Menu closes once the token is complete (the trailing space ends the query).
   await expect(menu).toBeHidden();
 });
 

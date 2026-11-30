@@ -1,0 +1,298 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * The composer's "+" menu (spec 20261130-122608-composer-plus-menu).
+ *
+ * One popover collects what can be added to a message: an image, a project
+ * file, a skill, a command. The file is the new entry point — the paperclip
+ * button is gone — and it has to behave exactly like the typed paths do.
+ *
+ * The geometry assertions are the strict ones: the menu is measured
+ * against the tool window (`.app`), never against the viewport, and it
+ * must not lie on top of the input (FR-9).
+ */
+
+const MENU = "plus-menu";
+const BTN = "plus-menu-btn";
+
+async function openMenu(page: Page) {
+  await page.getByTestId(BTN).click();
+  await expect(page.getByTestId(MENU)).toBeVisible();
+}
+
+/** The rects the geometry rules are about. */
+async function rects(page: Page) {
+  return page.evaluate(() => {
+    const app = document.querySelector(".app")!.getBoundingClientRect();
+    const menu = document.querySelector('[data-testid="plus-menu"]')!.getBoundingClientRect();
+    const input = document.querySelector('[data-testid="composer-input"]')!.getBoundingClientRect();
+    return {
+      app: { l: app.left, t: app.top, r: app.right, b: app.bottom },
+      menu: { l: menu.left, t: menu.top, r: menu.right, b: menu.bottom },
+      input: { t: input.top, b: input.bottom },
+    };
+  });
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("empty-state")).toBeVisible();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+});
+
+test("the button is a plus button, and it says what it opens", async ({ page }) => {
+  const btn = page.getByTestId(BTN);
+  await expect(btn).toBeVisible();
+  await expect(btn).toHaveAttribute("aria-expanded", "false");
+  await expect(btn).toHaveAttribute("aria-haspopup", "menu");
+  // The paperclip is gone — the button no longer promises "images only".
+  await expect(page.locator('[data-testid="composer-controls"] .icon-btn')).toHaveCount(1);
+  await btn.click();
+  await expect(btn).toHaveAttribute("aria-expanded", "true");
+});
+
+test("the menu groups its entries and every entry is reachable", async ({ page }) => {
+  await openMenu(page);
+  const items = page.getByTestId("plus-menu-item");
+  expect(await items.count()).toBeGreaterThanOrEqual(4);
+  // Every entry carries its kind, its id and an accessible name.
+  const kinds = await items.evaluateAll((els) =>
+    els.map((el) => ({
+      kind: el.getAttribute("data-kind"),
+      id: el.getAttribute("data-id"),
+      label: el.querySelector(".plus-menu-item-label")?.textContent ?? "",
+    })),
+  );
+  for (const entry of kinds) {
+    expect(entry.kind).toBeTruthy();
+    expect(entry.id).toBeTruthy();
+    expect(entry.label.length).toBeGreaterThan(0);
+  }
+  expect(kinds.map((k) => k.kind)).toContain("image");
+  expect(kinds.map((k) => k.kind)).toContain("file-ref");
+  expect(kinds.map((k) => k.kind)).toContain("command");
+  // The group headings are there, and the empty skill group is not.
+  const sections = page.getByTestId("plus-menu-section-title");
+  expect(await sections.count()).toBeGreaterThanOrEqual(2);
+  await expect(sections.first()).toHaveText("Add");
+});
+
+test("the keyboard moves the highlight, Enter runs the entry, Escape closes", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  const highlighted = page.locator('[data-highlighted="true"]');
+  await expect(highlighted).toHaveCount(1);
+  await input.press("ArrowDown");
+  const second = await highlighted.getAttribute("data-id");
+  await input.press("ArrowUp");
+  expect(await highlighted.getAttribute("data-id")).not.toBe(second);
+  // The focus never leaves the input while the menu is open (FR-8).
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("composer-input");
+  // Escape closes the menu, the draft stays as it was.
+  await input.press("Escape");
+  await expect(page.getByTestId(MENU)).toHaveCount(0);
+  expect(await input.inputValue()).toBe("");
+});
+
+test("Enter with the menu open runs the entry and does not send the message", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  // A real draft: with an empty one a double fire would send nothing and
+  // the assertion could not tell the difference.
+  await input.type("hello");
+  await openMenu(page);
+  await input.press("Enter");
+  // The menu is gone and the transcript is still empty: one Enter, one
+  // action — the double fire (run the entry AND send) is the bug this
+  // guards (FR-8).
+  await expect(page.getByTestId(MENU)).toHaveCount(0);
+  await expect(page.getByTestId("message-item")).toHaveCount(0);
+  expect(await input.inputValue()).toBe("hello");
+});
+
+test("typing closes the menu and the character lands in the input", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  await input.type("Z");
+  await expect(page.getByTestId(MENU)).toHaveCount(0);
+  expect(await input.inputValue()).toBe("Z");
+});
+
+test("referencing a project file opens the @ menu and yields the same token as typing", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  await page.getByTestId("plus-menu-item").filter({ hasText: "Reference project file" }).click();
+  // The @ menu takes over — no second list of files is needed.
+  await expect(page.getByTestId("file-menu")).toBeVisible();
+  const fromMenu = await page.getByTestId("file-menu").locator(".file-item").first().textContent();
+  await page.getByTestId("file-menu").locator(".file-item").first().click();
+  const menuToken = await input.inputValue();
+  // The typed path produces the very same token (FR-5a: two spaces).
+  await input.fill("");
+  await input.type("@");
+  await expect(page.getByTestId("file-menu")).toBeVisible();
+  const typedName = await page.getByTestId("file-menu").locator(".file-item").first().textContent();
+  expect(typedName).toBe(fromMenu);
+  await page.getByTestId("file-menu").locator(".file-item").first().click();
+  expect(await input.inputValue()).toBe(menuToken);
+  expect(menuToken.endsWith("  ")).toBe(true);
+});
+
+test("a skill is inserted as the text pi parses", async ({ page }) => {
+  await page.goto("/?skills=rich");
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  const skill = page.getByTestId("plus-menu-item").filter({ hasText: "manual-skill" });
+  await expect(skill).toHaveCount(1);
+  await skill.click();
+  // Exactly one trailing space, so pi parses an empty argument list.
+  expect(await input.inputValue()).toBe("/skill:manual-skill ");
+});
+
+test("a command runs on the plugin's own surface, a pi command is inserted", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  await page.getByTestId("plus-menu-item").filter({ hasText: "fix-tests" }).click();
+  expect(await input.inputValue()).toBe("/fix-tests ");
+  await input.fill("");
+  await openMenu(page);
+  await page.getByTestId("plus-menu-item").filter({ hasText: "model" }).first().click();
+  // A built-in runs locally: the picker opens and nothing is sent.
+  await expect(page.getByTestId("model-popover")).toBeVisible();
+  expect(await input.inputValue()).toBe("");
+});
+
+test("a file the plugin cannot take says so — from the picker and from the paste", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await page.setInputFiles('input[type="file"]', {
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("hello"),
+  });
+  const hint = page.getByTestId("plus-unsupported-type");
+  await expect(hint).toBeVisible();
+  // The notice names the reason and the way out.
+  await expect(hint).toContainText("cannot be attached as an image");
+  await expect(hint).toContainText("Reference project file");
+  await expect(page.getByTestId("image-chips")).toHaveCount(0);
+
+  // The paste path used to swallow the file without a word (FR-15).
+  await page.getByTestId("plus-unsupported-type-dismiss").click();
+  await expect(hint).toHaveCount(0);
+  await input.click();
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(["hello"], "pasted.txt", { type: "text/plain" }));
+    document
+    document.querySelector('[data-testid="composer-input"]')!.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(hint).toBeVisible();
+  await expect(hint).toContainText("cannot be attached as an image");
+});
+
+test("a supported file shows the image chip and no failure notice", async ({ page }) => {
+  await page.getByTestId("composer-input").click();
+  await page.setInputFiles('input[type="file"]', {
+    name: "tiny.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  });
+  await expect(page.getByTestId("image-chips")).toBeVisible();
+  await expect(page.getByTestId("plus-unsupported-type")).toHaveCount(0);
+});
+
+test("every command is listed — the menu does not cut the tail at 8", async ({ page }) => {
+  await page.goto("/?commands=12");
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  const commands = page.locator('[data-testid="plus-menu-item"][data-kind="command"]');
+  // 12 pi commands + the 7 built-ins; the 9th pi command is still there.
+  expect(await commands.count()).toBeGreaterThanOrEqual(19);
+  await expect(page.locator('[data-id="extra-command-12"]')).toHaveCount(1);
+});
+
+test("the menu stays inside the tool window", async ({ page }) => {
+  await page.getByTestId("composer-input").click();
+  await openMenu(page);
+  const g = await rects(page);
+  expect(g.menu.l).toBeGreaterThanOrEqual(g.app.l);
+  expect(g.menu.r).toBeLessThanOrEqual(g.app.r);
+  expect(g.menu.t).toBeGreaterThanOrEqual(g.app.t);
+  expect(g.menu.b).toBeLessThanOrEqual(g.app.b);
+  // And it must not lie on top of the input.
+  expect(g.menu.b).toBeLessThanOrEqual(g.input.t + 1);
+});
+
+test("a narrow window clamps the menu instead of overflowing", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.getByTestId("composer-input").click();
+  await openMenu(page);
+  await page.waitForTimeout(200);
+  let g = await rects(page);
+  expect(g.menu.l).toBeGreaterThanOrEqual(g.app.l);
+  expect(g.menu.r).toBeLessThanOrEqual(g.app.r);
+  expect(g.menu.b).toBeLessThanOrEqual(g.app.b);
+
+  await page.setViewportSize({ width: 200, height: 720 });
+  await page.waitForTimeout(300);
+  g = await rects(page);
+  expect(g.menu.l).toBeGreaterThanOrEqual(g.app.l);
+  expect(g.menu.r).toBeLessThanOrEqual(g.app.r);
+  expect(g.menu.b).toBeLessThanOrEqual(g.app.b);
+
+  // Below the width a menu floor would take over, the floor itself is the
+  // bug: 160px of menu in a 150px window does not fit (the popover next
+  // door still has that floor, and that is why it overflows).
+  await page.setViewportSize({ width: 150, height: 720 });
+  await page.waitForTimeout(300);
+  g = await rects(page);
+  expect(g.menu.l).toBeGreaterThanOrEqual(g.app.l);
+  expect(g.menu.r).toBeLessThanOrEqual(g.app.r);
+  expect(g.menu.b).toBeLessThanOrEqual(g.app.b);
+});
+
+test("only one menu is ever open", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+
+  // The @ menu is open; the plus button replaces it.
+  await input.type("@");
+  await expect(page.getByTestId("file-menu")).toBeVisible();
+  await page.getByTestId(BTN).click();
+  await expect(page.getByTestId("file-menu")).toHaveCount(0);
+  await expect(page.getByTestId(MENU)).toBeVisible();
+
+  // A draft that nominates two menus shows one of them (the @ menu wins).
+  await input.fill("");
+  await input.type("/@foo");
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId("file-menu")).toHaveCount(1);
+  await expect(page.getByTestId("slash-menu")).toHaveCount(0);
+});
+
+test("the other overlays and the plus menu exclude each other", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  // OptionsPopover open -> the plus button replaces it.
+  await page.getByTestId("options-btn").click();
+  await expect(page.getByTestId("options-menu")).toBeVisible();
+  await page.getByTestId(BTN).click();
+  await expect(page.getByTestId("options-menu")).toHaveCount(0);
+  await expect(page.getByTestId(MENU)).toBeVisible();
+  // And the other way round.
+  await page.getByTestId("options-btn").click();
+  await expect(page.getByTestId("options-menu")).toBeVisible();
+  await expect(page.getByTestId(MENU)).toHaveCount(0);
+});

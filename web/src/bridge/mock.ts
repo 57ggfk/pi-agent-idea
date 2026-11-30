@@ -2161,6 +2161,10 @@ export class MockBridge implements Bridge {
                 description: "Reload the model catalog (Pi Agent plugin)",
                 source: "extension",
               },
+              // ?commands=N adds N extension commands: the "+" menu shows every
+              // command, while the slash menu truncates to 8 — a menu that
+              // cuts the tail is a menu nobody can reach the end of.
+              ...extraCommands(Number(query()?.get("commands") ?? 0)),
             ],
           },
         };
@@ -3033,6 +3037,22 @@ interface CustomProviderRecord {
 
 function maskMockKey(key: string): string {
   return key.length <= 6 ? "•••" : `${key.slice(0, 3)}…${key.slice(-2)}`;
+}
+
+/**
+ * The extension commands the `?commands=N` knob adds.
+ *
+ * The "+" menu shows every command pi knows; the slash menu cuts the list at
+ * 8. A fixture that can grow past that is what makes the difference
+ * observable.
+ */
+function extraCommands(count: number): Array<{ name: string; description: string; source: string }> {
+  if (!Number.isFinite(count) || count <= 0) return [];
+  return Array.from({ length: count }, (_, i) => ({
+    name: `extra-command-${i + 1}`,
+    description: `Extra extension command ${i + 1}`,
+    source: "extension",
+  }));
 }
 
 // Sample project-relative paths served for the `files.list` bridge method
