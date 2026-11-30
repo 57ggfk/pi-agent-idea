@@ -346,3 +346,44 @@ test("a pasted project file stays a reference, not a failed attachment", async (
   // and there is no "not supported" notice: a reference is not a failure.
   await expect(page.getByTestId("plus-unsupported-type")).toHaveCount(0);
 });
+
+
+test("a click outside closes the menu", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  // A click on the transcript — outside the menu and outside the trigger.
+  await page.getByTestId("empty-state").click({ force: true });
+  await expect(page.getByTestId(MENU)).toHaveCount(0);
+});
+
+test("the textarea points at the highlighted entry (aria-activedescendant)", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  const active = await input.getAttribute("aria-activedescendant");
+  expect(active).toBeTruthy();
+  const row = page.locator("#" + active);
+  await expect(row).toHaveCount(1);
+  await expect(row).toHaveAttribute("role", "menuitem");
+  await expect(row).toHaveAttribute("data-highlighted", "true");
+  // And the focus is still in the textarea — the highlight is announced
+  // from there, not by moving the focus (FR-8).
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("composer-input");
+});
+
+test("the model and thinking pickers exclude the plus menu", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  await page.getByTestId("model-chip").click();
+  await expect(page.getByTestId("model-popover")).toBeVisible();
+  await expect(page.getByTestId(MENU)).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("model-popover")).toHaveCount(0);
+  // The thinking picker too.
+  await openMenu(page);
+  await page.getByTestId("thinking-select").click();
+  await expect(page.getByTestId("thinking-menu")).toBeVisible();
+  await expect(page.getByTestId(MENU)).toHaveCount(0);
+});
