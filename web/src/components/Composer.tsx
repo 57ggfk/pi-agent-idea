@@ -27,10 +27,26 @@ import SendButton from "./SendButton";
 import ThinkingPicker from "./ThinkingPicker";
 import OptionsPopover from "./OptionsPopover";
 import MenuNotice, { composerNoticeCopy, plusNoticeCopy, type MenuState } from "./MenuNotice";
-import PlusMenu from "./PlusMenu";
-import { buildPlusMenuSections, type PlusMenuItem } from "../lib/plusMenu";
+import PlusMenu, { type PlusMenuNotice } from "./PlusMenu";
+import {
+  buildPlusMenuSections,
+  flattenPlusMenuItems,
+  plusMenuItemDomId,
+  PLUS_MENU_SECTION_COMMAND,
+  PLUS_MENU_SECTION_SKILL,
+  type PlusMenuItem,
+} from "../lib/plusMenu";
 import { tip } from "./Tooltip";
 import Icon from "./Icon";
+
+/**
+ * Which of the composer's menus owns the screen.
+ *
+ * "none" means no composer menu is open. The three menus are mutually
+ * exclusive by construction: the layer decides who is painted and who
+ * answers the keyboard (FR-10).
+ */
+type MenuLayer = "none" | "plus" | "at" | "slash";
 
 interface PendingImage {
   data: string; // base64 without data: prefix
@@ -195,7 +211,6 @@ export default function Composer() {
   const [fileHighlight, setFileHighlight] = useState(0);
   // The "+" menu's own state. Phase 3b moves the visibility into the shared
   // menu-layer state machine; until then the menu owns its open flag here.
-  const [plusOpen, setPlusOpen] = useState(false);
   const [plusHighlight, setPlusHighlight] = useState(0);
   const send = usePiStore((s) => s.sendImages);
   const abort = usePiStore((s) => s.abort);
@@ -206,6 +221,9 @@ export default function Composer() {
   const pendingSwitch = usePiStore((s) => s.pendingSwitch);
   const commands = usePiStore((s) => s.commands);
   const skills = usePiStore((s) => s.skills);
+  const skillsStatus = usePiStore((s) => s.skillsStatus);
+  const skillsError = usePiStore((s) => s.skillsError);
+  const loadSkills = usePiStore((s) => s.loadSkills);
   const runBuiltinCommand = usePiStore((s) => s.runBuiltinCommand);
   const files = usePiStore((s) => s.files);
   const filesSource = usePiStore((s) => s.sources.files);
@@ -831,10 +849,24 @@ export default function Composer() {
     }
   }, [composerResetSeq]);
 
+  /**
+   * Whether the "+" menu is open.
+   *
+   * The layer below is DERIVED, not stored: the draft says which of the two
+   * text menus it asks for, and the "+" menu outranks both of them. Deriving
+   * it during the render keeps it in step with the keystroke — a stored layer
+   * would lag one frame behind, and the Enter that follows the last character
+   * would arrive before the menu knew it was open.
+   */
+  const [plusOpen, setPlusOpen] = useState(false);
+
   const slashQuery = /^\//.test(text) && !text.includes(" ") ? text.slice(1).toLowerCase() : null;
   // The menus no longer require matches to show up: a query with no result used
   // to close the menu silently, which is indistinguishable from "broken".
-  const slashOpen = slashQuery !== null && !slashDismissed;
+  // The text-derived values below are CANDIDATES: they say which menu the
+  // draft asks for. Whether a menu is actually painted is decided by
+  // activeMenu alone, so two menus can never be open at the same time.
+  const slashCandidate = slashQuery !== null && !slashDismissed;
   // pi's TUI-layer built-ins (lib/builtinCommands.ts) lead the menu, like the
   // pi TUI itself does. They execute on plugin surfaces and never reach the
   // prompt path — sending "/model" verbatim would feed it to the LLM.
@@ -862,6 +894,45 @@ export default function Composer() {
     [skills, commands, t],
   );
 
+  /**
+   * The three states of the two dynamic sections.
+   *
+   * The skill list and the command list can each be loading, broken or empty,
+   * and the three must be told apart (FR-13a / FR-13b). An empty skill list
+   * is not an error and not a notice: the section simply is not there
+   * (FR-11) — the logic layer already leaves it out.
+   */
+  const plusNotices = useMemo(() => {
+    const notices: Record<string, PlusMenuNotice> = {};
+    if (skillsStatus === "loading") {
+      notices[PLUS_MENU_SECTION_SKILL] = { state: "loading" };
+    } else if (skillsStatus === "failed") {
+      notices[PLUS_MENU_SECTION_SKILL] = {
+        state: "failed",
+        error: skillsError,
+        onRetry: () => void loadSkills(),
+      };
+    }
+    if (commandsSource.status === "loading") {
+      notices[PLUS_MENU_SECTION_COMMAND] = { state: "loading" };
+    } else if (commandsSource.status === "failed") {
+      notices[PLUS_MENU_SECTION_COMMAND] = {
+        state: "failed",
+        error: commandsSource.error,
+        onRetry: () => void retrySource("commands"),
+      };
+    } else {
+      const commandSection = plusSections.find((s) => s.titleKey === PLUS_MENU_SECTION_COMMAND);
+      if (commandSection && commandSection.items.length === 0) {
+        notices[PLUS_MENU_SECTION_COMMAND] = { state: "empty" };
+      }
+    }
+    return notices;
+  }, [skillsStatus, skillsError, commandsSource.status, commandsSource.error, plusSections, loadSkills, retrySource]);
+
+  /** Every "+" menu entry, flattened — the keyboard walks this list. */
+  const plusHighlightItems = useMemo(() => flattenPlusMenuItems(plusSections), [plusSections]);
+
   const builtinEntries: SlashEntry[] = useMemo(
     () =>
       BUILTIN_COMMANDS.map((c) => ({
@@ -872,7 +943,7 @@ export default function Composer() {
       })),
     [t],
   );
-  const slashMatches = slashOpen
+  const slashMatches = slashCandidate
     ? [...builtinEntries, ...commands]
         .filter((c) => c.name.toLowerCase().includes(slashQuery))
         .slice(0, 8)
@@ -880,10 +951,25 @@ export default function Composer() {
 
   const atMatch = AT_QUERY_RE.exec(text);
   const atQuery = atMatch ? atMatch[1] : null;
-  const atOpen = atQuery !== null && !fileDismissed;
-  const fileMatches = atOpen
+  const atCandidate = atQuery !== null && !fileDismissed;
+  const fileMatches = atCandidate
     ? files.filter((f) => f.toLowerCase().includes(atQuery.toLowerCase())).slice(0, FILE_MENU_MAX)
     : [];
+
+  /**
+   * Which menu owns the screen.
+   *
+   * One layer decides who is visible and who answers the keyboard (FR-10).
+   * The "+" menu outranks the two text menus, and the file menu outranks the
+   * slash menu — so "/@foo" shows exactly one menu, not two.
+   */
+  const activeMenu: MenuLayer = plusOpen
+    ? "plus"
+    : atCandidate
+      ? "at"
+      : slashCandidate
+        ? "slash"
+        : "none";
 
   // "No matching files" is only the truth once the list has actually loaded.
   // Before, an empty menu meant one of four things and looked identical in all
@@ -906,16 +992,20 @@ export default function Composer() {
           : "loading";
   // A bridge that does not implement the call at all gets no menu: showing a
   // permanent "failed" badge for a feature that cannot exist is noise.
-  const fileMenuShown = atOpen && filesSource.status !== "unsupported";
-  const slashMenuShown = slashOpen && commandsSource.status !== "unsupported";
+  //
+  // The layer decides who is painted. The candidates above only say what the
+  // draft asks for; without this arbitration "/@foo" would paint both the
+  // file menu and the slash menu.
+  const fileMenuShown = activeMenu === "at" && filesSource.status !== "unsupported";
+  const slashMenuShown = activeMenu === "slash" && commandsSource.status !== "unsupported";
 
   // Opening `@` re-reads the file list once it is stale (FR-006). Keyed on
   // *opening* the menu, not on every keystroke: the old code fired a request
   // per character and had to back off to survive it.
   useEffect(() => {
-    if (!atOpen) return;
+    if (!atCandidate) return;
     if (needsRefresh(usePiStore.getState().sources.files)) void loadFiles();
-  }, [atOpen, loadFiles]);
+  }, [atCandidate, loadFiles]);
 
   const doSend = async () => {
     // 021: the send path is gated on the switch, not just the button (a
@@ -968,6 +1058,30 @@ export default function Composer() {
     cancelEditMessage();
     setText("");
     collapseComposer();
+  };
+
+  /**
+   * Opens the "+" menu and loads the skill list.
+   *
+   * The list is fetched on open, not at startup: it can be long, and nobody
+   * needs it before they ask for it (plan.md §2.7).
+   */
+  const openPlusMenu = () => {
+    setPlusOpen(true);
+    setPlusHighlight(0);
+    void loadSkills();
+  };
+
+  /**
+   * Runs a "+" menu entry.
+   *
+   * Phase 4 gives each kind its action; until then the menu closes, which is
+   * the one thing every action has in common.
+   */
+  const runPlusItem = (item: PlusMenuItem) => {
+    setPlusOpen(false);
+    setPlusHighlight(0);
+    void item;
   };
 
   const applySlashCommand = (entry: SlashEntry) => {
@@ -1429,12 +1543,26 @@ export default function Composer() {
           placeholder={t("composer.placeholder")}
           rows={1}
           value={text}
+          // Which menu owns the screen — the single source of truth (FR-10).
+          // It is on the DOM so the e2e can assert the exclusivity without
+          // reaching into the component.
+          data-menu={activeMenu}
+          // The focus never leaves the textarea while a menu is open, so the
+          // highlight is announced from here (FR-8).
+          aria-activedescendant={
+            activeMenu === "plus" && plusHighlightItems[plusHighlight]
+              ? plusMenuItemDomId(plusHighlight)
+              : undefined
+          }
           onScroll={syncMirrorScroll}
           onChange={(e) => {
             setText(e.target.value);
             setHighlightIndex(0);
             setSlashDismissed(false);
             setFileDismissed(false);
+            // Typing closes the "+" menu — the keystroke belongs to the
+            // textarea, and the menu must not swallow it (spec US4).
+            setPlusOpen(false);
             if (!composingRef.current) autosize(e.target, e.target.closest(".app") as HTMLElement | null);
           }}
           onCompositionStart={() => {
@@ -1473,7 +1601,41 @@ export default function Composer() {
             }
           }}
           onKeyDown={(e) => {
-            if (atOpen) {
+            // The "+" menu answers the keyboard first — it is the topmost
+            // layer. Everything about it lives HERE and nowhere else: a
+            // document-level listener would see the same Enter (the textarea
+            // handler preventDefaults it but does not stopPropagation) and
+            // would run the item AND send the message (FR-8).
+            if (activeMenu === "plus") {
+              const items = plusHighlightItems;
+              if (items.length > 0) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setPlusHighlight((i) => Math.min(i + 1, items.length - 1));
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setPlusHighlight((i) => Math.max(i - 1, 0));
+                  return;
+                }
+                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                  e.preventDefault();
+                  const item = items[Math.min(plusHighlight, items.length - 1)];
+                  if (item) runPlusItem(item);
+                  return;
+                }
+              }
+              if (e.key === "Escape") {
+                // Close the topmost layer only — the text stays and the
+                // caret stays in the textarea.
+                e.preventDefault();
+                setPlusOpen(false);
+                setPlusHighlight(0);
+                return;
+              }
+            }
+            if (activeMenu === "at") {
               if (fileMatches.length > 0) {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
@@ -1498,7 +1660,7 @@ export default function Composer() {
                 return;
               }
             }
-            if (slashOpen) {
+            if (activeMenu === "slash") {
               if (slashMatches.length > 0) {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
@@ -1527,7 +1689,7 @@ export default function Composer() {
             // (018 US1, separator space included). Skipped while the @ menu
             // is open: the trailing token is then a query being typed, which
             // must edit character-wise.
-            if (e.key === "Backspace" && !atOpen && !slashOpen) {
+            if (e.key === "Backspace" && activeMenu === "none") {
               const ta = taRef.current;
               if (ta && ta.selectionStart === ta.selectionEnd) {
                 const span = tokenBackspaceAt(tokens, text, ta.selectionStart);
@@ -1568,16 +1730,19 @@ export default function Composer() {
           <div className="tools-left">
             <PlusMenu
               open={plusOpen}
-              onOpenChange={setPlusOpen}
+              onOpenChange={(open) => {
+                // The layer owns the visibility; the button only asks for it.
+                if (open) openPlusMenu();
+                else {
+                  setPlusOpen(false);
+                  setPlusHighlight(0);
+                }
+              }}
               sections={plusSections}
+              notices={plusNotices}
               highlight={plusHighlight}
               onHighlightChange={setPlusHighlight}
-              onSelect={(item: PlusMenuItem) => {
-                // Phase 3b/4 own what an item does; for now the menu closes.
-                setPlusOpen(false);
-                setPlusHighlight(0);
-                void item;
-              }}
+              onSelect={runPlusItem}
               noticeCopy={plusNoticeCopy(t, t("plus.state.noCommands"))}
             />
             <span className="divider" aria-hidden="true" />

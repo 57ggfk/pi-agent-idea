@@ -69,6 +69,14 @@ export default function PlusMenu({
   const indexOf = new Map<PlusMenuItem, number>();
   items.forEach((item, i) => indexOf.set(item, i));
 
+  // The notices whose section is not on screen: a list that is still loading
+  // has no entries, so its section has no heading either — its line goes to
+  // the bottom of the menu instead (FR-13a).
+  const orphanNotices = Object.entries(notices ?? {}).filter(
+    (entry): entry is [string, PlusMenuNotice] =>
+      !sections.some((section) => section.titleKey === entry[0]),
+  );
+
   // A click outside closes the menu. The trigger sits inside the root, so
   // clicking it does not close it here — the button's own click toggles.
   useEffect(() => {
@@ -155,6 +163,9 @@ export default function PlusMenu({
         >
           {sections.map((section) => {
             const notice = notices?.[section.titleKey];
+            // A loading section shows the notice alone: a heading with
+            // nothing under it reads like a broken group (FR-13a).
+            const loading = notice?.state === "loading";
             return (
               <div
                 className="plus-menu-section"
@@ -163,16 +174,18 @@ export default function PlusMenu({
                 aria-label={section.ariaLabel}
                 data-section={section.titleKey}
               >
-                <div
-                  className="plus-menu-section-title"
-                  data-testid="plus-menu-section-title"
-                  data-section={section.titleKey}
-                >
-                  {t(section.titleKey)}
-                </div>
-                {section.description ? (
+                {loading ? null : (
+                  <div
+                    className="plus-menu-section-title"
+                    data-testid="plus-menu-section-title"
+                    data-section={section.titleKey}
+                  >
+                    {t(section.titleKey)}
+                  </div>
+                )}
+                {loading || !section.description ? null : (
                   <div className="plus-menu-section-desc">{section.description}</div>
-                ) : null}
+                )}
                 {notice ? (
                   <MenuNotice
                     state={notice.state}
@@ -213,6 +226,21 @@ export default function PlusMenu({
               </div>
             );
           })}
+          {/*
+           * A notice for a section that is not on screen — the skill list is
+           * still loading, so the section has no entries yet and no heading
+           * either. Its line belongs at the bottom of the menu (FR-13a).
+           */}
+          {orphanNotices.map(([key, notice]) => (
+            <MenuNotice
+              key={key}
+              state={notice.state}
+              testId={"plus-menu-" + key}
+              copy={noticeCopy}
+              error={notice.error}
+              onRetry={() => notice.onRetry?.()}
+            />
+          ))}
         </div>
       ) : null}
     </div>
