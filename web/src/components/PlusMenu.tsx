@@ -125,10 +125,33 @@ export default function PlusMenu({
     };
     place();
     window.addEventListener("resize", place);
+    // The composer box is the anchor, and it MOVES: the textarea autosizes
+    // while the user types, which lifts the box's top edge and used to leave
+    // the menu lying on top of the textarea (FR-9).
+    const composer = document.querySelector(".composer-inner") ?? document.querySelector(".composer-box");
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    if (composer) ro?.observe(composer);
     if (rootRef.current) ro?.observe(rootRef.current);
+    // A box can also move without resizing (the transcript above it grows),
+    // and a ResizeObserver stays silent then. The anchor's position is
+    // therefore watched frame by frame — but only while it actually moves.
+    let frame = 0;
+    let lastTop = Number.NaN;
+    const track = () => {
+      frame = requestAnimationFrame(() => {
+        const box = document.querySelector(".composer-inner");
+        const top = box ? box.getBoundingClientRect().top : Number.NaN;
+        if (top !== lastTop) {
+          lastTop = top;
+          place();
+        }
+        track();
+      });
+    };
+    track();
     return () => {
       window.removeEventListener("resize", place);
+      cancelAnimationFrame(frame);
       ro?.disconnect();
     };
   }, [open, sections]);
@@ -207,7 +230,6 @@ export default function PlusMenu({
                         data-kind={item.kind}
                         data-id={item.id}
                         data-highlighted={index === highlight ? "true" : undefined}
-                        aria-selected={index === highlight}
                         onMouseDown={(e) => {
                           // mousedown, not click: the textarea must not lose
                           // focus before the item runs.

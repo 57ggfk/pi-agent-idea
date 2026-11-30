@@ -26,6 +26,7 @@ import {
 
 /** Localized copy — the module never reads i18n itself. */
 const TEXT: PlusMenuText = {
+  add: { label: "Add", description: "Add something to the next message" },
   image: { label: "Insert image", description: "Attach an image to the next message" },
   fileRef: { label: "Reference project file", description: "Add a project file as context" },
   skill: { label: "Skill", description: "Run a skill of this project" },

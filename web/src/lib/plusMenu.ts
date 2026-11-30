@@ -99,6 +99,8 @@ export interface PlusMenuLabel {
  * these texts only cover the static actions and the fallbacks.
  */
 export interface PlusMenuText {
+  /** Copy for the "add" group — its accessible name. */
+  add: PlusMenuLabel;
   /** Copy for the static "insert image" action. */
   image: PlusMenuLabel;
   /** Copy for the static "reference project file" action. */
@@ -135,7 +137,10 @@ export function buildPlusMenuSections(
     {
       titleKey: PLUS_MENU_SECTION_ADD,
       description: text.fileRef.description,
-      ariaLabel: text.fileRef.label,
+      // The group's own name, not one of its children's: the group holds the
+      // image AND the file reference, so naming it after either of them
+      // would announce the group as one of its own entries.
+      ariaLabel: text.add.label,
       items: [imageItem(text), fileRefItem(text)],
     },
   ];
