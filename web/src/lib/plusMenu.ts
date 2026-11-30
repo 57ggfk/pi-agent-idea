@@ -136,7 +136,10 @@ export function buildPlusMenuSections(
   const sections: PlusMenuSection[] = [
     {
       titleKey: PLUS_MENU_SECTION_ADD,
-      description: text.fileRef.description,
+      // No description of its own: the group holds two actions and each of
+      // them carries its own line. A group line that repeats one of its
+      // entries reads like a mistake (and the entries are the same words).
+      description: text.add.description,
       // The group's own name, not one of its children's: the group holds the
       // image AND the file reference, so naming it after either of them
       // would announce the group as one of its own entries.

@@ -892,7 +892,7 @@ export default function Composer() {
       buildPlusMenuSections(
         { skills, commands },
         {
-          add: { label: t("plus.section.add"), description: t("plus.item.image.desc") },
+          add: { label: t("plus.section.add"), description: "" },
           image: { label: t("plus.item.image.label"), description: t("plus.item.image.desc") },
           fileRef: { label: t("plus.item.fileRef.label"), description: t("plus.item.fileRef.desc") },
           skill: { label: t("plus.item.skill.label"), description: t("plus.item.skill.desc") },

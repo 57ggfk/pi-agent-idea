@@ -307,7 +307,7 @@ console.log(
 2. **`store.init()` 里多个 `get_*` 请求失败被静默吞掉**（`store.ts:312-336`），失败后没有任何重试或可见提示，问题 1 就是这种静默失败的典型表现。 **→ 部分修**：新增 `refreshCommands()`，并在 `pi-state=running` 时补拉 `commands` / `models` / `thinkingLevels`；打开菜单时再兜一次。仍然是 `console.warn`，没有做成可见提示。
 3. **`filesCache` 无失效机制**：新建/删除项目文件后 `@` 列表不会更新，要重开 tool window 才刷新。 **→ 部分修**：失败不再写死空缓存、可重试；`files.list` 命中后端 `FILES_TTL_MS` 缓存，所以「项目里新增文件后」仍需等 TTL 或重开窗口。
 4. **`web/probe-empty-state.mjs`**：为定位问题 5 写的只读测量脚本（Chromium 下量 `.empty-logo` 中心、doc 溢出、空态实例数），未跟踪、可保留复用或随时删除。 **→ 保留**；本次同款探针 `web/probe-ui-fixes.mjs` 也保留（量轴心与各弹层的 rect）。
-5. **新发现（本次修复时确认）**：`e2e` 里 `toBeVisible()` 只要求「有非空包围盒」，所以「元素被画到工具窗口外面」这类 bug 全绿通过 —— 这才是这 8 条能一起活到发版的原因。新增 `web/e2e/layout-regressions.spec.ts` 按截图/几何值断言（rect 在 `.app` 内、轴心相等、无横向溢出），专门堵这个口子。
+5. **新发现（本次修复时确认）**：`e2e` 里 `toBeVisible()` 只要求「有非空包围盒」，所以「元素被画到工具窗口外面」这类 bug 全绿通过 —— 这才是这 8 条能一起活到发版的原因。新增 `web/e2e/layout-regressions.spec.ts` 按截图/几何值断言（rect 在 `.app` 内、轴心相等、无横向溢出），专门堵这个口子。 **→ 仍然成立**：加号菜单（spec 20261130-122608-composer-plus-menu）作为新弹层沿用同一条规矩——`web/e2e/plus-menu.spec.ts` 断言菜单四边在 `.app` 内、不压住输入框、窄窗口（320px 与 150px）不溢出；真机在 IDEA 2024.3.1 的 JCEF 里实测（工具窗 455px 宽）：菜单 25–325px，输入框顶 760px、菜单底 747px，不越界也不遮挡。
 
 ## 修复顺序（实际执行）
 
