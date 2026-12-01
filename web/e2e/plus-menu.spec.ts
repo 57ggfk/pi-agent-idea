@@ -12,6 +12,13 @@ import { expect, test, type Page } from "@playwright/test";
  * must not lie on top of the input (FR-9).
  */
 
+declare global {
+  interface Window {
+    /** Registered by the MockBridge constructor for e2e ide-event injection. */
+    __piMockIde?: (data: unknown) => void;
+  }
+}
+
 const MENU = "plus-menu";
 const BTN = "plus-menu-btn";
 
@@ -44,7 +51,7 @@ test("the button is a plus button, and it says what it opens", async ({ page }) 
   const btn = page.getByTestId(BTN);
   await expect(btn).toBeVisible();
   await expect(btn).toHaveAttribute("aria-expanded", "false");
-  await expect(btn).toHaveAttribute("aria-haspopup", "menu");
+  await expect(btn).toHaveAttribute("aria-haspopup", "listbox");
   // The paperclip is gone — the button no longer promises "images only".
   await expect(page.locator('[data-testid="composer-controls"] .icon-btn')).toHaveCount(1);
   await btn.click();
@@ -368,7 +375,7 @@ test("the textarea points at the highlighted entry (aria-activedescendant)", asy
   expect(active).toBeTruthy();
   const row = page.locator("#" + active);
   await expect(row).toHaveCount(1);
-  await expect(row).toHaveAttribute("role", "menuitem");
+  await expect(row).toHaveAttribute("role", "option");
   await expect(row).toHaveAttribute("data-highlighted", "true");
   // And the focus is still in the textarea — the highlight is announced
   // from there, not by moving the focus (FR-8).
@@ -389,4 +396,64 @@ test("the model and thinking pickers exclude the plus menu", async ({ page }) =>
   await page.getByTestId("thinking-select").click();
   await expect(page.getByTestId("thinking-menu")).toBeVisible();
   await expect(page.getByTestId(MENU)).toHaveCount(0);
+});
+
+
+test("the menu closes when the composer gets a new draft", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await input.type("hello");
+  await openMenu(page);
+  await expect(page.getByTestId(MENU)).toBeVisible();
+  // The IDE hands the composer a new draft ("Explain with Pi") — no click,
+  // so nothing else could close the menu. The menu belongs to the draft it
+  // was opened for and must go with it.
+  await page.evaluate(() => window.__piMockIde?.({ kind: "prompt", text: "explain this" }));
+  await expect(page.getByTestId(MENU)).toHaveCount(0);
+  // The injected text carries the unified trailing (045).
+  await expect(input).toHaveValue("explain this  ");
+});
+
+test("a good pick clears the complaint of the previous one", async ({ page }) => {
+  await page.getByTestId("composer-input").click();
+  await page.setInputFiles('input[type="file"]', {
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("hello"),
+  });
+  const hint = page.getByTestId("plus-unsupported-type");
+  await expect(hint).toBeVisible();
+  // The notice names the FILE, not the MIME type — the user has to know
+  // which one was refused.
+  await expect(hint).toContainText("notes.txt");
+  await expect(hint).not.toContainText("text/plain");
+  // A supported file afterwards replaces the complaint.
+  await page.setInputFiles('input[type="file"]', {
+    name: "tiny.png",
+    mimeType: "image/png",
+    buffer: Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64",
+    ),
+  });
+  await expect(page.getByTestId("image-chips")).toBeVisible();
+  await expect(hint).toHaveCount(0);
+});
+
+test("the popup is a listbox whose options the textarea points at", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  // The focus stays in the textarea, so the popup is a listbox the
+  // textarea points at — not a menu that expects the focus inside it.
+  await expect(page.getByTestId(MENU)).toHaveAttribute("role", "listbox");
+  const active = await input.getAttribute("aria-activedescendant");
+  expect(active).toBeTruthy();
+  const option = page.locator("#" + active);
+  await expect(option).toHaveAttribute("role", "option");
+  await expect(option).toHaveAttribute("aria-selected", "true");
+  // aria-owns makes the reference valid: the popup is a logical child of
+  // the textarea, so the active descendant is reachable.
+  await expect(input).toHaveAttribute("aria-owns", "plus-menu");
+  await expect(input).toHaveAttribute("aria-expanded", "true");
 });

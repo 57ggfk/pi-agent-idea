@@ -164,7 +164,7 @@ export default function PlusMenu({
         data-testid="plus-menu-btn"
         aria-label={t("plus.button.aria")}
         aria-expanded={open}
-        aria-haspopup="menu"
+        aria-haspopup="listbox"
         aria-controls={open ? "plus-menu" : undefined}
         {...tip(t("plus.button.aria"))}
         // mousedown prevents the default focus move, so the textarea keeps the
@@ -180,7 +180,7 @@ export default function PlusMenu({
           className="plus-menu"
           id="plus-menu"
           data-testid="plus-menu"
-          role="menu"
+          role="listbox"
           aria-label={t("plus.button.aria")}
           ref={menuRef}
         >
@@ -225,11 +225,12 @@ export default function PlusMenu({
                         key={item.kind + "-" + item.id}
                         id={plusMenuItemDomId(index)}
                         className="plus-menu-item"
-                        role="menuitem"
+                        role="option"
                         data-testid="plus-menu-item"
                         data-kind={item.kind}
                         data-id={item.id}
                         data-highlighted={index === highlight ? "true" : undefined}
+                        aria-selected={index === highlight}
                         onMouseDown={(e) => {
                           // mousedown, not click: the textarea must not lose
                           // focus before the item runs.

@@ -104,7 +104,7 @@ export const en = {
   "plus.state.failed": "Failed to load",
   "plus.state.retry": "Retry",
   "plus.state.noCommands": "No commands available yet",
-  "plus.error.unsupportedType": "{{type}} cannot be attached as an image. Use \"Reference project file\" to hand the file to the agent.",
+  "plus.error.unsupportedType": "{{file}} cannot be attached as an image. Use \"Reference project file\" to hand the file to the agent.",
   "plus.button.aria": "Add content",
   "plus.section.add": "Add",
   "plus.section.skill": "Skills",

@@ -742,6 +742,9 @@ export default function Composer() {
     const promptMode = pendingPrompt.mode ?? "replace";
     setSlashDismissed(false);
     setFileDismissed(false);
+    // The IDE handed the composer a new draft — the "+" menu belongs to the
+    // old one and closes with it.
+    setPlusOpen(false);
     // 045: the unified trailing rule applied ONCE here — multi-line content
     // ends with one newline, single-line content with two spaces (Markdown
     // hard break); equivalent existing trailing is never stacked. restore/edit
@@ -852,6 +855,9 @@ export default function Composer() {
     if (composerResetSeq === 0) return;
     setText("");
     setImages([]);
+    // The "+" menu belongs to the draft it was opened for. A reset means a
+    // new draft, so the menu closes with it.
+    setPlusOpen(false);
     setSlashDismissed(false);
     setFileDismissed(false);
     if (taRef.current) {
@@ -1234,7 +1240,9 @@ export default function Composer() {
     for (const file of Array.from(fileList)) {
       const judgement = judgeImageFile(file);
       if (!judgement.isImage) {
-        rejected.push(file.type || file.name);
+        // The name, not the MIME type: "text/plain cannot be attached" says
+        // nothing about WHICH file the user picked.
+        rejected.push(file.name || file.type);
         continue;
       }
       try {
@@ -1254,7 +1262,10 @@ export default function Composer() {
       }
     }
     if (added.length) setImages((prev) => [...prev, ...added]);
-    if (rejected.length > 0) setUnsupportedFiles(rejected);
+    // Every pick replaces the notice: a good one must not leave the previous
+    // complaint on screen ("that file is not supported" next to a chip that
+    // was just attached).
+    setUnsupportedFiles(rejected);
   };
 
   /** Synchronous sweep of a DataTransfer's file items — the object is
@@ -1536,7 +1547,7 @@ export default function Composer() {
           happened and what to do instead (FR-4 / FR-15). */}
       {unsupportedFiles.length > 0 ? (
         <div className="paste-big-hint" data-testid="plus-unsupported-type">
-          <span>{t("plus.error.unsupportedType", { type: unsupportedFiles.join("、") })}</span>
+          <span>{t("plus.error.unsupportedType", { file: unsupportedFiles.join("、") })}</span>
           <button
             type="button"
             className="btn btn-sm"
@@ -1686,6 +1697,13 @@ export default function Composer() {
           data-menu={activeMenu}
           // The focus never leaves the textarea while a menu is open, so the
           // highlight is announced from here (FR-8).
+          //
+          // aria-owns makes the popup a logical child of the textarea: without
+          // it the activedescendant would point across the DOM tree, which
+          // assistive technology is not required to follow.
+          aria-owns={activeMenu === "plus" ? "plus-menu" : undefined}
+          aria-controls={activeMenu === "plus" ? "plus-menu" : undefined}
+          aria-expanded={activeMenu === "plus"}
           aria-activedescendant={
             activeMenu === "plus" && plusHighlightItems[plusHighlight]
               ? plusMenuItemDomId(plusHighlight)

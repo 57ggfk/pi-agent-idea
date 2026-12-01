@@ -105,7 +105,7 @@ export const zh: Dict = {
   "plus.state.failed": "加载失败",
   "plus.state.retry": "重试",
   "plus.state.noCommands": "暂无可用命令",
-  "plus.error.unsupportedType": "{{type}} 不能作为图片附件插入。可以用「引用项目文件」把文件交给 agent。",
+  "plus.error.unsupportedType": "{{file}} 不能作为图片附件插入。可以用「引用项目文件」把文件交给 agent。",
   "plus.button.aria": "添加内容",
   "plus.section.add": "添加",
   "plus.section.skill": "技能",
