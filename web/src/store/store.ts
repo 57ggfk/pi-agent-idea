@@ -41,11 +41,15 @@ import {
   itemToMarkdownSource,
   itemsFromMessages,
   quoteMarkdownSource,
+  toClipboardMatches,
+  toPickedFiles,
   type ChatItem,
+  type ClipboardMatch,
   type CommandInfo,
   type ConfirmRequest,
   type ModelInfo,
   type PendingApproval,
+  type PickedFile,
   type PiNotice,
   type QueueImage,
   type QueueMode,
@@ -696,6 +700,23 @@ interface PiStore {
    * Empty when the drag carried no files or the bridge is too old.
    */
   takeDroppedRefs(): Promise<PendingRef[]>;
+  /**
+   * Opens the IDE's own file chooser and reports what the user picked.
+   *
+   * The webview's file input cannot be used here: Chromium does not give
+   * the renderer the path of a picked file, and a file *reference* needs
+   * that path. So the chooser runs on the IDE side.
+   */
+  pickFiles(): Promise<PickedFile[]>;
+  /**
+   * Matches the names of pasted files against the system clipboard.
+   *
+   * The webview never sees the path of a pasted file (Chromium hides it),
+   * so a pasted file that is not an image can only become a reference when
+   * the IDE side looks the path up. Empty when the clipboard holds no such
+   * file — the composer tells the user which file could not be placed.
+   */
+  takeClipboardFiles(names: string[]): Promise<ClipboardMatch[]>;
   abort(): Promise<void>;
   // -- message queue (spec 005) ---------------------------------------------
   /** Pulls the current queue snapshot (webview reload restore, FR-001). */
@@ -2047,6 +2068,28 @@ export const usePiStore = create<PiStore>((set, get) => {
         return toPendingRefs(res.refs);
       } catch {
         // Older IDE side: no such RPC. The DataTransfer fallback still runs.
+        return [];
+      }
+    },
+
+    async pickFiles() {
+      if (!bridge) return [];
+      try {
+        const res = await bridge.request<{ files?: unknown }>("ide.pickFiles");
+        return toPickedFiles(res.files);
+      } catch {
+        // The dialog failed or the IDE side is too old: nothing was picked.
+        return [];
+      }
+    },
+
+    async takeClipboardFiles(names) {
+      if (!bridge || names.length === 0) return [];
+      try {
+        const res = await bridge.request<{ matches?: unknown }>("files.takeClipboard", { names });
+        return toClipboardMatches(res.matches);
+      } catch {
+        // The IDE side could not read the clipboard: nothing was located.
         return [];
       }
     },

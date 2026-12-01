@@ -194,6 +194,99 @@ export interface PendingApproval {
   receivedAt: number;
 }
 
+/**
+ * One file the user picked in the IDE's own file chooser (the "+" menu's
+ * 「添加文件/图片」entry).
+ *
+ * **Why the IDE side picks, not the webview**: Chromium does not hand the
+ * renderer the path of a picked file (see `IdeFileDrop.kt` for the same
+ * constraint on the drag channel). A file *reference* needs the real path,
+ * so the chooser runs on the IDE side and reports what it picked.
+ *
+ * The shape mirrors Kotlin's `IdeFilePicker.PickedFile` — the two sides
+ * agree on these field names (constitution I).
+ */
+export interface PickedFile {
+  /** Absolute path on disk — the reference points here. */
+  path: string;
+  /** File name, for the chip. */
+  name: string;
+  /** The OS' MIME type; empty when the OS could not tell. */
+  mimeType: string;
+  /** Size in bytes. */
+  size: number;
+  /** Whether the OS says this is an image. */
+  image: boolean;
+  /** Base64 content (no `data:` prefix) for images; absent otherwise. */
+  data?: string;
+}
+
+/**
+ * Normalizes the `files` payload of `ide.pickFiles` into picked files.
+ *
+ * A malformed entry is dropped rather than half-kept: a file without a path
+ * cannot become a reference, and one without bytes cannot become an image.
+ */
+export function toPickedFiles(files: unknown): PickedFile[] {
+  if (!Array.isArray(files)) return [];
+  const out: PickedFile[] = [];
+  for (const f of files) {
+    const o = (f ?? {}) as {
+      path?: unknown;
+      name?: unknown;
+      mimeType?: unknown;
+      size?: unknown;
+      image?: unknown;
+      data?: unknown;
+    };
+    if (typeof o.path !== "string" || o.path.length === 0) continue;
+    const name = typeof o.name === "string" && o.name.length > 0 ? o.name : o.path.split(/[\\/]/).pop() ?? o.path;
+    out.push({
+      path: o.path,
+      name,
+      mimeType: typeof o.mimeType === "string" ? o.mimeType : "",
+      size: typeof o.size === "number" && o.size >= 0 ? o.size : 0,
+      image: o.image === true,
+      data: typeof o.data === "string" && o.data.length > 0 ? o.data : undefined,
+    });
+  }
+  return out;
+}
+
+/**
+ * One match between a pasted file's name and a file on the system clipboard.
+ *
+ * The webview only ever learns the NAME of a pasted file (Chromium hides the
+ * path); the absolute path lives on the system clipboard, which only the IDE
+ * side can read. So the IDE answers with name → path pairs, and the composer
+ * turns the paths into `@path` references.
+ *
+ * The shape mirrors Kotlin's `IdeClipboard` match pairs (constitution I).
+ */
+export interface ClipboardMatch {
+  /** The name the user pasted. */
+  name: string;
+  /** The absolute path on disk — the reference points here. */
+  path: string;
+}
+
+/**
+ * Normalizes the `matches` payload of `files.takeClipboard`.
+ *
+ * A match without a path cannot become a reference, so it is dropped.
+ */
+export function toClipboardMatches(matches: unknown): ClipboardMatch[] {
+  if (!Array.isArray(matches)) return [];
+  const out: ClipboardMatch[] = [];
+  for (const m of matches) {
+    const o = (m ?? {}) as { name?: unknown; path?: unknown };
+    if (typeof o.path !== "string" || o.path.length === 0) continue;
+    const name = typeof o.name === "string" && o.name.length > 0 ? o.name : o.path.split(/[\\/]/).pop() ?? o.path;
+    out.push({ name, path: o.path });
+  }
+  return out;
+}
+
 const DIALOG_METHODS: readonly string[] = ["confirm", "select", "input", "editor"];
 
 /**
