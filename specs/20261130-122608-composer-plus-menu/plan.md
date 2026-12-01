@@ -1,7 +1,7 @@
 # 技术方案：Composer 「+」加号菜单（第一版）
 
 > 立项时间：2026-11-30 · 目录：`20261130-122608-composer-plus-menu`
-> 范围拍板：**保守（零新增桥接）+ 统一菜单**
+> 范围拍板：**统一菜单**（后续已扩展：新增 `ide.pickFiles` / `files.takeClipboard` 两个桥接方法，见 §2.8）
 
 ## 1. 调研结论（2026-11-30，本机读码 + 官方文档取证）
 
@@ -58,11 +58,11 @@
 
 | 能力 | 现状 | 复用方式 | 本期缺口 |
 |---|---|---|---|
-| 插入图片 | ✅ `Composer.tsx:1038-1059` | 触发同一 hidden input | 非图片静默丢弃 → 改成可见提示（FR-4） |
+| 添加文件/图片 | ✅ 浏览器 FileReader + 拖拽通道 | **新增** `ide.pickFiles`（IDE 原生选择器） | 非图片静默丢弃 → **变成 `@path` 引用**（FR-4 翻案） |
 | 引用项目文件 | ✅ `Composer.tsx:1021-1036`/`1085-1107` | `insertRefTokens` / `resolveRefs` / 打开 @ 补全 | 无 |
 | 执行 pi 命令 | ✅ `Composer.tsx:892-913` | `runBuiltinCommand`（`store.ts:1555`） | 8 条截断（`Composer.tsx:913`）、无分类 → FR-7 |
 | 引用 Skill | ⚠️ 数据有、UI 无 | `manageApi.skillsList()`（`manage.ts:467`） | store 无 skill 列表 → 需新增 store 字段 |
-| 非图片附件 | ❌ | — | **pi 协议不支持** → 非目标 |
+| 非图片**附件**（直送模型） | ❌ | — | **pi 协议不支持** → 非目标；本期用**引用**代替 |
 | 终端输出 / 项目结构 / 未提交改动 | ❌ | — | 需新桥接 → 非目标 |
 | 网页抓取 | ❌ | — | 需抓取器 → 非目标 |
 | 弹层基础设施 | ✅ `OptionsPopover.tsx:86-127` | 定位与关闭逻辑可复用 | 样式与键盘导航需新建 |
@@ -76,6 +76,10 @@
 - → 「插入 PDF/Word 让模型直接看到」不是加个 Kotlin 桥接方法就能发出去的：
   要么 pi 上游先支持，要么转成文本走 message（那是 044 的折叠粘贴路径，已有）。
   **这是「非图片附件进非目标」的真正理由，必须写进 spec。**
+- **但「非图片 → 文件引用」不需要新协议**：pi 自己会读 `@path` 指向的文件
+  （045/018 的既有通道），引用要的是**磁盘上的绝对路径**，
+  而网页的 `<input type="file">` 拿不到它（Chromium 不把路径暴露给渲染进程）。
+  → 所以走 **IDE 原生选择器**（FR-3 翻案，见 §2.8）。
 
 ## 2. 设计
 
@@ -126,7 +130,7 @@ export interface PlusMenuItem {
 
 | Section | 内容 | 数据源 | 空时 |
 |---|---|---|---|
-| 「添加」 | 插入图片 / 引用项目文件 | 静态 | 不空 |
+| 「添加」 | 添加文件/图片 / 引用项目文件 | 静态 | 不空 |
 | 「技能」 | `SkillInfo[]`（已启用、`!duplicate`） | `manage.skillsList` | **不渲染该 section** |
 | 「命令」 | `BUILTIN_COMMANDS`（7 条）+ pi `get_commands` | `lib/builtinCommands.ts` + store | 不空 |
 
@@ -193,7 +197,7 @@ skill 搜索推到第二版（tasks T12）。
 
 | 菜单项 | 调用 | 与打字路径的关系 |
 |---|---|---|
-| 插入图片 | `fileRef.current?.click()` → 既有 `addFiles` | 与点击回形针完全相同 |
+| 添加文件/图片 | `store.pickFiles()` → `ide.pickFiles`（IDE 原生选择器） | 图片进附件、非图片进 `@path` 引用 |
 | 引用项目文件 | 插入 `@ ` → 既有 @ 补全 → `insertFile` | 与手打 `@` 完全相同 |
 | 引用 Skill | 插入 `/skill:<name> ` 文本 | pi 侧 `parseSkillInvocation` 解析（见下） |
 | 执行命令（内置） | `runBuiltinCommand(action)` | 与斜杠菜单选中内置命令完全相同 |
@@ -221,27 +225,31 @@ skill 搜索推到第二版（tasks T12）。
 「命令」section 必须过滤掉 `source === "skill"`，否则同一 skill 在两个 section
 各出现一次、插入文本还完全相同（FR-6）。
 
-### 2.6 非图片文件的失败反馈（FR-4 / FR-15）
+### 2.6 非图片文件 → 文件引用（FR-4 / FR-15 翻案）
 
-`addFiles`（`Composer.tsx:1038-1059`）有三个调用方，**各自预筛情况不同**：
+**关键事实**：三条通道里，**拖拽通道的非图片今天就已经是 `@path` 引用**
+（`handleDrop` 把图片与非图片分开过滤，非图片走 `resolveAndInsert`）。
+所以「非图片 → 引用」不是新发明，**只是把另外两条通道对齐到既有行为**。
 
-| 调用方 | 传入什么 | 今天非图片会怎样 | 本期 |
-|---|---|---|---|
-| 文件选择器 `Composer.tsx:1363` | `e.target.files`（**未过滤**） | 进 `addFiles` → 静默 `continue`（`:1041`） | **报错**（FR-4） |
-| 粘贴 `Composer.tsx:1487` | `pasted`（`:1484` 已 filter 只留 image/*） | **根本进不了 `addFiles`** → 完全静默 | **报错**（FR-15，需改粘贴分支） |
-| 拖拽 `Composer.tsx:1158` | `imageFiles`（`:1148-1149` 已分开过滤） | 非图片**走 `resolveAndInsert` 的 `@path` 通道**（`:1171-1173`） | **不报错**——那是引用，不是错误 |
+| 通道 | 非图片怎么拿到**真实路径** | 本期结果 |
+|---|---|---|
+| 选择器（菜单） | `ide.pickFiles` → IDE 原生选择器直接给绝对路径 | **`@path` 引用** |
+| 粘贴 | 浏览器只给文件名 → `files.takeClipboard` 读**系统剪贴板**的文件列表，按文件名唯一匹配 | **`@path` 引用** |
+| 拖拽 | `files.takeDrop` 已有真路径 | **`@path` 引用**（不变） |
 
-→ 改造要分两处：
-1. `addFiles` 内：非图片不再静默 `continue`，收集到 `rejected` 列表 → 展示提示；
-2. 粘贴分支（`Composer.tsx:1482-1508`）：不能先 filter 掉非图片再丢弃，
-   要把它们也交给提示逻辑。
+→ 改造要分三处：
+1. **移除网页的 hidden file input**：它拿不到路径，留着只会让人以为能用；
+2. `attachImages` 只收图片；非图片一律走引用通道；
+3. 粘贴分支：非图片**不再 filter 掉**，改问 IDE 侧要路径。
 
-- 提示文案要点（用户能据此行动）：
-  「{类型} 不支持作为图片插入。可以用「引用项目文件」把文件交给 agent。」
-- 判定依据：MIME（`file.type`）+ 扩展名兜底（MIME 为空时按扩展名判，
-  与 ZCode 的 `kY()` 扩展名→mime 表同思路）。
+- **图片判定**：选择器通道归 **IDE 侧**（`Files.probeContentType` + 扩展名兜底——
+  Windows 认不出 heic，没有兜底它会被当成普通文件）；粘贴通道走浏览器给的 MIME
+  （`judgeImageFile`）。**两条通道各认各的源头，互不覆盖**。
+- **8MB 内联上限**：超过就不回传 bytes（图片太大不该被 base64 搬一遍）→ 给出提示。
+- **配不上就提示**：剪贴板上没有那个文件名（或同名多个）→ 内联提示条，
+  **列文件名，不列 MIME**（用户要知道**哪个**文件没放进去）。
 - **不要**用 `alert`；用与 `tempRefWarning` / `bigPasteHint` 同一套内联提示条
-  （`Composer.tsx:1320-1354` 的 `.paste-big-hint`），因为宪法要求错误可见且不打断。
+  （`.paste-big-hint`），因为宪法要求错误可见且不打断。
 
 ### 2.7 store 变更
 
@@ -268,25 +276,38 @@ loadSkills(): Promise<void>;
 
 ### 2.8 双端契约同步（宪法 I）
 
-**本期零 Kotlin 改动**——四个能力的数据源都在 web 侧或已有桥接方法：
+**本期新增两个 Kotlin 桥接方法**——FR-3 已翻案，理由见 spec §4 的「范围」行：
 
 | 能力 | 桥接方法 | 状态 |
 |---|---|---|
 | 项目文件列表 | `files.list` | 已存在（`bridge/types.ts:35`） |
-| 路径解析 | `files.relpath`（`resolveRefs`，`store.ts:1941` 裸字符串调用） | **已存在但未在 `bridge/types.ts` 的 `BridgeMethod` 联合里声明**（既有契约漏洞，见下方注） |
-| 图片 | 无（浏览器 FileReader） | — |
+| 路径解析 | `files.relpath`（`resolveRefs`） | 已存在且**已补进** `BridgeMethod` 联合 |
+| **文件选择器** | `ide.pickFiles` | **新增**（Kotlin `IdeFilePicker.kt`） |
+| **剪贴板上的文件路径** | `files.takeClipboard` | **新增**（Kotlin `IdeClipboard.kt`） |
 | skill 列表 | `manage.skillsList`（`bridge/types.ts:81`） | 已存在 |
 | pi 命令 | `rpc.request` → `get_commands` | 已存在 |
 
-→ **不需要改 `BridgeService.kt`，不需要改 `web/src/bridge/types.ts`**。
-这一点是「保守范围」的核心收益，也是 FR-3 写成硬约束的原因。
+**为什么必须有 IDE 侧**：网页里的 `<input type="file">` 只给得出文件名，
+Chromium 出于安全不把绝对路径暴露给渲染进程（`IdeFileDrop.kt` 的注释记着同一件事，
+那正是拖拽通道要另开一条 IDE 侧路径的原因）。而「非图片 → 文件引用」要的
+**正是磁盘上的真实路径**——引用要能被 agent 读到、也能被 agent 改。
 
-> **注（既有契约漏洞，非本期引入）**：`files.relpath` 在 `web/src/store/store.ts:1941`
-> 是**裸字符串调用**，而 `web/src/bridge/types.ts` 的 `BridgeMethod` 联合里
-> **没有**这个方法名（grep 命中 0）——违反宪法 I「真源是 `web/src/store/types.ts`
-> 与 Kotlin 数据类」的精神。本期**不引入**新的桥接方法，但顺带把 `files.relpath`
-> 补进 `BridgeMethod` 联合是一行 TS、零 Kotlin 的低成本修复
-> （列入 tasks T1c）；不改也不影响本期功能，但债务要记账。
+**契约形状（两边字段名严格一致，宪法 I）**：
+
+```
+ide.pickFiles   → { files: [{ path, name, mimeType, size, image, data? }] }
+files.takeClipboard ( { names: string[] } )
+                → { matches: [{ name, path }] }
+```
+
+- `path`：磁盘上的绝对路径（引用指向它）。
+- `image`：**操作系统**的判定（`Files.probeContentType` + 扩展名兜底）。
+- `data`：图片的 base64（不带 `data:` 前缀）；超过 8MB 内联上限就没有这个字段。
+- `files.takeClipboard` 按文件名**唯一匹配**：同名多个就**不配**
+  （指错文件比不指更糟）。
+
+> **注（既有契约漏洞，已顺带修复）**：`files.relpath` 曾是**裸字符串调用**，
+> 不在 `bridge/types.ts` 的 `BridgeMethod` 联合里。本期补进去了。
 
 ## 3. 测试策略（断言先行，红→绿）
 
@@ -298,6 +319,7 @@ loadSkills(): Promise<void>;
   - **命令 section 过滤 `source === "skill"` 的条目**（FR-6 去重）。
   - 描述预算：100 字描述被截断到预算长度；**条目不裁剪**（全部保留、靠滚动到达）。
   - 文件类型判定：`.txt` / `.pdf` / `.png` / MIME 空但扩展名 `.jpg` 各自的判定与提示键。
+  - **合并条目**：`attach` 一条覆盖文件与图片（关键词含 file/image/photo/picture）。
   - skill 过滤：`name` 大小写不敏感匹配；`enabled=false` 与 `duplicate=true` 被排除。
   - **弹层层级状态机**（`activeMenu`）：`plus > file > slash` 的裁决、
     Esc 只关最上层、层级外的键盘事件被忽略（FR-8 / FR-10）。
@@ -311,8 +333,9 @@ loadSkills(): Promise<void>;
 - 键盘：↓↑ 移动高亮、Enter 执行、Esc 关闭、点外部关闭；**输入框保持焦点**。
 - **Enter 不双发**：菜单开着按 Enter **只执行菜单项**，**不发送消息**
   （FR-8 —— 现状 document 级监听会双触发）。
-- 「插入图片」：菜单路径 → 图片卡 → 发送后 transcript 有图（与粘贴路径一致）。
-- 「插入图片」选非图片文件 → **出现提示**（断言提示可见且含「引用项目文件」指引）。
+- 「添加文件/图片」：菜单路径 → 图片卡 → 发送后 transcript 有图（与粘贴路径一致）。
+- 「添加文件/图片」选**非图片**文件 → **变成 `@path` 引用**（断言输入框里有 `@路径`，且没有提示条）。
+- 粘贴**非图片**文件 → 同样变成 `@path` 引用。
 - **粘贴非图片文件** → 同样出现提示（FR-15）。
 - 「引用项目文件」：菜单路径的 token 与 @ 路径的 token **逐字相同**
   （两个空格尾随，FR-5a）。
@@ -346,7 +369,8 @@ queue / ui-polish 等）必须全绿——本次动了 `Composer.tsx` 的 addFil
 | 命令列表为空（pi 扩展延迟加载，`store.ts:2851-2853`） | 显示「暂无可用命令」而不是空白分组（FR-13b） |
 | `@` 菜单与 `+` 菜单同时开；`@` 与 `/` 本身就能同时开（既有缺陷） | `activeMenu` 单一真源（FR-10）；e2e 覆盖 `"/@foo"` 只显一个菜单 |
 | Enter 双发（菜单执行 + 发送消息） | 键盘只留 textarea 的 `onKeyDown` 一处（FR-8）；e2e 断言菜单开着时 Enter 不发送 |
-| `addFiles` 改造影响既有粘贴/拖拽路径 | 三个调用方各自预筛情况不同，逐条区分（§2.6）；拖拽的非图片走引用通道、**不报错**；既有 image e2e 全绿为门禁 |
+| `addFiles` 改造影响既有粘贴/拖拽路径 | 三个通道各自预筛情况不同，逐条区分（§2.6）；**非图片统一变成引用**；既有 image e2e 全绿为门禁 |
+| 网页的 hidden file input 被移除 | 网页的 `<input type="file">` 拿不到绝对路径，而引用需要它——留着会让人以为能用。既有 13 处 e2e 的 `setInputFiles` 改走 mock 的 `ide.pickFiles`（`e2e/helpers/attach.ts`） |
 | skill 在「命令」与「技能」两处重复 | 「命令」section 过滤 `source === "skill"`（FR-6） |
 | 与 018 的历史决定冲突 | spec §4 已记录重新打开的理由；issue 里写明 |
 
@@ -358,7 +382,7 @@ queue / ui-polish 等）必须全绿——本次动了 `Composer.tsx` 的 addFil
 | `plus.section.add` | section 标题「添加」 |
 | `plus.section.skill` | section 标题「技能」 |
 | `plus.section.command` | section 标题「命令」 |
-| `plus.item.image.label` / `.desc` | 「插入图片」的标题与用途说明 |
+| `plus.item.attach.label` / `.desc` | 「添加文件/图片」的标题与用途说明（图片与任意文件**合并为一条**） |
 | `plus.item.fileRef.label` / `.desc` | 「引用项目文件」的标题与用途说明 |
 | `plus.item.skill.label` / `.desc` | 「引用 Skill」的标题与用途说明 |
 | `plus.item.command.label` / `.desc` | 「执行命令」的标题与用途说明 |
@@ -366,6 +390,7 @@ queue / ui-polish 等）必须全绿——本次动了 `Composer.tsx` 的 addFil
 | `plus.state.failed` | 加载失败提示行 |
 | `plus.state.retry` | 重试按钮 |
 | `plus.state.noCommands` | 「暂无可用命令」 |
-| `plus.error.unsupportedType` | 非图片文件的提示正文（含「引用项目文件」的出路指引） |
+| `plus.error.unsupportedType` | **位置未知**的非图片文件的提示正文（列文件名，不列 MIME） |
+| `plus.error.imageTooLarge` | 图片大到装不下时的提示正文 |
 
 zh/en 必须同步落键（`web/src/i18n/locales/en.ts` 为基准字典，`satisfies` 强制同步）。

@@ -68,15 +68,38 @@
   统一到 spec 045 的规则（单行 → **两个**空格），并加 e2e 断言两条路径产出**逐字相同**
   （FR-5a）—— 这是对既有路径的行为变更，需 changelog 碎片
 
-## T6 错误可见性（文件选择器 + 粘贴两条路径）
+## T6 错误可见性（**已翻案**：非图片 → 文件引用）
 
-- [x] **T6** 改造 `Composer.tsx:1038-1059` 的 `addFiles`：非图片文件不再静默 `continue`，
-  改为收集并展示本地化提示（含「引用项目文件」的出路指引），复用 `.paste-big-hint` 提示条；
-  **同时改粘贴分支**（`Composer.tsx:1482-1508`）—— 现状 `:1484` 先 filter 掉非图片，
-  粘贴 .txt 根本进不了 `addFiles`，改 `addFiles` 修不到这条路径。
-  **拖拽路径不改**：非图片拖拽本来就走 `@path` 引用通道（`:1148-1173`），那不是错误
-  （FR-4、FR-15）—— 断言：文件选择器选 .txt 出现提示且文案含出路；
-  **粘贴 .txt 也出现提示**；选 .png 出现图片卡且**无**失败提示
+- [x] **T6**（原方案）改造 `addFiles`：非图片文件不再静默 `continue`，改为展示本地化提示。
+  **→ 已翻案**：FR-4/FR-15 的语义反转（非图片变成 `@path` 引用），
+  原方案由 **T18** 取代，本条保留作历史记录。
+
+## T18 合并入口「添加文件/图片」（FR-2/FR-3/FR-4/FR-15 翻案）
+
+- [x] **T18a Kotlin** `IdeFilePicker.kt`：EDT 上跑 `FileChooser.chooseFiles`
+  （`chooseFilesAsFiles=false`、`chooseMultiple=true`、只选文件），
+  每个文件回传 `path/name/mimeType/size/image/data`；
+  图片判定 = `Files.probeContentType` + 扩展名兜底（Windows 认不出 heic）；
+  8MB 内联上限；纯函数 `describe` / `mimeTypeOf` / `isImageMime` 可单测
+  （FR-3、FR-4）
+- [x] **T18b Kotlin** `IdeClipboard.kt`：读系统剪贴板的 `javaFileListFlavor`，
+  按文件名**唯一匹配**（同名多个不配——指错文件比不指更糟）（FR-15）
+- [x] **T18c 双端契约** `BridgeMethod` 联合补 `ide.pickFiles` / `files.takeClipboard`；
+  `store/types.ts` 加 `PickedFile` + `ClipboardMatch` 与它们的解析器
+  （畸形应答必须整条丢掉，不能半截保留）（宪法 I）
+- [x] **T18d store** `pickFiles()` / `takeClipboardFiles(names)`（FR-3、FR-15）
+- [x] **T18e Composer** 菜单条目 `image` → `attach`（合并成一条）；
+  移除网页的 hidden file input（它拿不到绝对路径）；
+  `attachImages` 只收图片；`attachFromIde`（图片进附件、其余进 `@path` 引用）；
+  `referenceByClipboard`（粘贴的非图片按剪贴板找路径）（FR-2、FR-4、FR-15）
+- [x] **T18f 文案** `plus.item.attach.*`（替换 `plus.item.image.*`）、
+  `plus.error.unsupportedType` 改写、`plus.error.imageTooLarge` 新增，zh/en 同步（FR-12）
+- [x] **T18g 测试** Kotlin `IdeFilePickerTest` / `IdeClipboardTest`（14 条）；
+  `web/src/store/pickedFiles.test.ts`（解析器）；
+  e2e `e2e/helpers/attach.ts` + 13 处 `setInputFiles` 迁移；
+  `plus-menu.spec.ts` 三条用例按新语义重写
+  —— 断言：选择器选 .txt → 输入框出现 `@路径`（**无**提示条）；
+  粘贴 .txt → 同样 `@路径`；剪贴板配不上 → 提示条里是**文件名**不是 MIME
 
 ## T7 文案与样式
 
@@ -87,8 +110,8 @@
 ## T8 自动化测试
 
 - [x] **T8** e2e `web/e2e/plus-menu.spec.ts`：加号渲染、菜单条目、键盘、点击外部关闭、
-  四类接入的等价性、**Enter 不双发**、非图片失败提示（选择器 + 粘贴两条路径）、
-  命令不受 8 条截断、**几何断言**（四边界在 `.app` 内、不遮挡输入框、
+  四类接入的等价性、**Enter 不双发**、非图片**变成 `@path` 引用**（选择器 + 粘贴两条路径，
+  见 T18g）、命令不受 8 条截断、**几何断言**（四边界在 `.app` 内、不遮挡输入框、
   `.app` 宽 320px 与 200px 两种）、**六弹层互斥**（含 OptionsPopover / ModelPicker /
   ThinkingPicker）、`"/@foo"` 只显一个菜单（FR-2、FR-4、FR-7、FR-8、FR-9、FR-10、FR-15）
 
@@ -117,6 +140,10 @@
   - `changelog.d/20261130-122608-composer-plus-menu.changed.md`
   （每条正好两行：中文在前、英文在后）。GitHub issue 已开：#17
   （https://github.com/57ggfk/pi-agent-idea/issues/17），号已回填 `spec.md` 头部
+- [x] **T18h** changelog 碎片（FR-4 翻案带来的**行为变更**，另立一条）：
+  - `changelog.d/20261130-122608-composer-plus-menu.attach-files.md`
+  （`.fixed.md` 的文案同步改成「非图片变成引用」——那条描述的是**已翻案**的旧行为；
+  两条讲的是同一个变化的两个面：`attach-files` 说新入口，`fixed` 说旧的不再拒人门外。）
 
 ---
 
@@ -125,9 +152,9 @@
 | FR | 覆盖任务 | 可验收的断言在哪 |
 |---|---|---|
 | FR-1 加号按钮 | T3 | e2e：加号图标渲染 + `aria-expanded` |
-| FR-2 统一菜单四类 | T1、T3、T8 | 单测：条目产出；e2e：菜单 ≥4 条 |
-| FR-3 零新增桥接 | T2、T5 | **T5 的断言**：实现后 `git diff --stat src/main/kotlin/` 必须为空；T1c 另补 `files.relpath` 声明（一行 TS） |
-| FR-4 非图片可见提示 | T6 | e2e：文件选择器选 .txt 出现提示 |
+| FR-2 统一菜单四类 | T1、T3、T8、T18e | 单测：条目产出；e2e：菜单 ≥4 条 |
+| FR-3 桥接方法（**已翻案**） | T18a、T18b、T18c、T18d | Kotlin 单测（图片判定/上限/同名不配）+ vitest（两个解析器的畸形应答）；双端字段名一致 |
+| FR-4 非图片 → **引用**（**已翻案**） | T18e、T18g | e2e：选择器选 .txt → 输入框出现 `@路径`，**无**提示条 |
 | FR-5 引用项目文件 | T5 | e2e：插入 `@`（分隔空格加在 `@` 之前，末尾不留空格）后 @ 菜单打开、选中产出 token；草稿里已有 @ 查询时保留原查询 |
 | FR-5a token 尾随统一 | T5a | e2e：两条路径产出**逐字相同** |
 | FR-6 引用 Skill（去重 + 格式） | T1、T2、T5 | 单测：命令 section 过滤 `source==="skill"`；e2e：输入框文本 === `/skill:<name> ` |
@@ -141,10 +168,12 @@
 | FR-13a skill 三态 | T1b、T2 | 实现：`plusNotices` 的 loading / failed+重试 / 空三态 + 共享 `MenuNotice`（**无专项 e2e**：真机与终审运行时核对过三态渲染） |
 | FR-13b 命令三态 | T1b | 实现：命令区复用同一个 `MenuNotice`；`plus.state.noCommands` 的空态分支已就位，但命令区永远有 7 条内置命令，**第一版不可达**，故无 e2e |
 | FR-14 可访问名 | T3、T7、T8 | e2e：每个可交互元素有 aria-label + data-testid |
-| FR-15 粘贴路径提示 | T6 | e2e：粘贴只带文件名的 .txt 出现提示；粘贴带真实路径的文件仍是 `@path` 引用（015/016/018，不算错误） |
+| FR-15 粘贴路径 → **引用**（**已翻案**） | T18b、T18e、T18g | e2e：粘贴 .txt → 剪贴板能配上 → `@路径` 引用；配不上 → 提示条里是**文件名**不是 MIME |
 
-**未覆盖声明**：FR-3 的「零新增桥接」没有常规单测，靠 **T5 的 `git diff --stat
-src/main/kotlin/` 为空** 这条命令式断言把关（不靠人眼）。
+**未覆盖声明**：**IDEA 原生文件选择器本身**（模态对话框）无法在 e2e 里自动化——
+e2e 用 mock 的 `ide.pickFiles` 替身；真机由 **T10** 的 MANUAL_TEST 条目核验。
+Kotlin 侧的图片判定、内联上限与剪贴板配对规则**有**常规单测（`IdeFilePickerTest` /
+`IdeClipboardTest`）。
 
 ---
 
@@ -153,10 +182,13 @@ src/main/kotlin/` 为空** 这条命令式断言把关（不靠人眼）。
 - [ ] **T12（P1，未立项）** `+` 菜单内加**搜索框**（skill / 命令 / 文件统一搜索），
   并解决搜索框输入与 `@`/`/` 触发的冲突（见 plan.md §2.4 注）；
   加了搜索框之后，菜单的**条目裁剪**策略才成立（FR-13 的「不裁剪」是针对无搜索的第一版）
-- [ ] **T13（P1，未立项）** `+` 菜单内**批量多选**文件（对齐 Cursor 的 slot 字典模型）
+- [x] **T13**（**已在本期实现**）`ide.pickFiles` 的 chooser **支持多选**
+  （`chooseMultiple = true`），选中的文件按「图片进附件、其余进引用」分流。
+  Cursor 式的 slot 字典模型仍未立项。
 - [ ] **T14（P2，未立项）** 菜单内**过滤页签**（对齐 Codex 的 `SearchMode`：全结果 / 仅文件系统 / 仅工具类）
 - [ ] **T15（P2，未立项）** IDE 内部上下文类别：终端输出 / 项目结构 / IDE 诊断 / 未提交改动
   （对齐 JetBrains 的 @problems / @localChanges / @projectStructure）—— 需新增 Kotlin 桥接方法
 - [ ] **T16（P2，未立项）** 附件**内容态**（已裁剪 / 超限未读）——
   对齐 JetBrains 的 trimming threshold 与 Claude Code 的 unread 状态机
-- [ ] **T17（P3，未立项）** 非图片附件 —— **需 pi 上游先支持**（见 plan.md §1.4 的协议约束）
+- [ ] **T17（P3，未立项）** 非图片**附件**（直送模型）—— **需 pi 上游先支持**
+  （见 plan.md §1.4 的协议约束）。本期用**引用**代替：agent 自己去读那个文件。
