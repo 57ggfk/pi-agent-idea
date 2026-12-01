@@ -256,6 +256,94 @@ test("US4-3/FR-007: a new session recomputes the output section from zero", asyn
   await expect(page.getByTestId("panel-output-empty")).toBeVisible();
   await expect(page.getByTestId("panel-output-item")).toHaveCount(0);
 });
+// -- FR-014 / FR-015: skills + MCP sections ---------------------------------
+
+test("default scene: no skill or MCP traces → both sections stay hidden (FR-014/FR-015)", async ({ page }) => {
+  await openPanel(page);
+  const panel = page.getByTestId("status-panel");
+  await expect(panel.getByTestId("panel-skills")).toHaveCount(0);
+  await expect(panel.getByTestId("panel-mcp")).toHaveCount(0);
+});
+
+test("FR-014: the skills section lists the skills this session used, with their source", async ({ page }) => {
+  await page.goto("/?panel=skills");
+  await expect(page.getByTestId("empty-state")).toBeVisible();
+  await sendAndWait(page, "skills probe");
+  await openPanel(page);
+
+  const section = page.getByTestId("panel-skills");
+  await expect(section).toBeVisible();
+  const rows = page.getByTestId("panel-skill");
+  await expect(rows).toHaveCount(2);
+
+  // The /skill: reference → source "referenced"; the SKILL.md read → "loaded".
+  await expect(rows.nth(0).getByTestId("panel-skill-name")).toHaveText("release-notes");
+  await expect(rows.nth(0).getByTestId("panel-skill-source-slash")).toBeVisible();
+  await expect(rows.nth(0).getByTestId("panel-skill-source-file")).toHaveCount(0);
+  await expect(rows.nth(1).getByTestId("panel-skill-name")).toHaveText("pdf-tools");
+  await expect(rows.nth(1).getByTestId("panel-skill-source-file")).toBeVisible();
+  await expect(rows.nth(1).getByTestId("panel-skill-source-slash")).toHaveCount(0);
+
+  // Geometry: the section stays inside the panel column, no horizontal overflow.
+  const pr = await page.getByTestId("status-panel").boundingBox();
+  const sr = await section.boundingBox();
+  expect(pr).not.toBeNull();
+  expect(sr).not.toBeNull();
+  expect(sr!.x + sr!.width).toBeLessThanOrEqual(pr!.x + pr!.width + 0.5);
+});
+
+test("FR-015: the MCP section groups calls by server and leaves extension tools out", async ({ page }) => {
+  await page.goto("/?panel=skills");
+  await expect(page.getByTestId("empty-state")).toBeVisible();
+  await sendAndWait(page, "mcp probe");
+  await openPanel(page);
+
+  const section = page.getByTestId("panel-mcp");
+  await expect(section).toBeVisible();
+  const rows = page.getByTestId("panel-mcp-item");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0).getByTestId("panel-mcp-server")).toHaveText("docs");
+  await expect(rows.nth(0).getByTestId("panel-mcp-tools")).toHaveText("search");
+
+  // The extension tool (bare name, no mcp__ prefix) must NOT show up here —
+  // and must not leak into the skills section either.
+  await expect(page.getByTestId("status-panel")).not.toContainText("pi_browser");
+  await expect(page.getByTestId("panel-skills")).not.toContainText("pi_browser");
+});
+
+test("FR-014/FR-015: the sections hide again in a fresh session (per-session isolation)", async ({ page }) => {
+  await page.goto("/?panel=skills");
+  await expect(page.getByTestId("empty-state")).toBeVisible();
+  await sendAndWait(page, "isolation probe");
+  await openPanel(page);
+  await expect(page.getByTestId("panel-skill")).toHaveCount(2);
+  await expect(page.getByTestId("panel-mcp-item")).toHaveCount(1);
+
+  await page.getByTestId("new-session").click();
+  await page.getByTestId("confirm-ok").click();
+  await expect(page.getByTestId("empty-state")).toBeVisible();
+  // The panel stays open (U2), but both sections are gone with the transcript.
+  await expect(page.getByTestId("status-panel")).toBeVisible();
+  await expect(page.getByTestId("panel-skills")).toHaveCount(0);
+  await expect(page.getByTestId("panel-mcp")).toHaveCount(0);
+});
+
+test("FR-009: the new section titles are translated", async ({ page }) => {
+  await page.goto("/?panel=skills");
+  await expect(page.getByTestId("empty-state")).toBeVisible();
+  await sendAndWait(page, "i18n probe");
+  await openPanel(page);
+  await expect(page.getByTestId("panel-skills-head")).toContainText("Skills");
+  await expect(page.getByTestId("panel-mcp-head")).toContainText("MCP");
+
+  await page.goto("/?panel=skills&locale=zh");
+  await expect(page.getByTestId("empty-state")).toBeVisible();
+  await sendAndWait(page, "i18n probe zh");
+  await openPanel(page);
+  await expect(page.getByTestId("panel-skills-head")).toContainText("技能");
+  await expect(page.getByTestId("panel-mcp-head")).toContainText("MCP");
+});
+
 
 test("FR-011: jobs section registers, shows the running chain 2/3, then the completed job; a session switch resets the snapshot", async ({ page }) => {
   await page.goto("/?panel=1");

@@ -5496,6 +5496,18 @@ button {
   font-size: 12.5px;
 }
 
+/* The MCP tool list is an aside: it stays quiet and truncates — the server
+   name is what the row is about (FR-015). */
+.panel-mcp-tools {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
 .panel-todo-item {
   display: flex;
   align-items: baseline;

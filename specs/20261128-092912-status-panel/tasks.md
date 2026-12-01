@@ -221,3 +221,82 @@
       `min(60vh,420px)` 的像素值改成断言**性质**（有 max-height + 不超出 app），
       避免以后调样式就红；清单夹具补到 8 项，保证能触发内部滚动。
 - [x] T12.6 门禁：vitest 654/654、typecheck 干净、status-panel e2e 21/21
+## T13 技能 / MCP 分区（FR-014 / FR-015，2026-11-30 用户新增增量）
+
+> **用户原话**：「状态面板，增加：正在使用的技能 Skill、连接器 MCP 等。是当前会话使用的
+> skill 和 MCP。已经使用的、正在使用的、使用过的，反正都算，也不用分那么细」。
+> **拍板口径**（2026-11-30 用户三选一）：① 新增**两个独立分区**「技能」「MCP」，
+> 不塞运行状态、不合成一栏；② 技能 = `/skill:<name>` 引用 **与** 读 `SKILL.md`
+> **两种都算**；③ MCP = **只算 `mcp__` 前缀的直接调用**。
+> **零 Kotlin 改动**：与 T2-T7 同性质——两个数据源都已在既有 transcript 里（plan D8/D9）。
+
+- [x] T13.1 **断言（红）**`web/src/store/statusPanel.test.ts`：`skillsUsedFromItems`——
+      ① `/skill:<name>` 展开块（`<skill name="x" location="…">`）解析出技能名；
+      ② `read` 读 `…/<skill>/SKILL.md` → 技能名 = 父目录名；
+      ③ 两条痕迹命中同一技能 → **合并为一行**（sources 两个、count 两个）；
+      ④ 非 SKILL.md 的 `read`（如 `README.md`）不计入；⑤ 父目录缺失的 `SKILL.md` 跳过；
+      ⑥ `argsJson` 非法 JSON 跳过不抛。
+- [x] T13.2 **断言（红）**`mcpServersUsedFromItems`：① `mcp__<server>__<tool>` 按
+      server 分组；② 同 server 多 tool → tools 去重保序、count 累加；
+      ③ **扩展工具裸名不误伤**（`pi_browser` / `todo_list` / `bg_run` 等不进本分区——
+      这是本分区最关键的护栏：前缀是唯一判据）；④ server 名含 `_` 时按**第一个** `__` 切分；
+      ⑤ `mcp__` 但缺 server 段或 tool 段 → 忽略；⑥ 非 toolcall / 未 done 的块跳过。
+- [x] T13.3 **断言（红）会话隔离**：换 `items` 数组即重算（纯函数性直接断言，与 FR-007 同理）。
+- [x] T13.4 **实现（绿）**`web/src/store/types.ts`：新增 `skillsUsedFromItems` /
+      `mcpServersUsedFromItems` + `SkillUsage` / `McpServerUsage` 类型。
+      **复用 `lib/skillDisplay.ts` 已有的 `parseSkillBlock`**（不另写正则）；
+      `read` 的 argsJson 取 `path`（权威形状）+ `file_path`/`filePath` 容错兜底。
+      函数注释写明两条权威出处：pi 工具全集无 skill 工具（`dist/core/tools/index.d.ts:23`）、
+      MCP 工具名 `mcp__<server>__<tool>`（`dist/extensions/mcp/index.js` 头注）。
+- [x] T13.5 **实现（绿）**`web/src/components/StatusPanel.tsx`：新增「技能」「MCP」两个
+      `PanelSection`——技能行 = 名称 + 来源徽标（引用/读取）+ 次数；MCP 行 = 服务器名 +
+      工具名 + 次数。**无数据时整区隐藏**（与处理清单同规则）。只读，不加操作按钮（FR-008）。
+- [x] T13.6 **i18n（绿）**`web/src/i18n/locales/{en,zh}.ts`：补 `panel.section.skills` /
+      `panel.section.mcp` / 来源徽标 / 空态文案等键；`i18n.test.ts` 的「panel.* 必需键
+      在 en/zh **存在**」断言覆盖新键（先红后绿）。
+- [x] T13.7 **e2e（红→绿）**`web/e2e/status-panel.spec.ts`：mock 注入场景出技能行与 MCP 行，
+      断言**行为**（分区出现、行文本、来源徽标、计数）+ **几何**（不横向溢出、
+      窄面板 360px 判据）。默认场景（无痕迹）断言两个分区**不渲染**。
+- [x] T13.8 **门禁**：`cd web && npm test` 全绿、`npm run typecheck` 干净、
+      `npx playwright test e2e/status-panel.spec.ts` 全绿。
+      **实测结果（2026-11-30）**：typecheck 干净；vitest 47 文件 / **673 通过**
+      （含 statusPanel.test.ts 96 → 99：新增 3 条照抄本机真实会话记录的断言）；
+      **e2e 全量 517 通过 / 0 失败**（29.6m），其中 status-panel 26/26
+      （新增 5 条）；`./gradlew buildPlugin` BUILD SUCCESSFUL → pi-agent-idea-0.5.11.zip 5.72 MB。
+- [x] T13.9 **真机验收（PyCharm 2026.3.0.2，PY-263.7307.351）**：
+      见下方 T13.9 真机结论与 T13.10 环境坑位记录。
+- [x] T13.9 **真机验收（PyCharm 2026.3.0.2，PY-263.7307.351）**：
+      `scripts/probe-052-pychar-skills.mjs`（空态：两个分区整区隐藏）+
+      `scripts/probe-052-pychar-skill-e2e.mjs`（真链路：让真实 pi 读真 SKILL.md）。
+      **结论（真实 pi 1.7.0 + 真模型 DeepSeek V4 Pro · magpie routing group）**：
+      ① 面板分区顺序 = 运行状态 → **技能** → 后台任务 → 产出；
+      ② 真实 `read` 了
+      `C:/Users/Administrator/.pi/agent/npm/node_modules/pi-subagents/skills/pi-subagents/SKILL.md`
+      → 技能分区出现一行 `pi-subagents` + 徽标「读取」（来源=file）——
+      **真链路闭环**（不是 mock 形状）；
+      ③ MCP 分区为空且整区隐藏（本机 mcp.json 无服务器 + 默认 codemode 曝光，D-7 已知边界）；
+      ④ 截图留痕：`build/verify-screenshots/62-pychar-panel-skill-real.png`。
+      **本机 pi 是 1.7.0 不是 1.6.1**——复核过 1.7.0 的 MCP 命名（仍是
+      `mcp__<server>__<tool>`、默认 codemode 曝光）与核心工具集（仍无 skill 工具），
+      两条口径不变，spec 已同步。
+
+- [x] T13.10 **真机环境的三个坑（下次换 IDE 前先读这段）**：
+      ① **`-PideaPath=<PyCharm>` 编译不过**：build.gradle.kts 按 2024.3.1 的类路径写，
+         PyCharm 2026.3 的 JCEF 已挪到 bundled module、`intellij.platform.vcs.impl`
+         解析不到 → `compileKotlin` 报 JCEF/FilePatch 等 unresolved。
+         **正解**：照常 `./gradlew buildPlugin`（默认类路径编译，产物 5.72 MB zip），
+         再把 zip **解包**到 `%APPDATA%/JetBrains/PyCharm2026.3/plugins/pi-agent-idea/`。
+      ② **只替换 plugins\\pi-agent-idea.zip 没用**：IDE 实际加载的是**解包后的目录**
+         （%APPDATA%\...\plugins\pi-agent-idea\lib\*.jar），zip 只是安装包。
+         换新包必须替换那个目录——否则 IDE 继续 serve 旧 bundle
+         （本次踩到：页面仍加载 11-28 的 index-DPRv0ZHT.js，status-panel-btn 都不存在）。
+         **自检**：面板里看不到新按钮，先核对 serve 的 bundle 名与新构建的
+         `web/dist/assets/index-*.js` 是否一致，别误判成代码没生效。
+      ③ **弹「信任并打开项目」会挡住启动**：把工作树路径写进
+         `%APPDATA%/JetBrains/PyCharm2026.3/options/trusted-paths.xml` 的
+         `TRUSTED_PROJECT_PATHS`，否则工具窗不打开、JCEF 不起、CDP 端口不监听。
+         CDP 端口取 `/json/version` 的实际值（本次是 **9223**，不是 9222——
+         9222 被旧 `cef_server` 占着）；`-Dide.browser.jcef.debug.port=9222` 写进
+         `pycharm64.exe.vmoptions` + `-Dpi.agent.autoOpen=true`（自动开工具窗）。
+
+

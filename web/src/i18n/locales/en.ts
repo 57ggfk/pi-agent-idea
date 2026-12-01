@@ -55,6 +55,8 @@ export const en = {
   "panel.section.todo": "Checklist",
   "panel.section.pending": "Pending",
   "panel.section.output": "Output",
+  "panel.section.skills": "Skills",
+  "panel.section.mcp": "MCP",
   "panel.run.idle": "Idle",
   "panel.run.streaming": "Generating",
   "panel.run.starting": "Starting",
@@ -82,6 +84,11 @@ export const en = {
   "panel.output.empty": "No write operations in this session — this lists pi's own write/edit calls (not files written by sub-agents), not a git status.",
   "panel.output.kindWrite": "New/rewrite",
   "panel.output.kindEdit": "Edited",
+  "panel.skill.sourceSlash": "referenced",
+  "panel.skill.sourceFile": "loaded",
+  "panel.skill.times": "{{n}} uses",
+  "panel.mcp.tools": "{{tools}}",
+  "panel.mcp.times": "{{n}} calls",
   "panel.output.times": "×{{n}}",
 
   // -- language selector ----------------------------------------------------

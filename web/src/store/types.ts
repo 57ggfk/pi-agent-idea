@@ -9,7 +9,7 @@
  * eager English base bundle keeps Node tests producing real text (FR-007).
  */
 
-import { displaySkillText } from "../lib/skillDisplay";
+import { displaySkillText, parseSkillBlock } from "../lib/skillDisplay";
 import { FALLBACK, i18n } from "../i18n";
 import { formatNumber } from "../i18n/format";
 
@@ -777,6 +777,159 @@ export function outputEditsFromItems(items: ChatItem[]): OutputEdit[] {
     }
   }
   return [...byPath.values()];
+}
+
+// -- D8: skills used in this session ----------------------------------------
+//
+// pi core has NO skill tool — dist/core/tools/index.d.ts:23 lists exactly
+// nine (read|bash|powershell|edit|write|grep|find|ls). A skill therefore
+// leaves a trace in the transcript in exactly two shapes:
+//
+//   1. an explicit `/skill:<name>` command — pi expands it into a user
+//      message carrying a `<skill name="…" location="…">` block (the very
+//      form parseSkillBlock reads; see lib/skillDisplay.ts);
+//   2. a model-initiated load — the agent reads the skill's SKILL.md with
+//      the `read` tool (pi's docs/skills.md: "the model reads SKILL.md and
+//      follows its instructions").
+//
+// Both count as "used" (user's call): the panel answers "what did this
+// session lean on", not "who asked for what".
+
+/** Where a skill usage trace came from. */
+export type SkillUsageSource = "slash" | "file";
+
+export interface SkillUsage {
+  /** Skill name — the `/skill:<name>` name, or the SKILL.md directory name. */
+  name: string;
+  /** Which traces produced this row (both can apply to one skill). */
+  sources: SkillUsageSource[];
+  /** How many traces in total. */
+  count: number;
+}
+
+/**
+ * Skill name from a SKILL.md path: the file's parent directory. pi discovers
+ * skills as directories containing SKILL.md (docs/skills.md), so the directory
+ * name IS the skill name. A SKILL.md sitting at the root of a path (no parent
+ * segment) yields "" and is skipped.
+ */
+function skillNameFromPath(path: string): string {
+  const normalized = path.replace(/\\/g, "/");
+  const segments = normalized.split("/").filter((s) => s.length > 0);
+  if (segments.length < 2) return "";
+  const last = segments[segments.length - 1];
+  if (last !== "SKILL.md") return "";
+  return segments[segments.length - 2];
+}
+
+/**
+ * The skill usages of one session, in first-seen order.
+ *
+ * A pure function of `items` — runNewSession clears items and switchSession
+ * rebuilds them, so per-session isolation holds by construction (same
+ * argument as outputEditsFromItems).
+ */
+export function skillsUsedFromItems(items: ChatItem[]): SkillUsage[] {
+  const byName = new Map<string, SkillUsage>();
+  const bump = (name: string, source: SkillUsageSource) => {
+    if (!name) return;
+    const existing = byName.get(name);
+    if (existing) {
+      if (!existing.sources.includes(source)) existing.sources.push(source);
+      existing.count += 1;
+      return;
+    }
+    byName.set(name, { name, sources: [source], count: 1 });
+  };
+
+  for (const item of items) {
+    // 1. `/skill:<name>` — pi expanded it into a user text block. The regex
+    // in parseSkillBlock is anchored to the WHOLE message, so the block's text
+    // must be tested on its own.
+    if (item.role === "user") {
+      for (const block of item.blocks) {
+        if (block.kind !== "text" || !block.done) continue;
+        const parsed = parseSkillBlock(block.text);
+        if (parsed) bump(parsed.name, "slash");
+      }
+    }
+    // 2. the agent read the skill's SKILL.md.
+    for (const block of item.blocks) {
+      if (block.kind !== "toolcall" || !block.done) continue;
+      if (block.toolName.toLowerCase() !== "read") continue;
+      let args: AnyRecord | undefined;
+      try {
+        args = asRecord(JSON.parse(block.argsJson));
+      } catch {
+        continue;
+      }
+      if (!args) continue;
+      const path = [args["path"], args["file_path"], args["filePath"]].find(
+        (value): value is string => typeof value === "string" && value.length > 0,
+      );
+      if (path === undefined) continue;
+      bump(skillNameFromPath(path), "file");
+    }
+  }
+  return [...byName.values()];
+}
+
+// -- D9: MCP servers used in this session ------------------------------------
+//
+// pi registers MCP tools as `mcp__<server>__<tool>`
+// (dist/extensions/mcp/index.js: "Tools are registered as
+// `mcp__<server>__<tool>`"). Extension-provided tools carry NO such prefix
+// (verified against 310 local session files: pi_browser / fetch_content /
+// memory_read / todo_list … all bare names), so the prefix is a reliable
+// discriminator.
+//
+// Scope: DIRECT calls only. Under pi's default `"exposure": "codemode"` the
+// model reaches MCP tools through codemode scripts, so the transcript records
+// a `codemode` call, not an `mcp__*` one — parsing those scripts for tool
+// names is out of scope (and the user's call: direct calls only).
+
+export interface McpServerUsage {
+  /** Server segment of `mcp__<server>__<tool>`. */
+  server: string;
+  /** The server's tools this session called, in first-seen order. */
+  tools: string[];
+  /** How many MCP tool calls this session made against the server. */
+  count: number;
+}
+
+/** Splits `mcp__<server>__<tool>` — returns null when the name does not fit. */
+function parseMcpToolName(toolName: string): { server: string; tool: string } | null {
+  if (!toolName.startsWith("mcp__")) return null;
+  const rest = toolName.slice("mcp__".length);
+  const sep = rest.indexOf("__");
+  if (sep <= 0) return null;
+  const server = rest.slice(0, sep);
+  const tool = rest.slice(sep + 2);
+  if (!server || !tool) return null;
+  return { server, tool };
+}
+
+/**
+ * The MCP servers this session actually called, in first-seen order.
+ * A pure function of `items` — per-session isolation by construction.
+ */
+export function mcpServersUsedFromItems(items: ChatItem[]): McpServerUsage[] {
+  const byServer = new Map<string, McpServerUsage>();
+  for (const item of items) {
+    for (const block of item.blocks) {
+      if (block.kind !== "toolcall" || !block.done) continue;
+      const parsed = parseMcpToolName(block.toolName);
+      if (!parsed) continue;
+      const existing = byServer.get(parsed.server);
+      if (existing) {
+        if (!existing.tools.includes(parsed.tool)) existing.tools.push(parsed.tool);
+        existing.count += 1;
+        continue;
+      }
+      byServer.set(parsed.server, { server: parsed.server, tools: [parsed.tool], count: 1 });
+    }
+  }
+  return [...byServer.values()];
 }
 
 // ---------------------------------------------------------------------------

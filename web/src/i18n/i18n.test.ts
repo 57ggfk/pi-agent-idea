@@ -56,9 +56,13 @@ describe("registry and dictionaries (SC-002 / FR-016)", () => {
       "chat.statusPanel.title",
       "panel.section.run",
       "panel.section.jobs",
+      "panel.section.subagents",
+      "panel.subagent.unnamed",
       "panel.section.todo",
       "panel.section.pending",
       "panel.section.output",
+      "panel.section.skills",
+      "panel.section.mcp",
       "panel.run.idle",
       "panel.run.streaming",
       "panel.run.starting",
@@ -87,6 +91,11 @@ describe("registry and dictionaries (SC-002 / FR-016)", () => {
       "panel.output.kindWrite",
       "panel.output.kindEdit",
       "panel.output.times",
+      "panel.skill.sourceSlash",
+      "panel.skill.sourceFile",
+      "panel.skill.times",
+      "panel.mcp.tools",
+      "panel.mcp.times",
     ];
     const enRecord = en as Record<string, string>;
     const zhRecord = zh as Record<string, string>;

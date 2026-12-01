@@ -2784,6 +2784,90 @@ export class MockBridge implements Bridge {
       });
     }
 
+    // ?panel=skills —— 技能 / MCP 分区夹具（FR-014 / FR-015）。三条痕迹：
+    // ① read 读 SKILL.md → 技能「pdf-tools」（来源=读取）；
+    // ② MCP 工具 mcp__docs__search → 服务器「docs」；
+    // ③ 扩展裸名工具 pi_browser → 两边都不该出现（护栏断言：前缀是唯一判据）。
+    // 另加一条 /skill: 展开的用户消息 → 技能「release-notes」（来源=引用）。
+    // 独立 assistant 消息（同 panel=todo 先例），不碰既有轮次结构。
+    if (!this.aborted && this.panelScenario === "skills") {
+      // ① 用户显式 /skill: 引用 —— pi 会把命令展开成 <skill name=… location=…>
+      // 块（lib/skillDisplay.ts 的 parseSkillBlock 读的就是这个形状）。
+      // 先发这条用户消息，技能「release-notes」的来源 = 引用。
+      await sleep(20);
+      emit({
+        type: "message_end",
+        message: {
+          role: "user",
+          content:
+            '<skill name="release-notes" location="C:/skills/release-notes/SKILL.md">\n' +
+            "How to write release notes.\n" +
+            "</skill>",
+          timestamp: Date.now(),
+        },
+      });
+
+      const skillCalls = [
+        {
+          id: "call_mock_skill_read",
+          name: "read",
+          args: { path: "C:/skills/pdf-tools/SKILL.md" },
+        },
+        {
+          id: "call_mock_mcp_search",
+          name: "mcp__docs__search",
+          args: { query: "status panel" },
+        },
+        {
+          id: "call_mock_ext_browser",
+          name: "pi_browser",
+          args: { url: "https://example.com" },
+        },
+      ];
+      await sleep(30);
+      emit({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending" } });
+      for (const [i, call] of skillCalls.entries()) {
+        await sleep(40);
+        emit({
+          type: "message_update",
+          usage: {},
+          assistantMessageEvent: { type: "toolcall_start", contentIndex: i, id: call.id, toolName: call.name },
+        });
+        await sleep(50);
+        emit({
+          type: "message_update",
+          usage: {},
+          assistantMessageEvent: {
+            type: "toolcall_end",
+            contentIndex: i,
+            toolCall: { id: call.id, name: call.name, arguments: call.args },
+          },
+        });
+      }
+      const skillMessage = {
+        role: "assistant",
+        content: skillCalls.map((c) => ({ type: "toolCall", id: c.id, name: c.name, arguments: c.args })),
+        stopReason: "toolUse",
+        usage: { input: 200, output: 60, cacheRead: 0, cacheWrite: 0, totalTokens: 260 },
+        timestamp: Date.now(),
+      };
+      await sleep(30);
+      emit({ type: "message_end", message: skillMessage });
+      for (const call of skillCalls) {
+        await sleep(40);
+        emit({ type: "tool_execution_start", toolCallId: call.id, toolName: call.name, args: call.args });
+        await sleep(50);
+        emit({
+          type: "tool_execution_end",
+          toolCallId: call.id,
+          toolName: call.name,
+          result: { content: [{ type: "text", text: call.name + " ok" }] },
+          isError: false,
+          durationMs: 4,
+        });
+      }
+    }
+
     // ?panel=1 —— 状态面板夹具（plan U5）。setStatus 出现→清除两帧；write +
     // edit×2 走权威 argsJson 形状（产出区期望 = 3 路径、其一 ×2，与默认 edit
     // 各占一路径）；setWidget(subagent-async) 三帧：空态注册 / chain 2/3 运行

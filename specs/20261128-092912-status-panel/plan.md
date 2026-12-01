@@ -221,6 +221,57 @@ setStatus/notify/setWidget 全部被丢弃（`types.ts:204-221` 的 `DIALOG_METH
 
 `piStatus==="exited"` 的重启入口指引是**跳转提示文案**（指去 StatusBar），面板不放重启按钮（FR-008）。
 
+### D8 技能推导（FR-014）——pi 没有 skill 工具，痕迹只有两条
+
+> **注**：本 plan 的 D1–D9 是**数据层章节号**；spec「关键设计取舍」里的 D-1…D-7 是**设计取舍号**，
+> 两套命名空间并存（spec D-6/D-7 = 技能/MCP 口径与 codemode 盲区，对应本 plan 的 D8/D9）。
+
+- **前提核实**：pi core 工具全集 `ToolName = "read"|"bash"|"powershell"|"edit"|"write"|
+  "grep"|"find"|"ls"`（`dist/core/tools/index.d.ts:23`）——**没有 skill 工具**。
+  技能不是工具调用，是「说明 + 文件」，因此在 transcript 里只留两种痕迹：
+  - **显式引用**：`/skill:<name>` 被 pi 展开成用户消息里的
+    `<skill name="…" location="…">…</skill>` 块。仓库已有 `lib/skillDisplay.ts`
+    的 `parseSkillBlock`（其正则就是 pi 的 `parseSkillBlock` 规则）→ **直接复用**，
+    不另写解析器、不另写正则（避免第二处认知负担与漂移）。
+  - **模型自加载**：agent 调 `read` 读技能的 `SKILL.md`（pi `docs/skills.md`：
+    「the model reads SKILL.md and follows its instructions」）。技能名 = `SKILL.md`
+    的**父目录名**（pi 以「含 SKILL.md 的目录」为技能单位）。
+- **实现位置**：两个纯函数放 `web/src/store/types.ts`（与 `outputEditsFromItems`、
+  `todoSnapshotFromItems` 同处——面板已从 `items` 折叠这些推导，再开一个
+  `lib/` 文件会让「面板数据在哪」变得难找）：
+  - `skillsUsedFromItems(items): SkillUsage[]`，`SkillUsage = {name, sources, count}`，
+    `sources: ("slash"|"file")[]`。同名技能两条痕迹命中时**合并为一行**，
+    sources 累加、count 累加。首次出现顺序即展示顺序。
+  - `read` 工具的 argsJson 取 `path`（权威形状，与 D5 同；`file_path`/`filePath`
+    仅作容错兜底）。路径归一 `\\` → `/`，取最后一段判 `=== "SKILL.md"`，
+    再取前一段作技能名；父目录缺失 → 跳过。
+- **会话隔离**：纯函数 + `useMemo(items)`，与 D5 同构——切会话天然重算（FR-007 精神）。
+- **已知边界**：agent 改用 `grep`/`bash` 读 SKILL.md 时看不到该技能（启发式识别的
+  固有边界，spec「边界与风险」已记）。
+- **不做**：不区分「正在使用 / 已用完」（用户拍板「不用分那么细」）；不展示技能管理
+  操作（归管理页签 SkillsPanel）。
+
+### D9 MCP 推导（FR-015）——按 `mcp__` 前缀分组
+
+- **命名权威出处**：pi 内置 MCP 扩展把服务器工具注册为 `mcp__<server>__<tool>`
+  （`dist/extensions/mcp/index.js` 头注：「Tools are registered as
+  `mcp__<server>__<tool>`」；命名函数 `createMcpToolName` 在 `@earendil-works/pi-mcp`）。
+- **前缀是可靠判据（实测佐证）**：扩展提供的工具**不带**此前缀——本机 310 个历史
+  会话全量统计出的 toolName 里，`bash 884 / read 240 / pi_browser 180 / write 114 /
+  subagent 53 / edit 23 / fetch_content 16 / memory_read 12 / ask_user 11 /
+  scratchpad 9 / memory_search 7 / bg_run 6 / todo_list 1 …` 全是裸名，无一 `mcp__`。
+  故「以 `mcp__` 开头」= 「这是 MCP 工具」，不会误伤扩展工具。
+- **实现位置**：`web/src/store/types.ts` 的 `mcpServersUsedFromItems(items): McpServerUsage[]`，
+  `McpServerUsage = {server, tools: string[], count}`。解析 `mcp__<server>__<tool>`：
+  去掉前缀后按**第一个** `__` 切分（server 名可含 `_`，tool 段保留原样）；
+  server 或 tool 段为空 → 忽略。按 server 分组，tools 去重保序，count 计调用次数。
+- **会话隔离**：同 D8，纯函数 + `useMemo(items)`。
+- **已知边界（D-7）**：pi 默认 `"exposure": "codemode"` 时模型只能经 codemode 脚本
+  调用 MCP 工具，transcript 记的是 `codemode` 调用 → 本分区看不到该服务器。
+  本机 `~/.pi/agent/mcp.json` 的 `mcpServers` 为空，310 个会话零 `mcp__` 调用记录，
+  因此**本机真机无法自然产出 MCP 行**——真机验证走 mock 注入（见 T13.4）。
+  解析 codemode 脚本里的工具名（JS 解析有误判风险）另行立项。
+
 ## UI 层
 
 ### U1 入口与弹层（FR-001）
@@ -259,12 +310,17 @@ setStatus/notify/setWidget 全部被丢弃（`types.ts:204-221` 的 `DIALOG_METH
 | 处理清单 | 有 todo 快照（D4） | 无快照 → 整区隐藏（FR-012） |
 | 待处理 | `approvals.length > 0` | 零 → 整区隐藏（D-推荐值） |
 | 产出 | 恒显 | 无写操作 → 明确空态文案（US4-4 specked，不隐藏、不是空白） |
+| 技能 | `skillsUsedFromItems(items).length > 0`（D8） | 无痕迹 → 整区隐藏（与处理清单同规则） |
+| MCP | `mcpServersUsedFromItems(items).length > 0`（D9） | 无调用 → 整区隐藏（同上） |
 
 - 处理清单条目：`done→✓`、`active→◌ 置顶高亮`、`pending→○`、`cancelled→⊗`（备用态）；
   排序 = active 最前，其余保持快照序（US3-1）。
 - 后台任务条目：作业名 + 四态徽标 + chain 步骤流一行（D2）；前台子代理进度不在此区（D 层结论 5）。
 - 待处理条目：标题摘要 + method 徽标（confirm/select/input/editor，US2-4），可点击（D6）。
 - 产出条目：shortPath + 改动类型徽标（新建/重写、编辑；双类型并存时并排两徽标）+ 次数；可点击（D5）。
+- 技能条目：技能名 + 来源徽标（引用 = `/skill:` 显式引用；读取 = agent 读了 SKILL.md；
+  两者都命中时并排两徽标）+ 次数（D8）。只读，不可点击。
+- MCP 条目：服务器名 + 调用的工具名（逗号分隔，多个时截断省略）+ 调用次数（D9）。只读，不可点击。
 
 ### U4 i18n（FR-009）
 
@@ -335,8 +391,9 @@ web/src/
 │   ├── outputDerivation.ts      # FR-006 产出推导（新）
 │   └── outputDerivation.test.ts
 ├── store/
-│   ├── types.ts                 # AsyncStatusSnapshot 子集 + ExtensionStatus 类型（改）
+│   ├── types.ts                 # AsyncStatusSnapshot 子集 + ExtensionStatus 类型（改）+ D8/D9 技能/MCP 推导（新）
 │   ├── store.ts                 # setStatus/setWidget 截获 + 节流 + openOutput + 互斥 + goToApproval（改）
+│   ├── statusPanel.test.ts      # D8/D9 推导的纯函数断言（新）
 │   └── store.statuspanel.test.ts
 ├── bridge/
 │   └── mock.ts                  # ?panel=1 / ?panel=todo 场景（改）
@@ -360,3 +417,6 @@ store 补三弹层互斥而非引入通用 popover 管理器（三个弹层、�
    todo（D4）、产出（D5）、待处理跳转（D6）；D7 无新代码，不设任务。
 3. **T8 UI 层**：e2e 断言先行（红）→ 互斥/按钮/弹层 → 分区组件 → mock 场景 → i18n → changelog 碎片。
 4. **T9 真机验收**：烧配额项（真实后台作业）单列由人决定时机；不烧项（i18n/窄面板/会话切换）常规跑。
+5. **T13 技能 / MCP 分区**（2026-11-30 用户新增增量）：数据层 D8/D9 纯函数（断言先行）→
+   面板两个分区 + i18n 双语 + mock 场景 + e2e 断言 → PyCharm 2026.3.0.2 真机验收。
+   零 Kotlin 改动（与 T2-T7 同性质：数据全在既有 transcript 里）。

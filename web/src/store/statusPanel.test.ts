@@ -70,9 +70,11 @@ import {
   emptyItem,
   jobStepChain,
   mapJobState,
+  mcpServersUsedFromItems,
   outputEditsFromItems,
   parseSubagentAsyncWidget,
   resetItemIds,
+  skillsUsedFromItems,
   subagentRunsFromMessages,
   todoSnapshotFromItems,
   upsertExtensionStatus,
@@ -1000,3 +1002,237 @@ describe("subagentRunsFromMessages (FR-011 channel D)", () => {
     expect(rows).toEqual([]);
   });
 });
+// -- g) skills used in this session (D8 / FR-014) -----------------------------
+
+describe("skillsUsedFromItems (D8 pure)", () => {
+  /** A pi-expanded /skill: user message — the shape parseSkillBlock reads. */
+  const skillMessage = (name: string, location: string, userArgs = ""): ChatItem => {
+    const body = "body of " + name;
+    const text =
+      '<skill name="' + name + '" location="' + location + '">\n' + body + "\n</skill>" +
+      (userArgs ? "\n\n" + userArgs : "");
+    const item = emptyItem("user", [{ kind: "text", text, done: true }]);
+    item.done = true;
+    return item;
+  };
+
+  it("reads the skill name out of a pi-expanded /skill: message", () => {
+    const rows = skillsUsedFromItems([
+      skillMessage("pdf-tools", "C:/skills/pdf-tools/SKILL.md"),
+    ]);
+    expect(rows).toEqual([
+      { name: "pdf-tools", sources: ["slash"], count: 1 },
+    ]);
+  });
+
+  it("reads the skill name from the PARENT DIRECTORY of a SKILL.md the agent read", () => {
+    const rows = skillsUsedFromItems([
+      itemWithTool("read", { path: "C:/skills/pdf-tools/SKILL.md" }),
+    ]);
+    expect(rows).toEqual([
+      { name: "pdf-tools", sources: ["file"], count: 1 },
+    ]);
+  });
+
+  it("merges both traces of one skill into a single row", () => {
+    const rows = skillsUsedFromItems([
+      skillMessage("pdf-tools", "C:/skills/pdf-tools/SKILL.md"),
+      itemWithTool("read", { path: "C:/skills/pdf-tools/SKILL.md" }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].name).toBe("pdf-tools");
+    expect(rows[0].sources).toEqual(["slash", "file"]);
+    expect(rows[0].count).toBe(2);
+  });
+
+  it("keeps two different skills apart, in first-seen order", () => {
+    const rows = skillsUsedFromItems([
+      itemWithTool("read", { path: "C:/skills/alpha/SKILL.md" }),
+      skillMessage("beta", "C:/skills/beta/SKILL.md"),
+    ]);
+    expect(rows.map((r) => r.name)).toEqual(["alpha", "beta"]);
+  });
+
+  it("counts repeated uses of one skill", () => {
+    const rows = skillsUsedFromItems([
+      itemWithTool("read", { path: "C:/skills/alpha/SKILL.md" }),
+      itemWithTool("read", { path: "C:/skills/alpha/SKILL.md" }),
+    ]);
+    expect(rows[0].count).toBe(2);
+  });
+
+  it("ignores reads of files that are not SKILL.md", () => {
+    const rows = skillsUsedFromItems([
+      itemWithTool("read", { path: "C:/skills/alpha/README.md" }),
+      itemWithTool("read", { path: "C:/skills/alpha/SKILL.md.bak" }),
+    ]);
+    expect(rows).toEqual([]);
+  });
+
+  it("skips a SKILL.md with no parent directory to take a name from", () => {
+    expect(skillsUsedFromItems([itemWithTool("read", { path: "SKILL.md" })])).toEqual([]);
+  });
+
+  it("ignores reads with broken JSON instead of throwing", () => {
+    const rows = skillsUsedFromItems([itemWithTool("read", "{not json")]);
+    expect(rows).toEqual([]);
+  });
+
+  it("ignores toolcalls that have not finished", () => {
+    const rows = skillsUsedFromItems([
+      itemWithTool("read", { path: "C:/skills/alpha/SKILL.md" }, { done: false }),
+    ]);
+    expect(rows).toEqual([]);
+  });
+
+  it("ignores non-read tools", () => {
+    const rows = skillsUsedFromItems([
+      itemWithTool("grep", { path: "C:/skills/alpha/SKILL.md" }),
+    ]);
+    expect(rows).toEqual([]);
+  });
+
+  it("recomputes from the items it is given — per-session isolation", () => {
+    const withSkill = [itemWithTool("read", { path: "C:/skills/alpha/SKILL.md" })];
+    expect(skillsUsedFromItems(withSkill)).toHaveLength(1);
+    expect(skillsUsedFromItems([])).toEqual([]);
+  });
+});
+
+// -- h) MCP servers used in this session (D9 / FR-015) -----------------------
+
+describe("mcpServersUsedFromItems (D9 pure)", () => {
+  it("groups mcp__<server>__<tool> calls by server", () => {
+    const rows = mcpServersUsedFromItems([
+      itemWithTool("mcp__docs__search", { query: "x" }),
+    ]);
+    expect(rows).toEqual([
+      { server: "docs", tools: ["search"], count: 1 },
+    ]);
+  });
+
+  it("collects the tools of one server in first-seen order and counts the calls", () => {
+    const rows = mcpServersUsedFromItems([
+      itemWithTool("mcp__docs__search", {}),
+      itemWithTool("mcp__docs__fetch", {}),
+      itemWithTool("mcp__docs__search", {}),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].tools).toEqual(["search", "fetch"]);
+    expect(rows[0].count).toBe(3);
+  });
+
+  it("keeps two servers apart", () => {
+    const rows = mcpServersUsedFromItems([
+      itemWithTool("mcp__docs__search", {}),
+      itemWithTool("mcp__github__create_issue", {}),
+    ]);
+    expect(rows.map((r) => r.server)).toEqual(["docs", "github"]);
+  });
+
+  it("splits on the FIRST __ so a server name may contain underscores", () => {
+    const rows = mcpServersUsedFromItems([itemWithTool("mcp__my_server__do_thing", {})]);
+    expect(rows[0].server).toBe("my_server");
+    expect(rows[0].tools).toEqual(["do_thing"]);
+  });
+
+  it("does NOT swallow extension tools — they carry no mcp__ prefix", () => {
+    const rows = mcpServersUsedFromItems([
+      itemWithTool("pi_browser", {}),
+      itemWithTool("todo_list", {}),
+      itemWithTool("bg_run", {}),
+      itemWithTool("fetch_content", {}),
+      itemWithTool("memory_read", {}),
+    ]);
+    expect(rows).toEqual([]);
+  });
+
+  it("ignores malformed mcp__ names", () => {
+    const rows = mcpServersUsedFromItems([
+      itemWithTool("mcp__", {}),
+      itemWithTool("mcp__docs", {}),
+      itemWithTool("mcp__docs__", {}),
+    ]);
+    expect(rows).toEqual([]);
+  });
+
+  it("ignores toolcalls that have not finished", () => {
+    const rows = mcpServersUsedFromItems([
+      itemWithTool("mcp__docs__search", {}, { done: false }),
+    ]);
+    expect(rows).toEqual([]);
+  });
+
+  it("recomputes from the items it is given — per-session isolation", () => {
+    const withMcp = [itemWithTool("mcp__docs__search", {})];
+    expect(mcpServersUsedFromItems(withMcp)).toHaveLength(1);
+    expect(mcpServersUsedFromItems([])).toEqual([]);
+  });
+});
+// -- i) REAL pi transcript shapes (T13.9 真机取证) --------------------------
+//
+// The fixtures below are VERBATIM from the local pi 1.6.1 session files
+// (~/.pi/agent/sessions/), not invented shapes:
+//   • read call on a Windows SKILL.md path —
+//     --C--Users-Administrator-IdeaProjects-untitled--/
+//     2026-11-18T03-04-51-384Z_01a1ec9d-…jsonl, message id 3ee256bb
+//   • /skill: expansion — pi's own shape (docs/skills.md), location points at
+//     the real installed skill ~/.pi/agent/npm/node_modules/pi-ask-user/skills/
+//     ask-user/SKILL.md
+//
+// They exist to pin the two things a synthetic fixture can get wrong: the
+// Windows backslash path and the extra args (offset/limit) beside `path`.
+
+describe("real pi transcript shapes (skills / MCP)", () => {
+  it("reads a Windows SKILL.md path and takes the skill name from the parent directory", () => {
+    const item = emptyItem("assistant", [
+      {
+        kind: "toolcall",
+        id: "call_00_yW6uTUwZ3DZo2bjbfIah4007",
+        toolName: "read",
+        argsJson: JSON.stringify({
+          path: "C:\\Users\\Administrator\\.claude\\skills\\orca-cli\\SKILL.md",
+          offset: 1,
+          limit: 1,
+        }),
+        done: true,
+      },
+    ]);
+    expect(skillsUsedFromItems([item])).toEqual([
+      { name: "orca-cli", sources: ["file"], count: 1 },
+    ]);
+  });
+
+  it("reads a /skill: expansion with a Windows location path", () => {
+    const item = emptyItem("user", [
+      {
+        kind: "text",
+        text:
+          '<skill name="ask-user" location="C:\\Users\\Administrator\\.pi\\agent\\npm\\node_modules\\pi-ask-user\\skills\\ask-user\\SKILL.md">\n' +
+          "Ask the user a question.\n" +
+          "</skill>",
+        done: true,
+      },
+    ]);
+    expect(skillsUsedFromItems([item])).toEqual([
+      { name: "ask-user", sources: ["slash"], count: 1 },
+    ]);
+  });
+
+  it("reads a real MCP tool call the way pi names them (mcp__<server>__<tool>)", () => {
+    const item = emptyItem("assistant", [
+      {
+        kind: "toolcall",
+        id: "call_mcp_1",
+        toolName: "mcp__chrome-devtools__take_snapshot",
+        argsJson: "{}",
+        done: true,
+      },
+    ]);
+    expect(mcpServersUsedFromItems([item])).toEqual([
+      { server: "chrome-devtools", tools: ["take_snapshot"], count: 1 },
+    ]);
+  });
+});
+
+

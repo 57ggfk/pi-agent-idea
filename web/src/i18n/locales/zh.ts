@@ -56,6 +56,8 @@ export const zh: Dict = {
   "panel.section.todo": "处理清单",
   "panel.section.pending": "待处理",
   "panel.section.output": "产出",
+  "panel.section.skills": "技能",
+  "panel.section.mcp": "MCP",
   "panel.run.idle": "空闲",
   "panel.run.streaming": "生成中",
   "panel.run.starting": "启动中",
@@ -83,6 +85,11 @@ export const zh: Dict = {
   "panel.output.empty": "本会话还没有写操作——这里列的是 pi 自己的 write/edit 调用（不含子代理写的文件），不是 git status。",
   "panel.output.kindWrite": "新建/重写",
   "panel.output.kindEdit": "编辑",
+  "panel.skill.sourceSlash": "引用",
+  "panel.skill.sourceFile": "读取",
+  "panel.skill.times": "{{n}} 次",
+  "panel.mcp.tools": "{{tools}}",
+  "panel.mcp.times": "{{n}} 次",
   "panel.output.times": "×{{n}}",
 
   // -- language selector ----------------------------------------------------

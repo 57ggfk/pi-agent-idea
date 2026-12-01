@@ -5,11 +5,14 @@ import { formatTokens } from "../store/types";
 import {
   jobStepChain,
   mapJobState,
+  mcpServersUsedFromItems,
   outputEditsFromItems,
+  skillsUsedFromItems,
   todoSnapshotFromItems,
   type AsyncStatusSnapshot,
   type AsyncStatusSnapshotNode,
   type JobBadge,
+  type McpServerUsage,
   type SubagentRun,
   type TodoSnapshotItem,
 } from "../store/types";
@@ -218,6 +221,31 @@ function JobRow({ run, snapshot }: { run: AsyncStatusSnapshotNode; snapshot: Asy
   );
 }
 
+/**
+ * One MCP server row (FR-015): server name + the tools it was called with +
+ * the call count. The tool list is an aside — it stays secondary so the
+ * server name keeps the eye, and it truncates rather than wrapping (the
+ * panel is a 320px column).
+ */
+function McpRow({ server }: { server: McpServerUsage }) {
+  const { t } = useT();
+  return (
+    <div className="panel-subagent" data-testid="panel-mcp-item">
+      <span className="panel-subagent-name" data-testid="panel-mcp-server">
+        {server.server}
+      </span>
+      <span className="panel-mcp-tools" data-testid="panel-mcp-tools" title={server.tools.join(", ")}>
+        {t("panel.mcp.tools", { tools: server.tools.join(", ") })}
+      </span>
+      {server.count > 1 ? (
+        <span className="panel-times" data-testid="panel-mcp-times">
+          {t("panel.mcp.times", { n: server.count })}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 export default function StatusPanel() {
   const open = usePiStore((s) => s.statusPanelOpen);
   const toggleStatusPanel = usePiStore((s) => s.toggleStatusPanel);
@@ -246,6 +274,10 @@ export default function StatusPanel() {
   // `items`, so per-session isolation holds by construction (FR-007).
   const todos = useMemo(() => (items ? todoSnapshotFromItems(items) : null), [items]);
   const outputs = useMemo(() => (items ? outputEditsFromItems(items) : []), [items]);
+  // FR-014 / FR-015: the skills and MCP servers this session leaned on. Both
+  // are pure folds over the transcript, so a session switch recomputes them.
+  const skills = useMemo(() => (items ? skillsUsedFromItems(items) : []), [items]);
+  const mcpServers = useMemo(() => (items ? mcpServersUsedFromItems(items) : []), [items]);
 
   if (!open || items === null) return null;
 
@@ -329,6 +361,60 @@ export default function StatusPanel() {
             </div>
           ))}
         </PanelSection>
+
+        {/* -- skills: the skills this session used, however they were pulled
+               in (FR-014). pi has no skill tool, so the traces are the
+               expanded /skill: message and the agent reading a SKILL.md. -- */}
+        {skills.length > 0 ? (
+          <PanelSection
+            title={t("panel.section.skills")}
+            count={skills.length}
+            testId="panel-skills"
+          >
+            {skills.map((skill) => (
+              <div
+                key={skill.name}
+                className="panel-subagent"
+                data-testid="panel-skill"
+                data-sources={skill.sources.join(" ")}
+              >
+                <span className="panel-subagent-name" data-testid="panel-skill-name">
+                  {skill.name}
+                </span>
+                {skill.sources.includes("slash") ? (
+                  <span className="panel-badge" data-testid="panel-skill-source-slash">
+                    {t("panel.skill.sourceSlash")}
+                  </span>
+                ) : null}
+                {skill.sources.includes("file") ? (
+                  <span className="panel-badge" data-testid="panel-skill-source-file">
+                    {t("panel.skill.sourceFile")}
+                  </span>
+                ) : null}
+                {skill.count > 1 ? (
+                  <span className="panel-times" data-testid="panel-skill-times">
+                    {t("panel.skill.times", { n: skill.count })}
+                  </span>
+                ) : null}
+              </div>
+            ))}
+          </PanelSection>
+        ) : null}
+
+        {/* -- MCP servers: the ones this session actually called (FR-015).
+               Only direct mcp__* calls count — pi's default codemode exposure
+               hides MCP calls behind a codemode tool call (spec D-7). -- */}
+        {mcpServers.length > 0 ? (
+          <PanelSection
+            title={t("panel.section.mcp")}
+            count={mcpServers.length}
+            testId="panel-mcp"
+          >
+            {mcpServers.map((server) => (
+              <McpRow key={server.server} server={server} />
+            ))}
+          </PanelSection>
+        ) : null}
 
         {/* -- background jobs: hidden until pi-subagents registers its widget
                (channel A, probe-036 §4); installed-but-empty shows the empty
