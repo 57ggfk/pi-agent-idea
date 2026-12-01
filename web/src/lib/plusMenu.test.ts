@@ -27,7 +27,7 @@ import {
 /** Localized copy — the module never reads i18n itself. */
 const TEXT: PlusMenuText = {
   add: { label: "Add", description: "" },
-  image: { label: "Insert image", description: "Attach an image to the next message" },
+  attach: { label: "Add file or image", description: "Pick a file for this message" },
   fileRef: { label: "Reference project file", description: "Add a project file as context" },
   skill: { label: "Skill", description: "Run a skill of this project" },
   command: { label: "Command", description: "Run a pi command" },
@@ -97,13 +97,27 @@ describe("buildPlusMenuSections", () => {
       TEXT,
     );
     const kinds = new Set(sections.flatMap((s) => s.items.map((i) => i.kind)));
-    expect(kinds).toEqual(new Set(["image", "file-ref", "skill", "command"]));
+    expect(kinds).toEqual(new Set(["attach", "file-ref", "skill", "command"]));
   });
 
   it("keeps the two static actions in the add section", () => {
     const sections = buildPlusMenuSections({}, TEXT);
     const add = sections.find((s) => s.titleKey === PLUS_MENU_SECTION_ADD);
-    expect(add!.items.map((i) => i.kind)).toEqual(["image", "file-ref"]);
+    expect(add!.items.map((i) => i.kind)).toEqual(["attach", "file-ref"]);
+  });
+
+  it("the merged entry covers files AND images (031: one door, not two)", () => {
+    const sections = buildPlusMenuSections({}, TEXT);
+    const attach = sections
+      .find((s) => s.titleKey === PLUS_MENU_SECTION_ADD)!
+      .items.find((i) => i.kind === "attach")!;
+    expect(attach.id).toBe("attach");
+    expect(attach.icon).toBe("paperclip");
+    // The search finds it by either word — "file" and "image" are the two
+    // things people look for, and the entry handles both.
+    for (const word of ["file", "image", "photo", "picture"]) {
+      expect(matchesPlusMenuQuery(attach, word), word).toBe(true);
+    }
   });
 
   it("omits the skill section when the skill list is empty", () => {
@@ -253,6 +267,9 @@ describe("judgeImageFile", () => {
   });
 
   it("rejects text and pdf files and says why", () => {
+    // Not an image is no longer a refusal: the file becomes a reference.
+    // The reason key is what the notice shows when the file's path cannot
+    // be found either.
     for (const name of ["a.txt", "a.pdf"]) {
       const judgement = judgeImageFile({ type: "", name });
       expect(judgement.isImage, name).toBe(false);
@@ -274,7 +291,7 @@ describe("matchesPlusMenuQuery", () => {
   // behind the keywords branch — the suite would stay green while half of
   // the requirement was broken.
   const labelOnly = { label: "PDF-Tools", keywords: "skill invoke" };
-  const keywordsOnly = { label: "Insert image", keywords: "pdf-tools" };
+  const keywordsOnly = { label: "Add file or image", keywords: "pdf-tools" };
 
   it("matches an empty query against everything", () => {
     expect(matchesPlusMenuQuery(labelOnly, "")).toBe(true);

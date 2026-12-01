@@ -199,14 +199,15 @@ export default function Composer() {
   // FR-011: pastes beyond the file threshold are offered a save-as-file route.
   const [bigPasteHint, setBigPasteHint] = useState<{ id: number; content: string; kind: PasteKind; lines: number } | null>(null);
   /**
-   * A file the plugin cannot take as an image.
+   * A file the plugin could not place.
    *
-   * Such a file used to vanish without a word: the file picker dropped it in
-   * a silent `continue`, and the paste path filtered it out before it even
-   * reached that point. A user who picked a .txt and saw nothing happen could
-   * not tell a broken plugin from a wrong guess (FR-4 / FR-15).
+   * Since 031 turned "not an image" into "a reference", only two cases
+   * remain: a pasted file that is not an image and whose path could not be
+   * found, and an image too big to be carried as an attachment. Both are
+   * told to the user — a file that vanishes without a word reads as a
+   * broken plugin (FR-4 / FR-15).
    */
-  const [unsupportedFiles, setUnsupportedFiles] = useState<string[]>([]);
+  const [fileNotice, setFileNotice] = useState<{ reason: "unsupported" | "tooLarge"; files: string[] } | null>(null);
   // 044 FR-014: temp paste files referenced by the draft but already cleaned.
   const [tempRefWarning, setTempRefWarning] = useState<string[] | null>(null);
   const nextPasteIdRef = useRef(1);
@@ -248,12 +249,13 @@ export default function Composer() {
   const savePasteToTempFile = usePiStore((s) => s.savePasteToTempFile);
   const checkTempRefs = usePiStore((s) => s.checkTempRefs);
   const takeDroppedRefs = usePiStore((s) => s.takeDroppedRefs);
+  const pickFiles = usePiStore((s) => s.pickFiles);
+  const takeClipboardFiles = usePiStore((s) => s.takeClipboardFiles);
   const openComposerPreview = usePiStore((s) => s.openComposerPreview);
   const editing = usePiStore((s) => s.editing);
   const cancelEditMessage = usePiStore((s) => s.cancelEditMessage);
   const sendEdited = usePiStore((s) => s.sendEdited);
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
   // 025 FR-003/004: the injection measured before the layout existed (hidden
@@ -899,7 +901,7 @@ export default function Composer() {
         { skills, commands },
         {
           add: { label: t("plus.section.add"), description: "" },
-          image: { label: t("plus.item.image.label"), description: t("plus.item.image.desc") },
+          attach: { label: t("plus.item.attach.label"), description: t("plus.item.attach.desc") },
           fileRef: { label: t("plus.item.fileRef.label"), description: t("plus.item.fileRef.desc") },
           skill: { label: t("plus.item.skill.label"), description: t("plus.item.skill.desc") },
           command: { label: t("plus.item.command.label"), description: t("plus.item.command.desc") },
@@ -1107,9 +1109,11 @@ export default function Composer() {
   const runPlusItem = (item: PlusMenuItem) => {
     setPlusOpen(false);
     setPlusHighlight(0);
-    if (item.kind === "image") {
-      // The very same hidden input the old paperclip button opened.
-      fileRef.current?.click();
+    if (item.kind === "attach") {
+      // The IDE's own file chooser — see attachFromIde. The browser's file
+      // input cannot serve this entry: Chromium hides the path of every
+      // picked file, and a reference needs that path (031 FR-4).
+      void attachFromIde();
       return;
     }
     if (item.kind === "file-ref") {
@@ -1232,19 +1236,18 @@ export default function Composer() {
     });
   };
 
-  const addFiles = async (fileList: FileList | File[]) => {
+  /**
+   * Attaches browser files as image chips.
+   *
+   * Only images land here: a file that is not an image is a REFERENCE, and
+   * the reference channel needs a path the browser never hands out (031
+   * FR-4/FR-15) — that path comes from the IDE side, see
+   * `referenceByClipboard`.
+   */
+  const attachImages = async (fileList: FileList | File[]) => {
     const added: PendingImage[] = [];
-    // The files this plugin cannot attach, so the user gets told instead of
-    // watching them disappear (FR-4).
-    const rejected: string[] = [];
     for (const file of Array.from(fileList)) {
-      const judgement = judgeImageFile(file);
-      if (!judgement.isImage) {
-        // The name, not the MIME type: "text/plain cannot be attached" says
-        // nothing about WHICH file the user picked.
-        rejected.push(file.name || file.type);
-        continue;
-      }
+      if (!judgeImageFile(file).isImage) continue;
       try {
         const data = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
@@ -1262,10 +1265,6 @@ export default function Composer() {
       }
     }
     if (added.length) setImages((prev) => [...prev, ...added]);
-    // Every pick replaces the notice: a good one must not leave the previous
-    // complaint on screen ("that file is not supported" next to a chip that
-    // was just attached).
-    setUnsupportedFiles(rejected);
   };
 
   /** Synchronous sweep of a DataTransfer's file items — the object is
@@ -1334,6 +1333,70 @@ export default function Composer() {
   );
 
   /**
+   * The "+" menu's 「添加文件/图片」: the IDE's own file chooser.
+   *
+   * The webview cannot open a file picker for this entry: Chromium hides the
+   * path of every picked file, and a reference points at a path on disk
+   * (031 FR-4). So the chooser runs on the IDE side and reports what the
+   * user picked.
+   *
+   * An image becomes an attachment (pi's image block); anything else becomes
+   * an `@path` reference — the very same thing dragging that file in would
+   * do, so the two ways of adding a file agree.
+   */
+  const attachFromIde = useCallback(async () => {
+    const picked = await pickFiles();
+    if (picked.length === 0) return;
+    const attached: PendingImage[] = [];
+    const refs: PathRef[] = [];
+    const oversized: string[] = [];
+    for (const file of picked) {
+      if (!file.image) {
+        // Not an image: a reference to the file itself.
+        refs.push({ path: file.path, dir: false });
+        continue;
+      }
+      if (file.data) {
+        attached.push({
+          data: file.data,
+          mimeType: file.mimeType || "image/png",
+          name: file.name,
+        });
+      } else {
+        // Too big to be carried along (the IDE side caps the inline size).
+        // Told to the user instead of vanishing (031 FR-4).
+        oversized.push(file.name);
+      }
+    }
+    if (attached.length > 0) setImages((prev) => [...prev, ...attached]);
+    if (refs.length > 0) await resolveAndInsert(refs);
+    // Every pick replaces the notice: a good one must not leave the previous
+    // complaint on screen next to a chip that was just attached.
+    setFileNotice(oversized.length > 0 ? { reason: "tooLarge", files: oversized } : null);
+  }, [pickFiles, resolveAndInsert]);
+
+  /**
+   * A pasted file that is not an image becomes a REFERENCE (031 FR-4/FR-15).
+   *
+   * The browser knows the file's name but not where it lives; the IDE side
+   * can look the name up on the system clipboard, which is where a file the
+   * user copied in the file manager still is. A name that is not on the
+   * clipboard cannot be placed — the user is told which file it was.
+   */
+  const referenceByClipboard = useCallback(
+    async (names: string[]) => {
+      const matches = await takeClipboardFiles(names);
+      const placed = new Set(matches.map((m) => m.name.toLowerCase()));
+      const lost = names.filter((n) => !placed.has(n.toLowerCase()));
+      if (matches.length > 0) {
+        await resolveAndInsert(matches.map((m) => ({ path: m.path, dir: false })));
+      }
+      setFileNotice(lost.length > 0 ? { reason: "unsupported", files: lost } : null);
+    },
+    [takeClipboardFiles, resolveAndInsert],
+  );
+
+  /**
    * Drop → inline reference tokens (spec 015 + 016, 018 US1). Channel order
    * is deliberate:
    *
@@ -1355,8 +1418,8 @@ export default function Composer() {
     // Everything read from `dt` must be read synchronously — the object is
     // neutered as soon as the handler yields.
     const files = Array.from(dt.files ?? []);
-    const imageFiles = files.filter((f) => f.type.startsWith("image/"));
-    const hasNonImages = files.some((f) => !f.type.startsWith("image/"));
+    const imageFiles = files.filter((f) => judgeImageFile(f).isImage);
+    const hasNonImages = files.some((f) => !judgeImageFile(f).isImage);
     const plain = dt.getData("text/plain") ?? "";
     const dropped = collectPathRefs(sweepFiles(dt), dt.getData("text/uri-list") ?? "", plain);
     // 真机诊断：这一行会由 JCEF 的 console handler 写进 idea.log，用来判断
@@ -1365,7 +1428,7 @@ export default function Composer() {
       `[pi-agent] drop: types=${Array.from(dt.types ?? []).join(",")} files=${files.length} plain=${plain.length}`,
     );
 
-    if (imageFiles.length > 0) void addFiles(imageFiles);
+    if (imageFiles.length > 0) void attachImages(imageFiles);
     void (async () => {
       // 无条件先问 IDE（spec 016 真机修复）：CEF 与 AWT 两条通道任一记下真路径
       // 都算数。IDEA 项目树拖拽常常只带 text/uri-list 或纯文本、没有 Files，
@@ -1543,16 +1606,32 @@ export default function Composer() {
           </button>
         </div>
       ) : null}
-      {/* A file the plugin cannot take as an image — the user is told what
-          happened and what to do instead (FR-4 / FR-15). */}
-      {unsupportedFiles.length > 0 ? (
-        <div className="paste-big-hint" data-testid="plus-unsupported-type">
-          <span>{t("plus.error.unsupportedType", { file: unsupportedFiles.join("、") })}</span>
+      {/* A file the plugin could not place — the user is told which one
+          and why (031 FR-4 / FR-15). */}
+      {fileNotice ? (
+        <div
+          className="paste-big-hint"
+          data-testid={
+            fileNotice.reason === "tooLarge" ? "plus-image-too-large" : "plus-unsupported-type"
+          }
+        >
+          <span>
+            {t(
+              fileNotice.reason === "tooLarge"
+                ? "plus.error.imageTooLarge"
+                : "plus.error.unsupportedType",
+              { file: fileNotice.files.join("、") },
+            )}
+          </span>
           <button
             type="button"
             className="btn btn-sm"
-            data-testid="plus-unsupported-type-dismiss"
-            onClick={() => setUnsupportedFiles([])}
+            data-testid={
+              fileNotice.reason === "tooLarge"
+                ? "plus-image-too-large-dismiss"
+                : "plus-unsupported-type-dismiss"
+            }
+            onClick={() => setFileNotice(null)}
           >
             {t("common.dismiss")}
           </button>
@@ -1579,19 +1658,6 @@ export default function Composer() {
         </div>
       ) : null}
       <div className="composer-box">
-        <input
-          ref={fileRef}
-          type="file"
-          // No accept filter: a file the plugin cannot attach has to reach
-          // the composer so the user gets told why (FR-4). Filtering here
-          // would hide the file and the reason with it.
-          multiple
-          style={{ display: "none" }}
-          onChange={(e) => {
-            if (e.target.files) void addFiles(e.target.files);
-            e.target.value = "";
-          }}
-        />
       {images.length > 0 ? (
         <div className="image-chips" data-testid="image-chips">
           {images.map((img, i) => {
@@ -1731,7 +1797,11 @@ export default function Composer() {
           onPaste={(e) => {
             const cb = e.clipboardData;
             const pastedFiles = Array.from(cb.files);
-            const pasted = pastedFiles.filter((f) => f.type.startsWith("image/"));
+            const pasted = pastedFiles.filter((f) => judgeImageFile(f).isImage);
+            // A pasted file that is not an image is no longer a refused
+            // attachment but a REFERENCE (031 FR-4/FR-15): the IDE side finds
+            // where it lives, the browser only ever knew its name.
+            const otherFiles = pastedFiles.filter((f) => !judgeImageFile(f).isImage);
             // A copied file / project-tree node still pastes as a reference
             // (015), but 018 US3 tightened the text flavour: only a whole
             // payload of one whitespace-free path counts. Multi-line markdown
@@ -1763,9 +1833,12 @@ export default function Composer() {
                     : [];
             if (pasted.length > 0) {
               e.preventDefault();
-              // The images go in; a file that is not an image rides along so
-              // it gets the notice instead of vanishing (FR-15).
-              void addFiles(pastedFiles);
+              // The images go in; a file that is not an image rides along as
+              // a reference instead of vanishing (031 FR-4/FR-15).
+              void attachImages(pasted);
+              if (otherFiles.length > 0) {
+                void referenceByClipboard(otherFiles.map((f) => f.name));
+              }
               return;
             }
             if (dropped.length > 0) {
@@ -1776,11 +1849,12 @@ export default function Composer() {
               void resolveAndInsert(dropped);
               return;
             }
-            if (pastedFiles.length > 0) {
-              // A file that is neither an image nor a path: the plugin cannot
-              // take it, and the user is told so (FR-15).
+            if (otherFiles.length > 0) {
+              // Neither an image nor a path the page can see: the IDE side
+              // looks the name up on the system clipboard, and a name that is
+              // not there is told to the user (031 FR-4/FR-15).
               e.preventDefault();
-              void addFiles(pastedFiles);
+              void referenceByClipboard(otherFiles.map((f) => f.name));
               return;
             }
             // 044 FR-001: a large plain-text paste folds into a chip (the full

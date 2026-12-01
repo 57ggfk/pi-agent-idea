@@ -17,7 +17,7 @@ import type { CommandInfo } from "../store/types";
 import type { SkillInfo } from "../manage";
 import type { IconName } from "../components/Icon";
 
-export type PlusMenuKind = "image" | "file-ref" | "skill" | "command";
+export type PlusMenuKind = "attach" | "file-ref" | "skill" | "command";
 
 export interface PlusMenuItem {
   kind: PlusMenuKind;
@@ -101,8 +101,8 @@ export interface PlusMenuLabel {
 export interface PlusMenuText {
   /** Copy for the "add" group — its accessible name. */
   add: PlusMenuLabel;
-  /** Copy for the static "insert image" action. */
-  image: PlusMenuLabel;
+  /** Copy for the static "add file or image" action. */
+  attach: PlusMenuLabel;
   /** Copy for the static "reference project file" action. */
   fileRef: PlusMenuLabel;
   /** Generic copy for skill entries — a skill's own name and description win. */
@@ -141,10 +141,10 @@ export function buildPlusMenuSections(
       // entries reads like a mistake (and the entries are the same words).
       description: text.add.description,
       // The group's own name, not one of its children's: the group holds the
-      // image AND the file reference, so naming it after either of them
-      // would announce the group as one of its own entries.
+      // file/image entry AND the file reference, so naming it after either
+      // of them would announce the group as one of its own entries.
       ariaLabel: text.add.label,
-      items: [imageItem(text), fileRefItem(text)],
+      items: [attachItem(text), fileRefItem(text)],
     },
   ];
 
@@ -169,15 +169,30 @@ export function buildPlusMenuSections(
 }
 
 
-/** The static "insert image" entry. */
-function imageItem(text: PlusMenuText): PlusMenuItem {
+/**
+ * The static "add file or image" entry.
+ *
+ * One entry for both kinds, the way MiniMax Code does it: the user picks
+ * whatever they have, and the file decides what happens to it — an image
+ * becomes an attachment, anything else becomes a file reference.
+ */
+function attachItem(text: PlusMenuText): PlusMenuItem {
   return {
-    kind: "image",
-    id: "image",
-    label: text.image.label,
-    description: truncateDescription(text.image.description),
-    icon: "image",
-    keywords: buildKeywords("image", "photo", "picture", text.image.label, text.image.description),
+    kind: "attach",
+    id: "attach",
+    label: text.attach.label,
+    description: truncateDescription(text.attach.description),
+    icon: "paperclip",
+    keywords: buildKeywords(
+      "file",
+      "image",
+      "photo",
+      "picture",
+      "attach",
+      "reference",
+      text.attach.label,
+      text.attach.description,
+    ),
   };
 }
 
