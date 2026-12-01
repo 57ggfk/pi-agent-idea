@@ -8,7 +8,7 @@
  * Usage: node scripts/probe-plus-menu-real.mjs
  */
 
-const targets = await (await fetch("http://127.0.0.1:9223/json/list")).json();
+const targets = await (await fetch("http://127.0.0.1:9222/json/list")).json();
 const page = targets.find((t) => t.type === "page" && t.url.includes("127.0.0.1"));
 if (!page) {
   console.error("PROBE FAIL: the Pi Agent page is not among the CDP targets");
