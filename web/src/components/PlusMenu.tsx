@@ -23,6 +23,15 @@ import {
  * item and would send the message on top of it.
  */
 
+/**
+ * How much of the window height the panel may take.
+ *
+ * A dropdown that fills the tool window is not a dropdown anymore — the
+ * transcript behind it disappears and the menu reads as a page. Two thirds
+ * leaves the window visible and keeps the list scrollable.
+ */
+const MENU_MAX_HEIGHT_SHARE = 0.62;
+
 /** The three states a section can be in besides "has entries". */
 export interface PlusMenuNotice {
   state: "loading" | "failed" | "empty";
@@ -121,7 +130,13 @@ export default function PlusMenu({
       const topEdge = Math.min(innerTop, anchor.top) - 6;
       menu.style.bottom = String(Math.round(anchor.bottom - topEdge)) + "px";
       const headroom = topEdge - bounds.top - margin;
-      menu.style.maxHeight = String(Math.max(0, Math.round(headroom))) + "px";
+      // The list can be long (a real pi install brings dozens of extension
+      // commands), and a panel that fills the whole window reads as "the tool
+      // window turned into a menu". It may take at most this share of the
+      // height; the rest of the list is reached by scrolling inside it.
+      const cap = Math.round(window.innerHeight * MENU_MAX_HEIGHT_SHARE);
+      menu.style.maxHeight =
+        String(Math.max(0, Math.min(Math.round(headroom), cap))) + "px";
     };
     place();
     window.addEventListener("resize", place);

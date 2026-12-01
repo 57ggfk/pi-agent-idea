@@ -6001,7 +6001,14 @@ button.tool-file-link {
 }
 
 .plus-menu-section-title {
+  /* The list is long, so the heading has to travel with the reader: without
+     this the user scrolls off the group heading and no longer knows which
+     group the entries below belong to. */
+  position: sticky;
+  top: 0;
+  z-index: 1;
   padding: var(--sp-2) var(--sp-3) 0;
+  background: var(--bg-elevated);
   color: var(--text-secondary);
   font-size: var(--fs-xs);
   font-weight: 600;

@@ -233,6 +233,45 @@ test("every command is listed — the menu does not cut the tail at 8", async ({
   await expect(page.locator('[data-id="extra-command-12"]')).toHaveCount(1);
 });
 
+test("the menu does not swallow the tool window", async ({ page }) => {
+  await page.getByTestId("composer-input").click();
+  await openMenu(page);
+  await page.waitForTimeout(300);
+  const ratio = await page.evaluate(() => {
+    const app = document.querySelector(".app")!.getBoundingClientRect();
+    const menu = document.querySelector('[data-testid="plus-menu"]')!.getBoundingClientRect();
+    return menu.height / app.height;
+  });
+  // A dropdown that fills the window is not a dropdown: the transcript behind
+  // it disappears and the menu reads as a page.
+  expect(ratio).toBeLessThanOrEqual(0.62);
+});
+
+test("the group heading stays visible while the list scrolls", async ({ page }) => {
+  // A long list: without a sticky heading the group title is carried out of
+  // the box together with its entries.
+  await page.goto("/?commands=40");
+  await page.getByTestId("composer-input").click();
+  await openMenu(page);
+  await page.waitForTimeout(500);
+  const heading = page.getByTestId("plus-menu-section-title").last();
+  const before = await heading.boundingBox();
+  await page.evaluate(() => {
+    const menu = document.querySelector('[data-testid="plus-menu"]')!;
+    menu.scrollTop = menu.scrollHeight;
+  });
+  await page.waitForTimeout(300);
+  const after = await heading.boundingBox();
+  const menu = await page.getByTestId("plus-menu").boundingBox();
+  // The heading travels with the reader: it is still on screen at the top of
+  // the menu instead of having been scrolled away with its entries.
+  expect(after).not.toBeNull();
+  expect(after!.y).toBeGreaterThanOrEqual(menu!.y - 2);
+  expect(after!.y).toBeLessThanOrEqual(menu!.y + 40);
+  // and it did not simply travel with the content
+  expect(after!.y).toBeLessThan(before!.y);
+});
+
 test("the menu stays inside the tool window", async ({ page }) => {
   await page.getByTestId("composer-input").click();
   await openMenu(page);

@@ -74,6 +74,23 @@ check("the menu does not cover the input", g.menu.b <= g.input.t + 1,
 const kinds = await ev(`JSON.stringify([...document.querySelectorAll('[data-testid="plus-menu-item"]')]
   .map((el) => el.getAttribute("data-kind") + ":" + el.getAttribute("data-id")))`);
 console.log("  entries:", kinds);
+// The panel's own numbers: a dropdown that fills the tool window is not a
+// dropdown, and a list that scrolls away from its group heading loses the
+// reader. Both are measured on the real IDE, not guessed.
+console.log("  panel:", await ev(`JSON.stringify((() => {
+  const app = document.querySelector(".app").getBoundingClientRect();
+  const menu = document.querySelector('[data-testid="plus-menu"]');
+  const box = menu.getBoundingClientRect();
+  return {
+    app: { w: Math.round(app.width), h: Math.round(app.height) },
+    panel: { w: Math.round(box.width), h: Math.round(box.height) },
+    heightShare: Math.round((box.height / app.height) * 1000) / 10,
+    innerScroll: menu.scrollHeight > menu.clientHeight,
+    contentHeight: menu.scrollHeight,
+    visibleHeight: menu.clientHeight,
+    entries: menu.querySelectorAll('[data-testid="plus-menu-item"]').length,
+  };
+})())`));
 const list = JSON.parse(kinds);
 check("the menu lists the actions and the commands",
   list.some((k) => k.startsWith("image")) &&
