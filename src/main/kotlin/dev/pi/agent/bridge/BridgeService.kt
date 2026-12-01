@@ -140,6 +140,9 @@ class BridgeService(private val project: Project) : Disposable {
                 "files.list" -> filesList(params)
                 "files.relpath" -> filesRelPath(params)
                 "files.takeDrop" -> filesTakeDrop()
+                // 031 FR-4/FR-15: 粘贴进来的非图片文件也要有真实路径，
+                // 才能变成 @路径 引用——网页只给得出文件名，绝对路径在剪贴板上。
+                "files.takeClipboard" -> filesTakeClipboard(params)
                 // 044 FR-012: large paste text → temp file → @path reference.
                 "files.saveTemp" -> filesSaveTemp(params, instanceId)
                 // 044 FR-014: existence check for temp paste references.
@@ -205,6 +208,9 @@ class BridgeService(private val project: Project) : Disposable {
                 "manage.modelsOpenFile" -> modelsOpenFile(params)
                 "ide.saveImage" -> IdeImageActions.saveImage(project, params)
                 "ide.copyImage" -> IdeImageActions.copyImage(params)
+                // 031 加号菜单的「添加文件/图片」：IDEA 原生选择器。
+                // 网页的文件输入拿不到绝对路径，非图片文件没法变成引用。
+                "ide.pickFiles" -> IdeFilePicker.pick(project)
                 "manage.agentsList" -> dev.pi.agent.manage.PiAgents.list(project.basePath)
                 "manage.agentsOpen" -> dev.pi.agent.manage.PiAgents.open(project, project.basePath, params)
                 "manage.agentsCreate" -> dev.pi.agent.manage.PiAgents.create(project.basePath, params)
@@ -1514,6 +1520,31 @@ class BridgeService(private val project: Project) : Disposable {
         // 真机诊断：一次都没出现这条，说明页面根本没派发 HTML5 drop。
         LOG.info("Pi Agent takeDrop: ${paths.size} path(s) -> ${refs.size} ref(s)")
         return buildJsonObject { put("refs", refsJson(refs)) }
+    }
+
+    /**
+     * 031 FR-4/FR-15: the webview knows only the NAME of a pasted file; the
+     * absolute path lives on the system clipboard. Match the names the user
+     * pasted against the clipboard's file list and hand back the paths.
+     *
+     * A name that matches nothing (or several) is simply left out — the
+     * composer tells the user which file could not be placed.
+     */
+    private fun filesTakeClipboard(params: JsonObject): JsonObject {
+        val names = (params["names"] as? kotlinx.serialization.json.JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content }
+            ?: emptyList()
+        val matches = IdeClipboard.matchFiles(names)
+        return buildJsonObject {
+            put("matches", buildJsonArray {
+                for ((name, path) in matches) {
+                    add(buildJsonObject {
+                        put("name", name)
+                        put("path", path)
+                    })
+                }
+            })
+        }
     }
 
     /**
