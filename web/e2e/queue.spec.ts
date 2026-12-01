@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { attachFiles } from "./helpers/attach";
 
 /**
  * Spec 005 — the plugin-mirrored message queue. All scenarios run against the
@@ -86,14 +87,14 @@ test.describe("message queue (MockBridge)", () => {
     await page.getByTestId("send-btn").click();
     await waitStreaming(page);
 
-    await page.setInputFiles('input[type="file"]', {
-      name: "queue-pic.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-        "base64",
-      ),
-    });
+    await attachFiles(page, [
+      {
+        name: "queue-pic.png",
+        mimeType: "image/png",
+        data:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      },
+    ]);
     await expect(page.getByTestId("image-chips")).toContainText("queue-pic.png");
     await sendQueued(page, "followUp", "redo this chart");
     await expect(page.getByTestId("queue-row")).toHaveCount(1);
@@ -132,14 +133,14 @@ test.describe("message queue (MockBridge)", () => {
     await page.getByTestId("send-btn").click();
     await waitStreaming(page);
 
-    await page.setInputFiles('input[type="file"]', {
-      name: "edit-pic.png",
-      mimeType: "image/png",
-      buffer: Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-        "base64",
-      ),
-    });
+    await attachFiles(page, [
+      {
+        name: "edit-pic.png",
+        mimeType: "image/png",
+        data:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      },
+    ]);
     await sendQueued(page, "followUp", "take me back");
     await page.getByTestId("composer-input").fill("existing draft");
     await page.getByTestId("queue-edit-0").click();

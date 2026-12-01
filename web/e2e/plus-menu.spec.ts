@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { attachFiles, setClipboardFiles } from "./helpers/attach";
 
 /**
  * The composer's "+" menu (spec 20261130-122608-composer-plus-menu).
@@ -21,6 +22,10 @@ declare global {
 
 const MENU = "plus-menu";
 const BTN = "plus-menu-btn";
+
+/** 1x1 transparent PNG. */
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 async function openMenu(page: Page) {
   await page.getByTestId(BTN).click();
@@ -75,7 +80,8 @@ test("the menu groups its entries and every entry is reachable", async ({ page }
     expect(entry.id).toBeTruthy();
     expect(entry.label.length).toBeGreaterThan(0);
   }
-  expect(kinds.map((k) => k.kind)).toContain("image");
+  // The merged entry: one door for files AND images (031).
+  expect(kinds.map((k) => k.kind)).toContain("attach");
   expect(kinds.map((k) => k.kind)).toContain("file-ref");
   expect(kinds.map((k) => k.kind)).toContain("command");
   // The group headings are there, and the empty skill group is not.
@@ -178,24 +184,29 @@ test("a command runs on the plugin's own surface, a pi command is inserted", asy
   expect(await input.inputValue()).toBe("");
 });
 
-test("a file the plugin cannot take says so — from the picker and from the paste", async ({ page }) => {
+test("a file that is not an image becomes a reference — from the picker and from the paste", async ({ page }) => {
   const input = page.getByTestId("composer-input");
   await input.click();
-  await page.setInputFiles('input[type="file"]', {
-    name: "notes.txt",
-    mimeType: "text/plain",
-    buffer: Buffer.from("hello"),
-  });
-  const hint = page.getByTestId("plus-unsupported-type");
-  await expect(hint).toBeVisible();
-  // The notice names the reason and the way out.
-  await expect(hint).toContainText("cannot be attached as an image");
-  await expect(hint).toContainText("Reference project file");
+  // The picker: a .txt comes back with its path, and it lands as an @path
+  // reference (031 FR-4) — it is NOT a refused attachment.
+  await attachFiles(page, [
+    {
+      name: "notes.txt",
+      mimeType: "text/plain",
+      image: false,
+      path: "/tmp/mock-project/notes.txt",
+    },
+  ]);
+  await expect(input).toHaveValue("@notes.txt  ");
   await expect(page.getByTestId("image-chips")).toHaveCount(0);
+  await expect(page.getByTestId("plus-unsupported-type")).toHaveCount(0);
 
-  // The paste path used to swallow the file without a word (FR-15).
-  await page.getByTestId("plus-unsupported-type-dismiss").click();
-  await expect(hint).toHaveCount(0);
+  // The paste path: the browser knows only the name, the IDE side finds
+  // the path on the system clipboard (031 FR-4/FR-15).
+  await input.fill("");
+  await setClipboardFiles(page, [
+    { name: "pasted.txt", path: "/tmp/mock-project/docs/pasted.txt" },
+  ]);
   await input.click();
   await page.evaluate(() => {
     const dt = new DataTransfer();
@@ -204,20 +215,35 @@ test("a file the plugin cannot take says so — from the picker and from the pas
       new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
     );
   });
+  await expect(input).toHaveValue("@docs/pasted.txt  ");
+  await expect(page.getByTestId("plus-unsupported-type")).toHaveCount(0);
+});
+
+test("a pasted file whose location is unknown is told to the user", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  // Nothing on the clipboard that carries the name — the plugin cannot
+  // point at the file, and a file that vanishes without a word reads as a
+  // broken plugin (031 FR-4/FR-15).
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(["hello"], "pasted.txt", { type: "text/plain" }));
+    document.querySelector('[data-testid="composer-input"]')!.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }),
+    );
+  });
+  const hint = page.getByTestId("plus-unsupported-type");
   await expect(hint).toBeVisible();
-  await expect(hint).toContainText("cannot be attached as an image");
+  // The notice names the FILE, not the MIME type — the user has to know
+  // which one could not be placed.
+  await expect(hint).toContainText("pasted.txt");
+  await expect(hint).not.toContainText("text/plain");
+  await expect(page.getByTestId("image-chips")).toHaveCount(0);
 });
 
 test("a supported file shows the image chip and no failure notice", async ({ page }) => {
   await page.getByTestId("composer-input").click();
-  await page.setInputFiles('input[type="file"]', {
-    name: "tiny.png",
-    mimeType: "image/png",
-    buffer: Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-      "base64",
-    ),
-  });
+  await attachFiles(page, [{ name: "tiny.png", mimeType: "image/png", data: PNG }]);
   await expect(page.getByTestId("image-chips")).toBeVisible();
   await expect(page.getByTestId("plus-unsupported-type")).toHaveCount(0);
 });
@@ -455,26 +481,13 @@ test("the menu closes when the composer gets a new draft", async ({ page }) => {
 
 test("a good pick clears the complaint of the previous one", async ({ page }) => {
   await page.getByTestId("composer-input").click();
-  await page.setInputFiles('input[type="file"]', {
-    name: "notes.txt",
-    mimeType: "text/plain",
-    buffer: Buffer.from("hello"),
-  });
-  const hint = page.getByTestId("plus-unsupported-type");
+  // An image that is too big to be carried along is told about...
+  await attachFiles(page, [{ name: "huge.png", mimeType: "image/png", image: true }]);
+  const hint = page.getByTestId("plus-image-too-large");
   await expect(hint).toBeVisible();
-  // The notice names the FILE, not the MIME type — the user has to know
-  // which one was refused.
-  await expect(hint).toContainText("notes.txt");
-  await expect(hint).not.toContainText("text/plain");
-  // A supported file afterwards replaces the complaint.
-  await page.setInputFiles('input[type="file"]', {
-    name: "tiny.png",
-    mimeType: "image/png",
-    buffer: Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-      "base64",
-    ),
-  });
+  await expect(hint).toContainText("huge.png");
+  // A good pick afterwards replaces the complaint.
+  await attachFiles(page, [{ name: "tiny.png", mimeType: "image/png", data: PNG }]);
   await expect(page.getByTestId("image-chips")).toBeVisible();
   await expect(hint).toHaveCount(0);
 });

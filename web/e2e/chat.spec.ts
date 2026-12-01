@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { attachFiles } from "./helpers/attach";
 
 /**
  * Frontend e2e against the MockBridge (vite dev server, no IDE involved).
@@ -60,15 +61,9 @@ test("sessions tab lists sessions and switching returns to chat", async ({ page 
 
 test("image attach sends a user message with the image chip", async ({ page }) => {
   // 1x1 transparent PNG
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-    "base64",
-  );
-  await page.setInputFiles('input[type="file"]', {
-    name: "tiny.png",
-    mimeType: "image/png",
-    buffer: png,
-  });
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  await attachFiles(page, [{ name: "tiny.png", mimeType: "image/png", data: png }]);
   await expect(page.getByTestId("image-chips")).toContainText("tiny.png");
 
   await page.getByTestId("composer-input").fill("What is in this image?");

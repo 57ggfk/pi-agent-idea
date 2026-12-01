@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { attachFiles } from "./helpers/attach";
 
 /**
  * Composer 的「浮框式」构成（输入区分隔竞品调研拍板）：
@@ -12,18 +13,16 @@ import { expect, test, type Page } from "@playwright/test";
  */
 
 // 1x1 transparent PNG
-const PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-  "base64",
-);
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 async function attach(page: Page, count: number) {
-  await page.setInputFiles(
-    'input[type="file"]',
+  await attachFiles(
+    page,
     Array.from({ length: count }, (_, i) => ({
       name: `pic-${i + 1}.png`,
       mimeType: "image/png",
-      buffer: PNG,
+      data: PNG,
     })),
   );
   await expect(page.getByTestId("image-chips")).toBeVisible();

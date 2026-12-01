@@ -796,6 +796,34 @@ export class MockBridge implements Bridge {
         .filter((r) => r.path.length > 0);
       return { refs } as T;
     }
+    if (method === "ide.pickFiles") {
+      // 031: the IDE's own file chooser. The real one opens a modal dialog;
+      // here the "picked" files are whatever the test put on
+      // `window.__piMockPickedFiles` — the same shape the Kotlin side
+      // reports (path/name/mimeType/size/image/data).
+      const picked = (globalThis as unknown as { __piMockPickedFiles?: unknown })
+        .__piMockPickedFiles;
+      const files = Array.isArray(picked) ? picked : [];
+      return { files } as T;
+    }
+    if (method === "files.takeClipboard") {
+      // 031: the system clipboard holds the real path of a file the user
+      // copied in the file manager. The mock answers with the paths of the
+      // files the test put on `window.__piMockClipboard` (name → path).
+      const p = params as { names?: string[] } | undefined;
+      const held = (globalThis as unknown as { __piMockClipboard?: unknown }).__piMockClipboard;
+      const table = new Map<string, string>();
+      for (const item of Array.isArray(held) ? held : []) {
+        const o = (item ?? {}) as { name?: unknown; path?: unknown };
+        if (typeof o.name === "string" && typeof o.path === "string") {
+          table.set(o.name, o.path);
+        }
+      }
+      const matches = (p?.names ?? [])
+        .filter((name) => table.has(name))
+        .map((name) => ({ name, path: table.get(name)! }));
+      return { matches } as T;
+    }
     if (method === "files.saveTemp") {
       // 044 FR-012 mock: no real filesystem — a stable fake path so the e2e
       // can assert the @ref insertion. The shape mirrors the real store
