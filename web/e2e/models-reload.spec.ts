@@ -66,8 +66,14 @@ test("the plugin's internal reload command stays out of slash completion", async
 
   await page.getByTestId("composer-input").fill("/");
   await expect(page.getByTestId("slash-menu")).toBeVisible();
+  // The plugin's own extension command never reaches the completion list.
   await expect(page.getByTestId("slash-menu").locator(".slash-name")).not.toContainText([
     "/pi-agent-reload-models",
   ]);
-  await expect(page.locator(".slash-name").first()).toHaveText("/skill:pdf-tools");
+  // The built-in commands lead the list (131ee4b) and pi's own commands
+  // follow them.
+  await expect(page.locator(".slash-name").first()).toHaveText("/model");
+  await expect(page.getByTestId("slash-menu").locator(".slash-name")).toContainText([
+    "/skill:pdf-tools",
+  ]);
 });

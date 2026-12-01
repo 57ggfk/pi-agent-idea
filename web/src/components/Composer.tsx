@@ -993,14 +993,20 @@ export default function Composer() {
         : filesSource.status === "ready"
           ? "empty"
           : "loading";
-  const slashMenuState: MenuState =
-    slashMatches.length > 0
+  // The pi command list can fail while the menu still has the seven
+  // built-in commands, which never come from pi. Deriving the state from the
+  // MATCHES made the failure invisible: the list was never empty, so the
+  // notice could never show and a broken pi looked like a working one
+  // (spec 003 FR-002). The failure is now read from the source it belongs
+  // to, and the built-ins stay usable below the notice.
+  const slashRemoteFailed = commandsSource.status === "failed";
+  const slashMenuState: MenuState = slashRemoteFailed
+    ? "failed"
+    : slashMatches.length > 0
       ? "list"
-      : commandsSource.status === "failed"
-        ? "failed"
-        : commandsSource.status === "ready"
-          ? "empty"
-          : "loading";
+      : commandsSource.status === "ready"
+        ? "empty"
+        : "loading";
   // A bridge that does not implement the call at all gets no menu: showing a
   // permanent "failed" badge for a feature that cannot exist is noise.
   //
@@ -1461,21 +1467,7 @@ export default function Composer() {
       ) : null}
       {slashMenuShown ? (
         <div className="slash-menu" data-testid="slash-menu" data-state={slashMenuState}>
-          {slashMenuState === "list" ? (
-            slashMatches.map((c, i) => (
-              <div
-                key={c.name}
-                className={`slash-item ${i === highlightIndex ? "slash-active" : ""}`}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  applySlashCommand(c);
-                }}
-              >
-                <span className="slash-name">/{c.name}</span>
-                <span className="slash-desc">{c.description ?? c.source}</span>
-              </div>
-            ))
-          ) : (
+          {slashMenuState === "list" ? null : (
             <MenuNotice
               state={slashMenuState}
               testId="slash-menu"
@@ -1485,6 +1477,21 @@ export default function Composer() {
               onRetry={() => void retrySource("commands")}
             />
           )}
+          {slashMenuState === "list" || slashRemoteFailed
+            ? slashMatches.map((c, i) => (
+                <div
+                  key={c.name}
+                  className={`slash-item ${i === highlightIndex ? "slash-active" : ""}`}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applySlashCommand(c);
+                  }}
+                >
+                  <span className="slash-name">/{c.name}</span>
+                  <span className="slash-desc">{c.description ?? c.source}</span>
+                </div>
+              ))
+            : null}
         </div>
       ) : null}
       {/* Reference chips moved inline (018 US1): tokens are rendered by the

@@ -130,15 +130,19 @@ test("referencing a project file opens the @ menu and yields the same token as t
   const fromMenu = await page.getByTestId("file-menu").locator(".file-item").first().textContent();
   await page.getByTestId("file-menu").locator(".file-item").first().click();
   const menuToken = await input.inputValue();
-  // The typed path produces the very same token (FR-5a: two spaces).
-  await input.fill("");
-  await input.type("@");
+  expect(menuToken.endsWith("  ")).toBe(true);
+
+  // The typed path, on a fresh page: the same file picked by typing "@" must
+  // produce the very same token (FR-5a: two spaces).
+  await page.reload();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await page.getByTestId("composer-input").click();
+  await page.getByTestId("composer-input").type("@");
   await expect(page.getByTestId("file-menu")).toBeVisible();
   const typedName = await page.getByTestId("file-menu").locator(".file-item").first().textContent();
   expect(typedName).toBe(fromMenu);
   await page.getByTestId("file-menu").locator(".file-item").first().click();
-  expect(await input.inputValue()).toBe(menuToken);
-  expect(menuToken.endsWith("  ")).toBe(true);
+  expect(await page.getByTestId("composer-input").inputValue()).toBe(menuToken);
 });
 
 test("a skill is inserted as the text pi parses", async ({ page }) => {

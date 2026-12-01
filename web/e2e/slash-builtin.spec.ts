@@ -70,6 +70,15 @@ test("/settings switches to the manage tab", async ({ page }) => {
 });
 
 test("/clone confirms, then copies the whole session (not a fork at the last message)", async ({ page }) => {
+  // There must be something to copy: an empty session is refused by pi
+  // (1bbfcec — see the empty-session test below). The run has to be IDLE
+  // too: cloning while pi is still streaming is refused as well.
+  await page.getByTestId("composer-input").fill("Fix the failing tests");
+  await page.getByTestId("send-btn").click();
+  await expect(page.getByTestId("item-user")).toHaveCount(1);
+  await expect(page.locator(".markdown").last()).toContainText("hello from mock pi", { timeout: 30_000 });
+  await expect(page.getByTestId("abort-btn")).toHaveCount(0);
+
   const input = page.getByTestId("composer-input");
   await input.pressSequentially("/clone");
   await page.keyboard.press("Enter");
@@ -86,6 +95,17 @@ test("/clone confirms, then copies the whole session (not a fork at the last mes
   await page.getByTestId("tab-sessions").click();
   await expect(page.getByTestId("sessions-view")).toBeVisible();
   await expect(page.locator(".session-name").filter({ hasText: "Cloned session" })).toHaveCount(1);
+});
+
+test("/clone on an empty session says there is nothing to copy", async ({ page }) => {
+  // pi refuses to clone a session that never had a message; the plugin
+  // says so in Chinese instead of showing a confirm dialog for a copy that
+  // could not happen (1bbfcec).
+  const input = page.getByTestId("composer-input");
+  await input.pressSequentially("/clone");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("confirm-dialog")).toHaveCount(0);
+  await expect(page.getByTestId("system-item")).toContainText(/还没有可复制的内容|nothing to copy/);
 });
 
 test("a partial query still filters across built-ins and pi-side commands", async ({ page }) => {
