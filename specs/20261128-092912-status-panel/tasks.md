@@ -320,6 +320,9 @@
       唯一命中的是「内容过载」——靠封顶解决，已修 + 已加 e2e 断言
       （`FR-014: a long skill list is capped so later section headers stay reachable`，
       断言几何而非行数）。
+      **封顶后的最终门禁**：typecheck 干净；vitest **676 通过**（47 文件）；
+      **e2e 全量 518 通过 / 0 失败**（30.0m，含新增的封顶几何断言与修好的
+      table-borders 竞态）；类名冲突检查 38 个 panel-* 无冲突。
 - [x] T13.12 **顺手修掉一个与本次无关的既有 e2e 竞态（web/e2e/table-borders.spec.ts）**：
       全量 e2e 首轮 **517 通过 / 1 失败**，失败的是 `table-borders`（markdown 表格边框），
       报 `getComputedStyle` 收到 null。**先证伪再下结论**：把本次改动全部 stash、
