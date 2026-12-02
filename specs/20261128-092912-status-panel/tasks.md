@@ -298,5 +298,41 @@
          CDP 端口取 `/json/version` 的实际值（本次是 **9223**，不是 9222——
          9222 被旧 `cef_server` 占着）；`-Dide.browser.jcef.debug.port=9222` 写进
          `pycharm64.exe.vmoptions` + `-Dpi.agent.autoOpen=true`（自动开工具窗）。
+- [x] T13.11 **面板几何实测（截图 + 量数据 → 再判断）**：`scripts/probe-053-panel-geometry.mjs`
+      （受控视口 432x900 / 360x740 / 432x560，每步截图 + 量面板几何）。
+      **方法上的两个坑（先记下来，免得下次重犯）**：
+      ① 只等「status-dot 不再 busy」会在**轮次还没开始**时就满足 → 量到的是空面板，
+         看起来像夹具没生效。正确做法：**先等 busy、再等不 busy**（e2e 的
+         `sendAndWait` 就是这么写的）。
+      ② headless Chromium 用**覆盖式滚动条**：`offsetWidth - clientWidth == 0`，
+         截图里看不到滚动条。但仓库 CSS 显式给了 `::-webkit-scrollbar`（--sb-size: 10px），
+         **真 IDE（JCEF）里滚动条是画出来的**——headless 截图会低估可见性。
+      **实测数据（修复前 → 修复后）**：
+      - 常规场景（2 技能 / 1 MCP）：面板 405px / 视口 900 = 45%；无内部滚动；
+        4 个分区标题**全部首屏可达**；四边留白 1/1/1/2px（左右完全对称）。
+      - 压力场景（8 技能）：432x560 下**产出标题在折叠线以下 +186px、MCP 标题 +46px**
+        → 用户连标题都点不到（= 长分区把别的分区顶没了）。
+      - 修复后（技能/MCP 封顶 5 行 +「还有 N 项」）：432x900 / 432x740 / 432x560 /
+        360x740 四个视口下 **headsBelowFold 全为空**，溢出从 225px 降到 38px。
+      - 横向：8 个视口/夹具组合下 **panelRight ≤ 视口宽**、无横向溢出。
+      - 关闭按钮 X：8 个组合下**恒可见**。
+      **结论**：面板形态本身没问题（不是整页、不是压扁、四边留白对称、按钮都在），
+      唯一命中的是「内容过载」——靠封顶解决，已修 + 已加 e2e 断言
+      （`FR-014: a long skill list is capped so later section headers stay reachable`，
+      断言几何而非行数）。
+- [x] T13.12 **顺手修掉一个与本次无关的既有 e2e 竞态（web/e2e/table-borders.spec.ts）**：
+      全量 e2e 首轮 **517 通过 / 1 失败**，失败的是 `table-borders`（markdown 表格边框），
+      报 `getComputedStyle` 收到 null。**先证伪再下结论**：把本次改动全部 stash、
+      在**已提交的 HEAD** 上单跑该 spec —— **同样失败**，故与本次改动无关。
+      根因（看失败截图）：表格是**流式渲染**的，`<table>/<th>` 外壳先到、表体
+      `<td>` 后到；测试只等了 `.markdown table` 的 count，随即 evaluate 取
+      `.markdown td` —— 此时还没渲染出来 → null。
+      修法：改等**断言真正要量的那个元素**（`.markdown td` 可见），
+      不再等容器。单跑 2/2 通过。
+      **教训**：`toHaveCount(1)` 只证明容器在，不证明内容在——
+      凡是「等容器 → evaluate 里取子元素」的写法都有这个坑。
+
+
+
 
 

@@ -96,6 +96,7 @@ describe("registry and dictionaries (SC-002 / FR-016)", () => {
       "panel.skill.times",
       "panel.mcp.tools",
       "panel.mcp.times",
+      "panel.more",
     ];
     const enRecord = en as Record<string, string>;
     const zhRecord = zh as Record<string, string>;

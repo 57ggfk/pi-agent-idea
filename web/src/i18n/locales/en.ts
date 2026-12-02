@@ -89,6 +89,7 @@ export const en = {
   "panel.skill.times": "{{n}} uses",
   "panel.mcp.tools": "{{tools}}",
   "panel.mcp.times": "{{n}} calls",
+  "panel.more": "Show {{n}} more",
   "panel.output.times": "×{{n}}",
 
   // -- language selector ----------------------------------------------------

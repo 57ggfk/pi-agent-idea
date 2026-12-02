@@ -2868,6 +2868,61 @@ export class MockBridge implements Bridge {
       }
     }
 
+    // ?panel=skills-many —— 长技能列表夹具：8 个技能（远超面板单区封顶的 5 行）。
+    // 用来断言「一个长分区不会把后面的分区标题挤出首屏」——面板是限高浮层，
+    // 单区过长会把别的分区顶到折叠线以下，用户连标题都点不到。
+    if (!this.aborted && this.panelScenario === "skills-many") {
+      const manyCalls = [
+        ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({
+          id: "call_mock_many_" + n,
+          name: "read",
+          args: { path: "C:/skills/skill-" + n + "/SKILL.md" },
+        })),
+      ];
+      await sleep(30);
+      emit({ type: "message_start", message: { role: "assistant", content: [], stopReason: "pending" } });
+      for (const [i, call] of manyCalls.entries()) {
+        await sleep(25);
+        emit({
+          type: "message_update",
+          usage: {},
+          assistantMessageEvent: { type: "toolcall_start", contentIndex: i, id: call.id, toolName: call.name },
+        });
+        await sleep(30);
+        emit({
+          type: "message_update",
+          usage: {},
+          assistantMessageEvent: {
+            type: "toolcall_end",
+            contentIndex: i,
+            toolCall: { id: call.id, name: call.name, arguments: call.args },
+          },
+        });
+      }
+      const manyMessage = {
+        role: "assistant",
+        content: manyCalls.map((c) => ({ type: "toolCall", id: c.id, name: c.name, arguments: c.args })),
+        stopReason: "toolUse",
+        usage: { input: 200, output: 60, cacheRead: 0, cacheWrite: 0, totalTokens: 260 },
+        timestamp: Date.now(),
+      };
+      await sleep(30);
+      emit({ type: "message_end", message: manyMessage });
+      for (const call of manyCalls) {
+        await sleep(25);
+        emit({ type: "tool_execution_start", toolCallId: call.id, toolName: call.name, args: call.args });
+        await sleep(30);
+        emit({
+          type: "tool_execution_end",
+          toolCallId: call.id,
+          toolName: call.name,
+          result: { content: [{ type: "text", text: call.name + " ok" }] },
+          isError: false,
+          durationMs: 4,
+        });
+      }
+    }
+
     // ?panel=1 —— 状态面板夹具（plan U5）。setStatus 出现→清除两帧；write +
     // edit×2 走权威 argsJson 形状（产出区期望 = 3 路径、其一 ×2，与默认 edit
     // 各占一路径）；setWidget(subagent-async) 三帧：空态注册 / chain 2/3 运行

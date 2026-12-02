@@ -90,6 +90,7 @@ export const zh: Dict = {
   "panel.skill.times": "{{n}} 次",
   "panel.mcp.tools": "{{tools}}",
   "panel.mcp.times": "{{n}} 次",
+  "panel.more": "还有 {{n}} 项",
   "panel.output.times": "×{{n}}",
 
   // -- language selector ----------------------------------------------------

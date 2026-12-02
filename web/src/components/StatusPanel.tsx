@@ -246,6 +246,31 @@ function McpRow({ server }: { server: McpServerUsage }) {
   );
 }
 
+/**
+ * How many rows a capped section shows before it collapses behind a
+ * "more" line. A busy session can easily load a dozen skills; without a cap
+ * that one section fills the panel and pushes every later section header
+ * below the fold — measured at 432x560 with 8 skills: the MCP and Output
+ * headers sat 46px / 186px under the fold, so they were unreachable without
+ * scrolling. The cap keeps every section header reachable.
+ */
+const CAPPED_ROWS = 5;
+
+/**
+ * A section whose list is longer than the cap shows the first rows and a
+ * "more" line; clicking it expands the section to the full list.
+ */
+function useCappedRows(total: number) {
+  const [expanded, setExpanded] = useState(false);
+  const capped = total > CAPPED_ROWS && !expanded;
+  return {
+    visible: capped ? CAPPED_ROWS : total,
+    hidden: capped ? total - CAPPED_ROWS : 0,
+    capped,
+    expand: () => setExpanded(true),
+  };
+}
+
 export default function StatusPanel() {
   const open = usePiStore((s) => s.statusPanelOpen);
   const toggleStatusPanel = usePiStore((s) => s.toggleStatusPanel);
@@ -278,6 +303,10 @@ export default function StatusPanel() {
   // are pure folds over the transcript, so a session switch recomputes them.
   const skills = useMemo(() => (items ? skillsUsedFromItems(items) : []), [items]);
   const mcpServers = useMemo(() => (items ? mcpServersUsedFromItems(items) : []), [items]);
+  // Long lists collapse behind a "more" line so one busy section cannot push
+  // every later section header below the fold.
+  const skillsCap = useCappedRows(skills.length);
+  const mcpCap = useCappedRows(mcpServers.length);
 
   if (!open || items === null) return null;
 
@@ -371,7 +400,7 @@ export default function StatusPanel() {
             count={skills.length}
             testId="panel-skills"
           >
-            {skills.map((skill) => (
+            {skills.slice(0, skillsCap.visible).map((skill) => (
               <div
                 key={skill.name}
                 className="panel-subagent"
@@ -398,6 +427,16 @@ export default function StatusPanel() {
                 ) : null}
               </div>
             ))}
+            {skillsCap.capped ? (
+              <button
+                type="button"
+                className="panel-more"
+                data-testid="panel-skills-more"
+                onClick={skillsCap.expand}
+              >
+                {t("panel.more", { n: skillsCap.hidden })}
+              </button>
+            ) : null}
           </PanelSection>
         ) : null}
 
@@ -410,9 +449,19 @@ export default function StatusPanel() {
             count={mcpServers.length}
             testId="panel-mcp"
           >
-            {mcpServers.map((server) => (
+            {mcpServers.slice(0, mcpCap.visible).map((server) => (
               <McpRow key={server.server} server={server} />
             ))}
+            {mcpCap.capped ? (
+              <button
+                type="button"
+                className="panel-more"
+                data-testid="panel-mcp-more"
+                onClick={mcpCap.expand}
+              >
+                {t("panel.more", { n: mcpCap.hidden })}
+              </button>
+            ) : null}
           </PanelSection>
         ) : null}
 

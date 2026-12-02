@@ -328,6 +328,41 @@ test("FR-014/FR-015: the sections hide again in a fresh session (per-session iso
   await expect(page.getByTestId("panel-mcp")).toHaveCount(0);
 });
 
+
+test("FR-014: a long skill list is capped so later section headers stay reachable", async ({ page }) => {
+  await page.goto("/?panel=skills-many");
+  await expect(page.getByTestId("empty-state")).toBeVisible();
+  await sendAndWait(page, "long skills probe");
+  await openPanel(page);
+
+  const section = page.getByTestId("panel-skills");
+  await expect(section).toBeVisible();
+  // The cap: only the first N rows render, and the rest hang off a "more" line.
+  const rows = page.getByTestId("panel-skill");
+  const shown = await rows.count();
+  expect(shown).toBeGreaterThan(0);
+  expect(shown).toBeLessThan(8);
+
+  const more = page.getByTestId("panel-skills-more");
+  await expect(more).toBeVisible();
+  await expect(more).toContainText(/3|三/);
+
+  // Geometry: the section that comes AFTER the long one must still have its
+  // header inside the panel's visible body — otherwise the user cannot even
+  // reach it (measured: at 432x560 with 8 uncapped skills the Output header
+  // sat 186px below the fold).
+  const bodyBox = await page.getByTestId("status-panel-body").boundingBox();
+  const outputHead = await page.getByTestId("panel-output-head").boundingBox();
+  expect(bodyBox).not.toBeNull();
+  expect(outputHead).not.toBeNull();
+  expect(outputHead!.y + outputHead!.height).toBeLessThanOrEqual(bodyBox!.y + bodyBox!.height + 1);
+
+  // Clicking "more" reveals the rest of the list.
+  await more.click();
+  await expect(rows).toHaveCount(8);
+  await expect(page.getByTestId("panel-skills-more")).toHaveCount(0);
+});
+
 test("FR-009: the new section titles are translated", async ({ page }) => {
   await page.goto("/?panel=skills");
   await expect(page.getByTestId("empty-state")).toBeVisible();
