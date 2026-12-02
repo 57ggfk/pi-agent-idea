@@ -14,6 +14,11 @@ test("markdown tables in messages show weak borders that follow the theme", asyn
   await page.getByTestId("send-btn").click();
   const table = page.locator(".markdown table");
   await expect(table).toHaveCount(1, { timeout: 30_000 });
+  // The table streams in: the <table>/<th> shell appears before the body
+  // cells do. Waiting only for the container left a race — the evaluate
+  // below then found no ".markdown td" and getComputedStyle(null) threw.
+  // Wait for the element the assertions actually measure.
+  await expect(page.locator(".markdown td").first()).toBeVisible({ timeout: 30_000 });
 
   const styles = await page.evaluate(() => {
     const td = document.querySelector(".markdown td")!;

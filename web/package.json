@@ -9,6 +9,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "check:panel-classes": "node ../scripts/check-panel-class-collisions.mjs",
+    "e2e": "playwright test",
     "probe:jcef": "node probe-scroll-jcef.mjs",
     "probe:jcef:red": "node probe-scroll-jcef-red.mjs",
     "probe:wheel": "node probe-wheel-real.mjs"
