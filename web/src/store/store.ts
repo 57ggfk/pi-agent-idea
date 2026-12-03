@@ -586,6 +586,9 @@ interface PiStore {
   languagePref: "system" | string;
   /** IDE locale as reported by `env` — the "system" input. */
   envLocale: string;
+  /** Workspace (IDE project base) path as reported by `env`; empty when unknown.
+   *  Used to render the status panel's output rows as project-relative paths. */
+  projectPath: string;
   /** Applies the choice, persists it, and swaps the dictionary at runtime. */
   setLanguagePreference(pref: "system" | string): Promise<void>;
 
@@ -1747,6 +1750,7 @@ export const usePiStore = create<PiStore>((set, get) => {
     language: "en",
     languagePref: "system",
     envLocale: "",
+    projectPath: "",
 
     approvals: [],
     extensionStatuses: [],
@@ -2039,9 +2043,9 @@ export const usePiStore = create<PiStore>((set, get) => {
       // 012 T121: exactly ONE envDetect per boot — SetupCard reads the gate.
       void get().detectSetup();
       try {
-        const env = await bridge.request<{ theme?: unknown; locale?: string }>("env");
+        const env = await bridge.request<{ theme?: unknown; locale?: string; projectPath?: string }>("env");
         if (isAppTheme(env.theme)) applyIdeTheme(env.theme);
-        set({ envLocale: String(env.locale ?? "") });
+        set({ envLocale: String(env.locale ?? ""), projectPath: String(env.projectPath ?? "") });
       } catch {
         // standalone mock provides env as well; ignore failures
       }

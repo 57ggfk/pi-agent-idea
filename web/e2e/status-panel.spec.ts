@@ -209,9 +209,12 @@ test("US4: output dedupes 3 paths (one edited twice), badges kinds, click opens 
   const items = page.getByTestId("panel-output-item");
   await expect(items).toHaveCount(3);
   // First-appearance order: the scripted default edit lands first.
-  await expect(items.nth(0).getByTestId("panel-output-path")).toHaveText("src/main.tsx");
-  await expect(items.nth(1).getByTestId("panel-output-path")).toHaveText("src/feature.ts");
-  await expect(items.nth(2).getByTestId("panel-output-path")).toHaveText("src/lib/util.ts");
+  // Display shows the file name only; the full path rides on the row's
+  // title= for hover (panel-output-item carries title={o.path}).
+  await expect(items.nth(0).getByTestId("panel-output-path")).toHaveText("main.tsx");
+  await expect(items.nth(1).getByTestId("panel-output-path")).toHaveText("feature.ts");
+  await expect(items.nth(2).getByTestId("panel-output-path")).toHaveText("util.ts");
+  await expect(items.nth(2)).toHaveAttribute("title", "src/lib/util.ts");
   // Change kinds: write → New/rewrite; edit → Edited; the twice-edited file
   // shows the ×2 counter.
   await expect(items.nth(0).getByTestId("panel-output-kind")).toHaveText("Edited");

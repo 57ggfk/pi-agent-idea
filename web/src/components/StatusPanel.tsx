@@ -16,7 +16,8 @@ import {
   type SubagentRun,
   type TodoSnapshotItem,
 } from "../store/types";
-import { shortPath } from "../lib/shortPath";
+import { baseName } from "../lib/baseName";
+import { displayPath } from "../lib/displayPath";
 import type { Dict } from "../i18n/locales/en";
 import Icon from "./Icon";
 
@@ -291,6 +292,7 @@ export default function StatusPanel() {
   // paying that while the panel is closed made the 30-round outline e2e
   // (transcript keeps growing mid-run) crawl on a slow box.
   const items = usePiStore((s) => (open ? s.items : null));
+  const projectPath = usePiStore((s) => s.projectPath);
   const openOutput = usePiStore((s) => s.openOutput);
   const goToApproval = usePiStore((s) => s.goToApproval);
   const { t } = useT();
@@ -587,11 +589,11 @@ export default function StatusPanel() {
                 type="button"
                 className="panel-row-btn"
                 data-testid="panel-output-item"
-                title={o.path}
+                title={displayPath(o.path, projectPath)}
                 onClick={() => void openOutput(o.path)}
               >
                 <span className="panel-item-text" data-testid="panel-output-path">
-                  {shortPath(o.path)}
+                  {baseName(o.path)}
                 </span>
                 {o.kinds.map((kind) => (
                   <span key={kind} className="panel-badge" data-testid="panel-output-kind">
