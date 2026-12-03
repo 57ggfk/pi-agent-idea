@@ -2284,11 +2284,12 @@ button {
 }
 
 /* App-wide tooltip (012 US2): one delegated bubble for every [data-tip].
-   z-index 30 sits under the confirm scrim (58), the model popover (50) and
-   the menus (60) — a tooltip never covers a dialog (T114). */
+   z-index 57 sits ABOVE the status panel / outline (55) and the search bar (56)
+   so a tooltip on a panel row is not occluded by the panel, and still under the
+   confirm scrim (58) — a tooltip never covers a dialog (T114). */
 .tooltip {
   position: fixed;
-  z-index: 30;
+  z-index: 57;
   max-width: 320px;
   padding: 4px 8px;
   background: var(--bg-elevated);

@@ -215,6 +215,16 @@ test("US4: output dedupes 3 paths (one edited twice), badges kinds, click opens 
   await expect(items.nth(1).getByTestId("panel-output-path")).toHaveText("feature.ts");
   await expect(items.nth(2).getByTestId("panel-output-path")).toHaveText("util.ts");
   await expect(items.nth(2)).toHaveAttribute("data-tip", "src/lib/util.ts");
+  // The hover bubble must paint ABOVE the panel, not be occluded by it:
+  // the tooltip's z-index (57) exceeds the status panel's (55). Assert the
+  // stacking order directly — a real hover also fires a scroll that hides the
+  // bubble again, which would make a visibility check flaky.
+  const stack = await page.evaluate(() => {
+    const t = document.querySelector(".tooltip") as HTMLElement;
+    const p = document.querySelector(".status-panel") as HTMLElement;
+    return { tip: Number(getComputedStyle(t).zIndex), panel: Number(getComputedStyle(p).zIndex) };
+  });
+  expect(stack.tip).toBeGreaterThan(stack.panel);
   // Change kinds: write → New/rewrite; edit → Edited; the twice-edited file
   // shows the ×2 counter.
   await expect(items.nth(0).getByTestId("panel-output-kind")).toHaveText("Edited");
