@@ -523,10 +523,11 @@ class PiAgentPanel(private val project: Project, private val instanceId: Int = 1
         disposed = true
         healthWatch.stop()
         disposeBrowser()
-        // ContentManager owns the close decision. The factory asks for
-        // confirmation after removal and stops the instance only when the
-        // close is accepted; keeping this callback side-effect free lets a
-        // cancelled close recreate a fresh panel for the same instance.
+        // ContentManager owns the close decision. The factory's CloseTabAction
+        // asks for confirmation BEFORE removing the Content; only an accepted
+        // close disposes this panel. The post-removal CloseGuard then stops the
+        // pi instance. Keeping dispose() side-effect free (browser resources
+        // only) lets the process lifecycle stay in the factory.
     }
 
     private companion object {

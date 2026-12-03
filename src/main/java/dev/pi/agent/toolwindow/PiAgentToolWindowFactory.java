@@ -131,6 +131,8 @@ public class PiAgentToolWindowFactory implements ToolWindowFactory {
      * closing an idle instance happened without a word and the conversation
      * in it was lost. The web ConfirmDialog cannot answer here — the page is
      * going away with the Content — so the question is an IDE-native dialog.
+     * The question itself now lives in {@link CloseCurrentTabAction} (before removal);
+     * this listener only does the post-removal cleanup.
      */
     private final class CloseGuard implements ContentManagerListener {
         private final Project project;
@@ -146,31 +148,37 @@ public class PiAgentToolWindowFactory implements ToolWindowFactory {
             if (project.isDisposed()) return;
 
             int id = panel.getId();
-            var manager = PiProcessManager.getInstance(project);
-            if (asksForCloseConfirmation()) {
-                int answer = Messages.showYesNoDialog(
-                        project,
-                        PiAgentBundle.message("toolwindow.close.confirm"),
-                        PiAgentBundle.message("toolwindow.close.confirm.title"),
-                        Messages.getWarningIcon());
-                if (closeOutcome(answer) == CloseOutcome.KEEP_INSTANCE) {
-                    // Content removal has already disposed the old panel. Build
-                    // a fresh panel instead of reusing its dead JCEF browser.
-                    ToolWindow toolWindow = toolWindowOf(project);
-                    if (toolWindow != null) {
-                        createInstanceContent(project, toolWindow, id);
-                    }
-                    return;
-                }
-            }
-            // The panel owns only browser resources. The process lifecycle is
-            // decided here so cancellation above leaves the instance alive.
-            // Every Content owns a pi process — including the default instance
-            // 1. The old `id != 1` exemption leaked that process, its event
-            // bucket and its queue mirror when the first tab was closed.
-            manager.stopInstance(id);
+            // Genuine close only — the confirmation already happened in
+            // contentRemoveQuery (before removal). The panel owns only browser
+            // resources; the process lifecycle is decided here. Every Content
+            // owns a pi process — including the default instance 1.
+            PiProcessManager.getInstance(project).stopInstance(id);
             BridgeService.getInstance(project).closeInstance(id);
             recreateIfLast(project);
+        }
+
+        /**
+         * 12 / real-machine: the confirmation runs BEFORE the Content is
+         * removed. The platform fires contentRemoveQuery first; a "No" answer
+         * consumes the event, so nothing is removed, nothing goes blank and no
+         * panel is rebuilt (the old contentRemoved approach disposed the panel
+         * first, which produced the "tab vanishes, blank, dialog, full rebuild
+         * on No" flash). A drag-reorder never reaches here, so it no longer
+         * asks to close. Pattern mirrors CC GUI's ClaudeSDKToolWindow.
+         */
+        @Override
+        public void contentRemoveQuery(@NotNull ContentManagerEvent event) {
+            Content content = event.getContent();
+            if (!(content.getComponent() instanceof PiAgentPanel)) return;
+            if (project.isDisposed()) return;
+            int answer = Messages.showYesNoDialog(
+                    project,
+                    PiAgentBundle.message("toolwindow.close.confirm"),
+                    PiAgentBundle.message("toolwindow.close.confirm.title"),
+                    Messages.getWarningIcon());
+            if (closeOutcome(answer) != CloseOutcome.STOP_INSTANCE) {
+                event.consume(); // veto: keep the tab exactly as it was
+            }
         }
 
         /**
