@@ -70,14 +70,16 @@ try {
   if (!(await wait(`${q('[data-testid="manage-view"]')}`, 15_000))) fail("manage view did not open");
   await click('[data-testid="manage-tab-skills"]');
   if (!(await wait(`${q('[data-testid="skills-panel"]')}`, 15_000))) fail("skills panel did not open");
-  // 面板数据是异步拉取的：先点刷新拿到最新目录状态，再等分组真的出现。
-  // 注意别拿「未发现任何技能」当完成信号——首屏在请求在途时就会渲染空态。
+  // 面板数据是异步拉取的：先点刷新拿到最新目录状态，再等刷新按钮恢复可用
+  // （busy=false）——直接读会读到刷新前的旧渲染。
+  // 另外别拿「未发现任何技能」当完成信号：首屏在请求在途时就会渲染空态。
   await click('[data-testid="skills-refresh"]');
-  const loaded = await wait(
-    `document.querySelectorAll('[data-testid^="skill-source-"]').length > 0`,
+  const settled = await wait(
+    `(() => { const b = document.querySelector('[data-testid="skills-refresh"]');
+       return b && !b.disabled && document.querySelectorAll('[data-testid^="skill-source-"]').length > 0; })()`,
     25_000,
   );
-  if (!loaded) log("WARN: no skill group appeared within 25s");
+  if (!settled) log("WARN: skills list did not settle within 25s");
 
   const groups = await ev(
     `JSON.stringify([...document.querySelectorAll('[data-testid^="skill-source-"]')].map(e => e.textContent.trim()))`,
@@ -129,6 +131,17 @@ try {
   if (!hint.includes(".agents/skills")) fail("hint does not mention the generic dir: " + hint);
   if (!hint.includes(".pi/skills")) fail("hint does not mention the project dir: " + hint);
   if (!hint.includes("~/.pi/skills")) fail("hint does not warn about the ~/.pi/skills trap: " + hint);
+
+  // 面板列出的集合必须等于 pi 真正加载的集合：技能目录里的嵌套技能 pi 不加载，
+  // 面板也不该列（真机 pi 实测 deploy-model 系列一个都没加载）。
+  const listed = await ev(
+    `JSON.stringify([...document.querySelectorAll('[data-testid="skill-row"]')]
+      .map(r => r.querySelector('.panel-row-title')?.textContent?.trim() ?? ''))`,
+  );
+  log("listed skills: " + listed);
+  const names = JSON.parse(listed);
+  const phantoms = names.filter((n) => n.includes("deploy-model"));
+  if (phantoms.length) fail("panel lists nested skills pi never loads: " + phantoms.join(", "));
 
   log("PROBE-054 PASS");
   ws.close();
