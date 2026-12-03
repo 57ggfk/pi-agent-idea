@@ -214,7 +214,7 @@ test("US4: output dedupes 3 paths (one edited twice), badges kinds, click opens 
   await expect(items.nth(0).getByTestId("panel-output-path")).toHaveText("main.tsx");
   await expect(items.nth(1).getByTestId("panel-output-path")).toHaveText("feature.ts");
   await expect(items.nth(2).getByTestId("panel-output-path")).toHaveText("util.ts");
-  await expect(items.nth(2)).toHaveAttribute("title", "src/lib/util.ts");
+  await expect(items.nth(2)).toHaveAttribute("data-tip", "src/lib/util.ts");
   // Change kinds: write → New/rewrite; edit → Edited; the twice-edited file
   // shows the ×2 counter.
   await expect(items.nth(0).getByTestId("panel-output-kind")).toHaveText("Edited");

@@ -20,6 +20,7 @@ import { baseName } from "../lib/baseName";
 import { displayPath } from "../lib/displayPath";
 import type { Dict } from "../i18n/locales/en";
 import Icon from "./Icon";
+import { tip } from "./Tooltip";
 
 /**
  * Status panel (specs/20261128-092912-status-panel, plan U1/U3): the chat
@@ -589,7 +590,7 @@ export default function StatusPanel() {
                 type="button"
                 className="panel-row-btn"
                 data-testid="panel-output-item"
-                title={displayPath(o.path, projectPath)}
+                {...tip(displayPath(o.path, projectPath))}
                 onClick={() => void openOutput(o.path)}
               >
                 <span className="panel-item-text" data-testid="panel-output-path">
