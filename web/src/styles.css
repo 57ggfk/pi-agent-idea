@@ -6098,6 +6098,17 @@ button {
   font-size: 11px;
 }
 
+/* Where pi reads skills from — the four dirs and the ~/.pi/skills trap. */
+.skill-hint {
+  border-left: 2px solid var(--border);
+  padding: 2px 0 2px 8px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
 .skill-external-title {
   font-weight: 600;
   color: var(--text);

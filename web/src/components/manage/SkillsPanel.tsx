@@ -91,6 +91,22 @@ export default function SkillsPanel({
   const externalSources = result?.externalSources ?? [];
   const presets = result?.externalPresets;
 
+  /**
+   * The two user-level skill dirs pi actually reads: `<agentDir>/skills`
+   * (PI_CODING_AGENT_DIR, default `~/.pi/agent`) and the Agent Skills spec
+   * dir `~/.agents/skills`. Both are shown with their real path — the panel
+   * must never claim pi reads `~/.pi/skills`, which it does not.
+   */
+  const agentSkillsDir = result?.agentDir
+    ? `${result.agentDir.replace(/[\\/]+$/, "")}/skills`
+    : undefined;
+  const agentSkillsLabel = agentSkillsDir
+    ? shortPath(agentSkillsDir, homeDir)
+    : "~/.pi/agent/skills";
+  const genericSkillsLabel = homeDir
+    ? shortPath(`${homeDir.replace(/[\\/]+$/, "")}/.agents/skills`, homeDir)
+    : "~/.agents/skills";
+
   const queueSnap = useSyncExternalStore(managementQueueSubscribe, managementQueueSnapshot);
   const ownPending = (key: string) =>
     queueSnap.active === key || queueSnap.waiting.includes(key);
@@ -104,6 +120,12 @@ export default function SkillsPanel({
       })).filter((g) => g.entries.length > 0),
     [skills],
   );
+
+  /** The user-level pi group names the agent dir pi really reads. */
+  const groupTitle = (group: (typeof groups)[number]) =>
+    group.key === "user-pi"
+      ? t("skill.source.userPi", { dir: agentSkillsLabel })
+      : t(group.titleKey);
 
   const toggleEnabled = async (skill: SkillInfo) => {
     setBusy(true);
@@ -219,6 +241,12 @@ export default function SkillsPanel({
         </button>
       </div>
 
+      {/* Where pi reads skills from — the four dirs, and the `~/.pi/skills`
+          trap (pi never loads that one). */}
+      <div className="skill-hint" data-testid="skills-dir-hint">
+        {t("skill.dirsHint", { userPi: agentSkillsLabel, userAgents: genericSkillsLabel })}
+      </div>
+
       {showForm ? (
         <div className="panel-form" data-testid="skills-form">
           <input
@@ -299,7 +327,7 @@ export default function SkillsPanel({
               onClick={() => toggleGroup(group.key)}
             >
               <span className={`skill-chevron ${isCollapsed ? "skill-chevron-collapsed" : ""}`}>▾</span>
-              {t(group.titleKey)}
+              {groupTitle(group)}
               <span className="skill-group-count">
                 {group.entries.length}
                 {disabledCount > 0 ? ` · ${disabledCount} ${t("skill.disabledCount")}` : ""}

@@ -351,6 +351,7 @@ object PiManage {
                 put("codex", listing.codexDir)
             })
             put("homeDir", listing.homeDir)
+            put("agentDir", listing.agentDir)
             projectBasePath?.takeIf { it.isNotBlank() }?.let { put("projectBasePath", it) }
         }
     }

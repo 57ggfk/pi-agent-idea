@@ -1138,6 +1138,7 @@ export class MockBridge implements Bridge {
         codex: "/tmp/mock-home/.codex/skills",
       },
       homeDir: "/tmp/mock-home",
+      agentDir: "/tmp/mock-home/.pi/agent",
       projectBasePath: MOCK_PROJECT_PATH,
     };
   }

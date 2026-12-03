@@ -49,6 +49,12 @@ object PiSkills {
         val codexDir: String,
         /** Real home dir, so the UI can shorten external preset labels to `~`. */
         val homeDir: String,
+        /**
+         * The pi agent dir (PI_CODING_AGENT_DIR, default `~/.pi/agent`). Its
+         * `skills/` subdir is pi's user-level skill dir — the panel must name
+         * that path, not the never-read `~/.pi/skills`.
+         */
+        val agentDir: String,
     )
 
     /**
@@ -96,12 +102,10 @@ object PiSkills {
         for (source in sources) {
             if (!source.dir.isDirectory) continue
             val files = mutableListOf<File>()
-            source.dir.walkTopDown()
-                .filter { it.name == "SKILL.md" && it.isFile }
-                .forEach { file ->
-                    val key = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
-                    if (seen.add(key)) files += file
-                }
+            collectSkillFiles(source.dir).forEach { file ->
+                val key = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+                if (seen.add(key)) files += file
+            }
             for (file in files) {
                 val front = PiManage.parseFrontmatter(file)
                 val name = front["name"] ?: file.parentFile.name
@@ -125,7 +129,43 @@ object PiSkills {
             claudeDir = normalizePath(File(userHome, ".claude/skills").absolutePath),
             codexDir = normalizePath(File(userHome, ".codex/skills").absolutePath),
             homeDir = normalizePath(userHome.absolutePath),
+            agentDir = normalizePath(agentDir.absolutePath),
         )
+    }
+
+    /**
+     * The SKILL.md files pi would actually load under [root].
+     *
+     * pi's discovery (verified against pi 1.7.0 with a fake HOME + the RPC
+     * `get_commands` command): **a directory that contains a SKILL.md is a
+     * skill, and pi does not look inside it any further.** A directory
+     * *without* one is only a grouping directory, so the search continues
+     * into it.
+     *
+     * A plain `walkTopDown` therefore over-reports: on this machine the
+     * four files under `~/.agents/skills/microsoft-foundry/models/deploy-model`
+     * were listed by the panel while pi loaded none of them — the
+     * `microsoft-foundry` directory has its own SKILL.md, so pi stops there.
+     */
+    internal fun collectSkillFiles(root: File): List<File> {
+        val found = mutableListOf<File>()
+        val queue = ArrayDeque<File>()
+        queue.addLast(root)
+        while (queue.isNotEmpty()) {
+            val dir = queue.removeFirst()
+            val own = File(dir, "SKILL.md")
+            if (own.isFile) {
+                // A skill directory: pi stops here, its subdirectories are
+                // never searched.
+                found += own
+                continue
+            }
+            // A grouping directory: keep going.
+            dir.listFiles()
+                ?.filter { it.isDirectory }
+                ?.forEach { queue.addLast(it) }
+        }
+        return found
     }
 
     /**

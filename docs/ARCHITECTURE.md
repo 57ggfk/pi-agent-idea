@@ -154,7 +154,7 @@ Java → JS : GET /bridge/poll?cursor=N   （长轮询，25s 上限）
 | 认证状态 | `pi auth check --provider X --json` |
 | MCP 列表/增删/OAuth | `pi mcp list --json` / `pi mcp add …` / `pi mcp login`（超时保护） |
 | 包安装/卸载/列表 | `pi install <src>` / `pi remove` / `pi list` |
-| Skills 列表 | 文件系统扫描（`SKILL.md` frontmatter 解析）+ `scope` 标注：用户级扫 `~/.pi/agent/skills`，项目级扫 `<basePath>/.pi/skills` 与 `<basePath>/.agents/skills`（以 bridge 传入的项目根为基准，按 canonical `SKILL.md` 去重）；项目未受信任时条目仍列出但标「项目级 · 未生效」 |
+| Skills 列表 | 文件系统扫描（`SKILL.md` frontmatter 解析）+ `scope` 标注：用户级扫 `<agentDir>/skills`（默认 `~/.pi/agent/skills`）与 `~/.agents/skills`（Agent Skills 通用规范目录，恒定加载）；项目级扫 `<basePath>/.pi/skills` 与 `<basePath>/.agents/skills`（沿祖先上溯到 git 仓库根，**需项目被信任**，未信任时条目仍列出但标「项目级 · 未生效」）；按 canonical `SKILL.md` 去重。**pi 1.7.0 实测不读 `~/.pi/skills`**（它从来不是 pi 的技能目录），面板顶部有说明，要用只能接成「外接技能目录」。**发现规则照抄 pi**：含 `SKILL.md` 的目录即技能且**不再递归其子目录**（没有 `SKILL.md` 的目录只是分组目录，继续下探）；`.agents/skills` 里的根级 `.md` 不算技能（`<agentDir>/skills`、`.pi/skills`、包 `skills/` 里的根级 `.md` 算，但本插件暂不列这类单文件技能） |
 | 设置/模型 | 直接读写 `~/.pi/agent/settings.json`、`models.json`（JSON 保留注释不做，pi 不支持注释） |
 | 更新 | `pi update <src>` / `pi update --self`（300s 超时，stdout+stderr+退出码原样透传，不自行判断「有无更新」） |
 | Provider 详情 | 反向白名单读 `models.json`：敏感键（apiKey/headers.Authorization 等）值替换为 `configured` 布尔，未知键全透传 |
