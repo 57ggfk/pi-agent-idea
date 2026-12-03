@@ -259,6 +259,11 @@ export interface SkillsListResult extends CliOutcome {
   externalPresets?: { claude: string; codex: string };
   /** Real user home — the UI shortens external preset labels to ~. */
   homeDir?: string;
+  /**
+   * The pi agent dir (PI_CODING_AGENT_DIR, default `~/.pi/agent`). Its
+   * `skills/` subdir is pi's user-level skill dir — the UI names that path.
+   */
+  agentDir?: string;
   projectBasePath?: string;
 }
 

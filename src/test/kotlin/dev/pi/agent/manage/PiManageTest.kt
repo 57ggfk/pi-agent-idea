@@ -40,6 +40,18 @@ class PiManageTest {
     private fun JsonObject.text(key: String): String = this[key]!!.jsonPrimitive.content
 
     @Test
+    fun `skillsList reports the agent dir that holds the user-level pi skills`() {
+        val json = PiManage.skillsList(null)
+
+        val reported = json["agentDir"]?.jsonPrimitive?.content
+        assertTrue(!reported.isNullOrBlank(), "skillsList must report the agent dir")
+        assertEquals(
+            PiCliRunner.agentDir().absolutePath.replace('\\', '/'),
+            reported!!.replace('\\', '/'),
+        )
+    }
+
+    @Test
     fun `each project lists only its own project-level skills`() {
         val projectA = tempDir()
         val projectB = tempDir()

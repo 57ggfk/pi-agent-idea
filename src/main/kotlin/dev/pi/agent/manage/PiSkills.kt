@@ -49,6 +49,12 @@ object PiSkills {
         val codexDir: String,
         /** Real home dir, so the UI can shorten external preset labels to `~`. */
         val homeDir: String,
+        /**
+         * The pi agent dir (PI_CODING_AGENT_DIR, default `~/.pi/agent`). Its
+         * `skills/` subdir is pi's user-level skill dir — the panel must name
+         * that path, not the never-read `~/.pi/skills`.
+         */
+        val agentDir: String,
     )
 
     /**
@@ -125,6 +131,7 @@ object PiSkills {
             claudeDir = normalizePath(File(userHome, ".claude/skills").absolutePath),
             codexDir = normalizePath(File(userHome, ".codex/skills").absolutePath),
             homeDir = normalizePath(userHome.absolutePath),
+            agentDir = normalizePath(agentDir.absolutePath),
         )
     }
 

@@ -654,6 +654,24 @@ test.describe("skills panel 034", () => {
     await expect(page.getByTestId("skill-dup-3")).toContainText("Duplicate");
   });
 
+  test("names pi's real skill dirs and says where pi loads them from", async ({ page }) => {
+    await openManage(page, "skills=rich");
+    await page.getByTestId("manage-tab-skills").click();
+
+    // The user-level pi group must name the agent dir pi actually reads.
+    const userPi = page.getByTestId("skill-source-user-pi");
+    await expect(userPi).toContainText("~/.pi/agent/skills");
+    await expect(userPi).not.toContainText("~/.pi/skills");
+
+    // …and the panel states the four dirs pi loads from, plus the trap.
+    const hint = page.getByTestId("skills-dir-hint");
+    await expect(hint).toBeVisible();
+    await expect(hint).toContainText("~/.pi/agent/skills");
+    await expect(hint).toContainText("~/.agents/skills");
+    await expect(hint).toContainText(".pi/skills");
+    await expect(hint).toContainText(".agents/skills");
+  });
+
   test("the hard switch disables a skill and offers the reload bar", async ({ page }) => {
     await openManage(page, "");
     await page.getByTestId("manage-tab-skills").click();
