@@ -420,3 +420,126 @@ describe("MockBridge 050 CSV fixtures", () => {
     }
   }, 30_000);
 });
+
+describe("MockBridge prompt templates (spec 20261204-013800)", () => {
+  it("seeds two user templates and one project template with their dirs", async () => {
+    const bridge = new MockBridge();
+    const res = await bridge.request<{
+      ok: boolean;
+      userDir: string;
+      projectDir?: string;
+      homeDir: string;
+      templates: Array<{
+        name: string;
+        scope: string;
+        path: string;
+        displayPath: string;
+        description: string;
+        argumentHint?: string;
+      }>;
+    }>("manage.promptsList");
+
+    expect(res.ok).toBe(true);
+    expect(res.userDir).toBe("/tmp/mock-home/.pi/agent/prompts");
+    expect(res.projectDir).toBe("/tmp/mock-project/.pi/prompts");
+    expect(res.homeDir).toBe("/tmp/mock-home");
+    expect(res.templates.filter((row) => row.scope === "user").map((row) => row.name)).toEqual([
+      "review",
+      "commit-msg",
+    ]);
+    expect(res.templates.filter((row) => row.scope === "project").map((row) => row.name)).toEqual([
+      "release-notes",
+    ]);
+
+    const review = res.templates.find((row) => row.name === "review");
+    expect(review?.scope).toBe("user");
+    expect(review?.displayPath).toBe("~/.pi/agent/prompts/review.md");
+    expect(review?.description).toBe("Review the diff against the spec.");
+    expect(review?.argumentHint).toBe("<files>");
+  });
+
+  it("round-trips a template through save, read, list and delete", async () => {
+    const bridge = new MockBridge();
+    const saved = await bridge.request<{ ok: boolean; path: string }>("manage.promptSave", {
+      name: "draft-note",
+      scope: "user",
+      text: "# Draft a note\n",
+    });
+    expect(saved.ok).toBe(true);
+    expect(saved.path).toBe("/tmp/mock-home/.pi/agent/prompts/draft-note.md");
+
+    const read = await bridge.request<{ ok: boolean; text: string }>("manage.promptRead", {
+      name: "draft-note",
+      scope: "user",
+    });
+    expect(read.ok).toBe(true);
+    expect(read.text).toBe("# Draft a note\n");
+
+    const list = await bridge.request<{ templates: Array<{ name: string; scope: string }> }>(
+      "manage.promptsList",
+    );
+    expect(list.templates.some((row) => row.name === "draft-note" && row.scope === "user")).toBe(true);
+
+    const deleted = await bridge.request<{ ok: boolean }>("manage.promptDelete", {
+      name: "draft-note",
+      scope: "user",
+    });
+    expect(deleted.ok).toBe(true);
+    const after = await bridge.request<{ templates: Array<{ name: string }> }>("manage.promptsList");
+    expect(after.templates.some((row) => row.name === "draft-note")).toBe(false);
+  });
+
+  it("refuses a traversal name without the unsupported-method fallback", async () => {
+    const bridge = new MockBridge();
+    const res = await bridge.request<{ ok: boolean; error?: string }>("manage.promptSave", {
+      name: "../evil",
+      scope: "user",
+      text: "# nope\n",
+    });
+    expect(res.ok).toBe(false);
+    // A bare ok:false would also come from the default branch — pin the reason.
+    expect(res.error).not.toMatch(/unsupported method/);
+
+    const list = await bridge.request<{ templates: Array<{ name: string }> }>("manage.promptsList");
+    expect(list.templates.some((row) => row.name === "evil")).toBe(false);
+  });
+
+  it("refuses an unclosed front-matter body", async () => {
+    const bridge = new MockBridge();
+    const res = await bridge.request<{ ok: boolean; error?: string }>("manage.promptSave", {
+      name: "broken-fm",
+      scope: "user",
+      text: "---\ndescription: broken\n",
+    });
+    expect(res.ok).toBe(false);
+    expect(res.error).not.toMatch(/unsupported method/);
+
+    const list = await bridge.request<{ templates: Array<{ name: string }> }>("manage.promptsList");
+    expect(list.templates.some((row) => row.name === "broken-fm")).toBe(false);
+  });
+
+  it("gates project-scope writes on trust", async () => {
+    const bridge = new MockBridge();
+    await bridge.request("trust.revoke", { confirmed: true });
+
+    const refused = await bridge.request<{ ok: boolean; code?: string; error?: string }>(
+      "manage.promptSave",
+      { name: "proj-note", scope: "project", text: "# project\n" },
+    );
+    expect(refused.ok).toBe(false);
+    expect(refused.code).toBe("untrusted");
+    expect(refused.error).not.toMatch(/unsupported method/);
+
+    const list = await bridge.request<{ templates: Array<{ name: string }> }>("manage.promptsList");
+    expect(list.templates.some((row) => row.name === "proj-note")).toBe(false);
+
+    await bridge.request("trust.grant", { confirmed: true });
+    const allowed = await bridge.request<{ ok: boolean }>("manage.promptSave", {
+      name: "proj-note",
+      scope: "project",
+      text: "# project\n",
+    });
+    expect(allowed.ok).toBe(true);
+  });
+});
+

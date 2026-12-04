@@ -267,6 +267,40 @@ export interface SkillsListResult extends CliOutcome {
   projectBasePath?: string;
 }
 
+/** One prompt template as the prompts tab lists it (spec 20261204-013800). */
+export interface PromptTemplateInfo {
+  name: string;
+  scope: "user" | "project";
+  /** Absolute path of the .md file — never the shortened display form. */
+  path: string;
+  displayPath: string;
+  description: string;
+  argumentHint?: string;
+}
+
+export interface PromptsListResult extends CliOutcome {
+  /** User templates live in '<agentDir>/prompts' (always present). */
+  userDir: string;
+  /** Project templates live in '<project>/.pi/prompts' — absent without a base path. */
+  projectDir?: string;
+  /** Real home — the UI shortens the group titles to ~. */
+  homeDir: string;
+  templates?: PromptTemplateInfo[];
+}
+
+/** promptRead: the raw body exactly as pi will read it. */
+export interface PromptTextResult extends CliOutcome {
+  text?: string;
+}
+
+/** promptSave / promptDelete: 'backedUp' marks a '.md.bak' copy of the old file. */
+export interface PromptWriteResult extends CliOutcome {
+  path?: string;
+  backedUp?: boolean;
+  /** "untrusted" — a project-scope write without project trust. */
+  code?: string;
+}
+
 export interface AuthOverviewResult extends CliOutcome {
   providers?: string[];
   withCredentials?: string[];
@@ -479,6 +513,16 @@ export function manageApi(bridge: Bridge) {
     skillToggleModelInvocation: (p: { path: string; disable: boolean }) =>
       call<CliOutcome>("manage.skillToggleModelInvocation", p),
     skillCreate: (p: { name: string; description: string; body?: string }) => call<CliOutcome>("manage.skillCreate", p),
+    /** spec 20261204-013800: list both prompt-template dirs and their entries. */
+    promptsList: () => call<PromptsListResult>("manage.promptsList"),
+    /** Raw template body — the editor shows exactly what pi will read. */
+    promptRead: (p: { name: string; scope: string }) =>
+      call<PromptTextResult>("manage.promptRead", p),
+    /** Writes '<name>.md'; overwrites back up the old file to '.md.bak'. */
+    promptSave: (p: { name: string; scope: string; text: string }) =>
+      call<PromptWriteResult>("manage.promptSave", p),
+    promptDelete: (p: { name: string; scope: string }) =>
+      call<PromptWriteResult>("manage.promptDelete", p),
     authOverview: () => call<AuthOverviewResult>("manage.authOverview"),
     /**
      * Opens an IDE terminal and runs [command] there (013 US2). The backend

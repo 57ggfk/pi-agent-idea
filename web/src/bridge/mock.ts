@@ -1,5 +1,6 @@
 import type { Bridge, BridgeEventName } from "./types";
 import { KNOWN_PROVIDERS } from "../lib/knownProviders";
+import { describeTemplate, frontmatterBalanced, validatePromptName } from "../lib/prompts";
 
 type Listener = (name: BridgeEventName, data: unknown) => void;
 
@@ -463,6 +464,36 @@ export class MockBridge implements Bridge {
     ...(query()?.get("pkgs") === "0" ? [] : ["npm:@example/pi-tools@1.0.0"]),
     ...(query()?.get("pkgs") === "2" ? ["git:github.com/example/pi-git-pkg@0.3.0"] : []),
     ...(query()?.get("pkgbroken") === "1" ? ["npm:@example/pi-broken"] : []),
+  ];
+  /** spec 20261204-013800: prompt templates — the '/name' slash commands. */
+  private mockPrompts: Array<{
+    name: string;
+    scope: "user" | "project";
+    path: string;
+    displayPath: string;
+    text: string;
+  }> = [
+    {
+      name: "review",
+      scope: "user",
+      path: "/tmp/mock-home/.pi/agent/prompts/review.md",
+      displayPath: "~/.pi/agent/prompts/review.md",
+      text: "---\ndescription: Review the diff against the spec.\nargument-hint: <files>\n---\n# Review the diff\n",
+    },
+    {
+      name: "commit-msg",
+      scope: "user",
+      path: "/tmp/mock-home/.pi/agent/prompts/commit-msg.md",
+      displayPath: "~/.pi/agent/prompts/commit-msg.md",
+      text: "# Write a concise commit message\n",
+    },
+    {
+      name: "release-notes",
+      scope: "project",
+      path: "/tmp/mock-project/.pi/prompts/release-notes.md",
+      displayPath: "/tmp/mock-project/.pi/prompts/release-notes.md",
+      text: "---\ndescription: Draft release notes from the commit range.\n---\n# Release notes\n",
+    },
   ];
   /** 034: skill fixture state — grouped sources, switches and external dirs. */
   private mockSkills: Array<{
@@ -1805,6 +1836,88 @@ export class MockBridge implements Bridge {
             "## Build-relevant environment (tier: shell-env)\n- JAVA_HOME=/opt/jdk-21\n",
           file: "/tmp/pi-ide-env.json",
         };
+      }
+      // spec 20261204-013800: prompt templates — the '/name' slash commands.
+      case "manage.promptsList": {
+        const userDir = "/tmp/mock-home/.pi/agent/prompts";
+        const projectDir = `${MOCK_PROJECT_PATH}/.pi/prompts`;
+        return {
+          ok: true,
+          userDir,
+          projectDir,
+          homeDir: "/tmp/mock-home",
+          templates: this.mockPrompts.map((tpl) => {
+            const described = describeTemplate(tpl.text);
+            return {
+              name: tpl.name,
+              scope: tpl.scope,
+              path: tpl.path,
+              displayPath: tpl.displayPath,
+              description: described.description,
+              ...(described.argumentHint === undefined ? {} : { argumentHint: described.argumentHint }),
+            };
+          }),
+        };
+      }
+      case "manage.promptRead": {
+        const p = (params ?? {}) as { name?: string; scope?: string };
+        const scope = p.scope === "project" ? "project" : "user";
+        const found = this.mockPrompts.find((tpl) => tpl.name === p.name && tpl.scope === scope);
+        if (!found) return { ok: false, error: `unknown prompt template: ${p.name}` };
+        return { ok: true, text: found.text };
+      }
+      case "manage.promptSave": {
+        const p = (params ?? {}) as { name?: string; scope?: string; text?: string };
+        const name = p.name ?? "";
+        const scope = p.scope === "project" ? "project" : "user";
+        const nameError = validatePromptName(name);
+        if (nameError) {
+          return {
+            ok: false,
+            error:
+              nameError === "empty"
+                ? "prompt name is empty"
+                : nameError === "tooLong"
+                  ? "prompt name exceeds 64 characters"
+                  : `invalid prompt name: ${name}`,
+          };
+        }
+        const text = p.text ?? "";
+        if (!frontmatterBalanced(text)) {
+          return { ok: false, error: "front matter block is not closed with ---" };
+        }
+        if (scope === "project" && !this.projectTrusted) {
+          return { ok: false, code: "untrusted", error: "project is not trusted" };
+        }
+        const dir =
+          scope === "project" ? `${MOCK_PROJECT_PATH}/.pi/prompts` : "/tmp/mock-home/.pi/agent/prompts";
+        const path = `${dir}/${name}.md`;
+        const existing = this.mockPrompts.find((tpl) => tpl.name === name && tpl.scope === scope);
+        if (existing) {
+          existing.text = text;
+          return { ok: true, path, backedUp: true };
+        }
+        this.mockPrompts.push({
+          name,
+          scope,
+          path,
+          displayPath: scope === "user" ? `~/.pi/agent/prompts/${name}.md` : path,
+          text,
+        });
+        return { ok: true, path };
+      }
+      case "manage.promptDelete": {
+        const p = (params ?? {}) as { name?: string; scope?: string };
+        const scope = p.scope === "project" ? "project" : "user";
+        if (scope === "project" && !this.projectTrusted) {
+          return { ok: false, code: "untrusted", error: "project is not trusted" };
+        }
+        const before = this.mockPrompts.length;
+        this.mockPrompts = this.mockPrompts.filter((tpl) => !(tpl.name === p.name && tpl.scope === scope));
+        if (this.mockPrompts.length === before) {
+          return { ok: false, error: `unknown prompt template: ${p.name}` };
+        }
+        return { ok: true };
       }
       case "trust.get": {
         if (this.trustBroken) {

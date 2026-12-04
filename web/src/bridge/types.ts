@@ -86,6 +86,11 @@ export type BridgeMethod =
   | "manage.skillSetSourceEnabled"
   | "manage.skillToggleModelInvocation"
   | "manage.skillCreate"
+  // spec 20261204-013800: prompt templates ('/commands' backed by *.md files)
+  | "manage.promptsList"
+  | "manage.promptRead"
+  | "manage.promptSave"
+  | "manage.promptDelete"
   | "manage.authOverview"
   | "manage.authCheck"
   | "manage.authLoginStart"
