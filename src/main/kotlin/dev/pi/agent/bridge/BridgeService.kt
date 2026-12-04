@@ -225,6 +225,18 @@ class BridgeService(private val project: Project) : Disposable {
                 "manage.skillSetSourceEnabled" -> dev.pi.agent.manage.PiManage.skillSetSourceEnabled(params)
                 "manage.skillToggleModelInvocation" -> dev.pi.agent.manage.PiManage.skillToggleModelInvocation(params)
                 "manage.skillCreate" -> dev.pi.agent.manage.PiManage.skillCreate(params)
+                "manage.promptsList" -> dev.pi.agent.manage.PiManage.promptsList(project.basePath)
+                "manage.promptRead" -> dev.pi.agent.manage.PiManage.promptRead(params, project.basePath)
+                "manage.promptSave" -> dev.pi.agent.manage.PiManage.promptSave(
+                    params,
+                    project.basePath,
+                    dev.pi.agent.process.PiTrust.snapshot(project.basePath).trusted,
+                )
+                "manage.promptDelete" -> dev.pi.agent.manage.PiManage.promptDelete(
+                    params,
+                    project.basePath,
+                    dev.pi.agent.process.PiTrust.snapshot(project.basePath).trusted,
+                )
                 "manage.authOverview" -> dev.pi.agent.manage.PiManage.authOverview()
                 "manage.authCheck" -> dev.pi.agent.manage.PiManage.authCheck(params)
                 "manage.authSet" -> dev.pi.agent.manage.PiCredentials.authSet(params)

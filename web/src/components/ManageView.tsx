@@ -8,17 +8,19 @@ import { useT } from "../i18n/useT";
 import McpPanel from "./manage/McpPanel";
 import PackagesPanel from "./manage/PackagesPanel";
 import SkillsPanel from "./manage/SkillsPanel";
+import { PromptsPanel } from "./manage/PromptsPanel";
 import AuthPanel from "./manage/AuthPanel";
 import AgentsPanel from "./manage/AgentsPanel";
 import SettingsPanel from "./manage/SettingsPanel";
 import DiagnosticsPanel from "./manage/DiagnosticsPanel";
 
-export type ManageTab = "mcp" | "packages" | "skills" | "agents" | "auth" | "settings" | "diagnostics";
+export type ManageTab = "mcp" | "packages" | "skills" | "prompts" | "agents" | "auth" | "settings" | "diagnostics";
 
-const TABS: Array<{ id: ManageTab; labelKey: "manage.tab.mcp" | "manage.tab.packages" | "manage.tab.skills" | "manage.tab.agents" | "manage.tab.auth" | "manage.tab.settings" | "manage.tab.diagnostics" }> = [
+const TABS: Array<{ id: ManageTab; labelKey: "manage.tab.mcp" | "manage.tab.packages" | "manage.tab.skills" | "manage.tab.prompts" | "manage.tab.agents" | "manage.tab.auth" | "manage.tab.settings" | "manage.tab.diagnostics" }> = [
   { id: "mcp", labelKey: "manage.tab.mcp" },
   { id: "packages", labelKey: "manage.tab.packages" },
   { id: "skills", labelKey: "manage.tab.skills" },
+  { id: "prompts", labelKey: "manage.tab.prompts" },
   { id: "agents", labelKey: "manage.tab.agents" },
   { id: "auth", labelKey: "manage.tab.auth" },
   { id: "settings", labelKey: "manage.tab.settings" },
@@ -273,6 +275,8 @@ export default function ManageView() {
           <PackagesPanel api={api} />
         ) : tab === "skills" ? (
           <SkillsPanel api={api} bridge={bridge} trusted={trusted} />
+        ) : tab === "prompts" ? (
+          <PromptsPanel api={api} bridge={bridge} t={t} />
         ) : tab === "agents" ? (
           <AgentsPanel api={api} trusted={trusted} />
         ) : tab === "auth" ? (

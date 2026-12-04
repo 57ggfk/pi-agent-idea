@@ -385,6 +385,198 @@ object PiManage {
         return PiSkills.setEnabled(path, enabled, scope, PiCliRunner.agentDir(), projectBasePath, trusted)
     }
 
+    // -- Prompts (spec 20261204-013800-prompt-template) --------------------------
+
+    /**
+     * Lists prompt templates from agentDir/prompts (user) and
+     * <project>/.pi/prompts (project). Direct child .md files only, so
+     * .md.bak backups, .txt files and subdirectories never reach the list.
+     */
+    fun promptsList(projectBasePath: String? = null, agentDir: File = PiCliRunner.agentDir()): JsonObject {
+        val home = File(System.getProperty("user.home"))
+        val userDir = File(agentDir, "prompts")
+        val rows = mutableListOf<Pair<String, File>>()
+        if (userDir.isDirectory) {
+            userDir.listFiles { f -> f.isFile && f.extension == "md" }
+                ?.sortedBy { it.name }
+                ?.forEach { rows += ("user" to it) }
+        }
+        val projectDir = projectBasePath?.takeIf { it.isNotBlank() }?.let { File(it, ".pi/prompts") }
+        projectDir?.takeIf { it.isDirectory }?.let {
+            it.listFiles { f -> f.isFile && f.extension == "md" }
+                ?.sortedBy { it.name }
+                ?.forEach { rows += ("project" to it) }
+        }
+        return buildJsonObject {
+            put("ok", true)
+            put("templates", buildJsonArray {
+                rows.forEach { (scope, file) ->
+                    add(buildJsonObject {
+                        put("name", file.name.removeSuffix(".md"))
+                        put("scope", scope)
+                        put("path", file.absolutePath)
+                        put("displayPath", shortPromptPath(file.absolutePath, home))
+                        val described = describeTemplate(file)
+                        put("description", described.first)
+                        if (described.second != null) put("argumentHint", described.second)
+                    })
+                }
+            })
+            put("userDir", userDir.absolutePath)
+            projectDir?.let { put("projectDir", it.absolutePath) }
+            put("homeDir", home.absolutePath)
+        }
+    }
+
+    /** Reads one template's full text (missing template → ok:false). */
+    fun promptRead(
+        params: JsonObject,
+        projectBasePath: String?,
+        trusted: Boolean = true,
+        agentDir: File = PiCliRunner.agentDir(),
+    ): JsonObject {
+        val name = params.string("name") ?: return error("missing name")
+        validatePromptName(name)?.let { return it }
+        val scope = params.string("scope") ?: "user"
+        val resolved = promptTargetDir(scope, projectBasePath, agentDir, trusted)
+        val (dir, refused) = resolved
+        refused?.let { return it }
+        val file = File(dir, "$name.md")
+        if (!file.isFile) return error("template not found: $name")
+        return buildJsonObject {
+            put("ok", true)
+            put("path", file.absolutePath)
+            put("text", file.readText())
+        }
+    }
+
+    /**
+     * Writes a template: validates the name, checks front-matter balance
+     * (a leading --- block must be closed), backs the previous file up to
+     * .md.bak, then writes. Project scope needs the project trusted.
+     */
+    fun promptSave(
+        params: JsonObject,
+        projectBasePath: String?,
+        trusted: Boolean = true,
+        agentDir: File = PiCliRunner.agentDir(),
+    ): JsonObject {
+        val name = params.string("name") ?: return error("missing name")
+        validatePromptName(name)?.let { return it }
+        val text = params.string("text") ?: return error("missing text")
+        val scope = params.string("scope") ?: "user"
+        val resolved = promptTargetDir(scope, projectBasePath, agentDir, trusted)
+        val (dir, refused) = resolved
+        refused?.let { return it }
+        if (!frontmatterBalanced(text)) {
+            return error("front-matter block is not closed; close it with --- on its own line")
+        }
+        dir.mkdirs()
+        val target = File(dir, "$name.md")
+        if (target.exists()) {
+            target.copyTo(File(dir, "$name.md.bak"), overwrite = true)
+            return buildJsonObject {
+                put("ok", true)
+                put("path", target.absolutePath)
+                put("backedUp", "true")
+            }.also { target.writeText(text) }
+        }
+        target.writeText(text)
+        return buildJsonObject {
+            put("ok", true)
+            put("path", target.absolutePath)
+        }
+    }
+
+    /** Deletes one template (project scope needs the project trusted). */
+    fun promptDelete(
+        params: JsonObject,
+        projectBasePath: String?,
+        trusted: Boolean = true,
+        agentDir: File = PiCliRunner.agentDir(),
+    ): JsonObject {
+        val name = params.string("name") ?: return error("missing name")
+        validatePromptName(name)?.let { return it }
+        val scope = params.string("scope") ?: "user"
+        val resolved = promptTargetDir(scope, projectBasePath, agentDir, trusted)
+        val (dir, refused) = resolved
+        refused?.let { return it }
+        val file = File(dir, "$name.md")
+        if (!file.isFile) return error("template not found: $name")
+        file.delete()
+        return buildJsonObject {
+            put("ok", true)
+            put("path", file.absolutePath)
+        }
+    }
+
+    /** Name gate shared with skillCreate: non-empty, ≤64, [a-z0-9](-?[a-z0-9])*. */
+    private fun validatePromptName(name: String): JsonObject? = when {
+        name.isEmpty() -> error("prompt name must not be empty")
+        name.length > 64 -> error("prompt name must be at most 64 characters")
+        !Regex("^[a-z0-9](-?[a-z0-9]){0,63}$").matches(name) ->
+            error("invalid prompt name (lowercase letters, digits, hyphens)")
+        else -> null
+    }
+
+    /**
+     * Resolves the target directory and the refusal answer: project scope
+     * is trust-gated first (code "untrusted"), then needs a project base.
+     */
+    private fun promptTargetDir(
+        scope: String,
+        projectBasePath: String?,
+        agentDir: File,
+        trusted: Boolean,
+    ): Pair<File, JsonObject?> {
+        if (scope == "project") {
+            if (!trusted) {
+                return File(agentDir, "prompts") to buildJsonObject {
+                    put("ok", false)
+                    put("code", "untrusted")
+                    put("error", "project is not trusted; trust it before writing project-level files")
+                }
+            }
+            val base = projectBasePath
+            if (base.isNullOrBlank()) {
+                return File(agentDir, "prompts") to error("project scope requires a project base path")
+            }
+            return File(base, ".pi/prompts") to null
+        }
+        return File(agentDir, "prompts") to null
+    }
+
+    /** A leading --- front-matter block must be closed before any write. */
+    private fun frontmatterBalanced(text: String): Boolean {
+        val lines = text.split('\n')
+        var i = 0
+        while (i < lines.size && lines[i].isBlank()) i++
+        if (i >= lines.size || lines[i].trim() != "---") return true
+        return (i + 1 until lines.size).any { lines[it].trim() == "---" }
+    }
+
+    /** Front-matter description (with argument-hint) or the first body line. */
+    private fun describeTemplate(file: File): Pair<String, String?> {
+        val fm = parseFrontmatter(file)
+        val fmDesc = fm["description"]
+        if (!fmDesc.isNullOrBlank()) {
+            val hint = fm["argument-hint"]?.takeIf { it.isNotBlank() }
+            return fmDesc to hint
+        }
+        val first = file.readLines().firstOrNull { it.isNotBlank() }?.trim()?.removePrefix("#")?.trim() ?: ""
+        return first to fm["argument-hint"]?.takeIf { it.isNotBlank() }
+    }
+
+    /** Home-shortened display path for the panel's group titles. */
+    private fun shortPromptPath(path: String, home: File): String {
+        val homePath = home.absolutePath
+        return if (homePath.isNotBlank() && path.startsWith(homePath + File.separator)) {
+            "~/" + path.substring(homePath.length + 1)
+        } else {
+            path
+        }
+    }
+
     /** External source wiring (Q2): plain dir entries in user settings. */
     fun skillSetSourceEnabled(params: JsonObject): JsonObject {
         val dir = params.string("dir") ?: return error("missing dir")

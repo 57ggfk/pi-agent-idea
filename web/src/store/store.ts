@@ -670,7 +670,7 @@ interface PiStore {
   composerPreview: { images: Array<{ src: string; label: string }>; index: number } | null;
   /** Manage sub-tab, persisted across ManageView mounts (0.5.4 real-machine
    *  UX: leaving Manage and returning no longer resets to MCP). */
-  manageTab: "mcp" | "packages" | "skills" | "agents" | "auth" | "settings" | "diagnostics";
+  manageTab: "mcp" | "packages" | "skills" | "prompts" | "agents" | "auth" | "settings" | "diagnostics";
 
   /**
    * Per-data-source status (spec 003). "Empty" and "failed" must be
@@ -858,7 +858,7 @@ interface PiStore {
   /** Dismisses the provider step; [skip] persists (Q8 default). */
   dismissProviderStep(skip: boolean): Promise<void>;
   /** Manage sub-tab selection (survives ManageView unmounts). */
-  setManageTab(tab: "mcp" | "packages" | "skills" | "agents" | "auth" | "settings" | "diagnostics"): void;
+  setManageTab(tab: "mcp" | "packages" | "skills" | "prompts" | "agents" | "auth" | "settings" | "diagnostics"): void;
   /** Image preview (012 US7). */
   openImagePreview(itemId: number, blockIndex: number): void;
   closeImagePreview(): void;
