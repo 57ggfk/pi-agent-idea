@@ -2291,7 +2291,11 @@ button {
   flex-direction: column;
   gap: 8px;
   width: 100%;
-  max-width: calc(100% - 24px);
+  /* Capped, not edge-to-edge: with `max-width: calc(100% - 24px)` alone the
+     dialog filled the whole tool window and grew with every drag of its edge.
+     420px still holds the longest confirmation copy on a few lines, and the
+     `calc()` arm keeps the narrow-window behaviour (360px → 336px). */
+  max-width: min(420px, calc(100% - 24px));
   padding: 14px 16px 12px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
