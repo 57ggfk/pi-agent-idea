@@ -331,6 +331,13 @@ export class MockBridge implements Bridge {
   private readonly panelScenario =
     typeof location !== "undefined" ? (query()?.get("panel") ?? "") : "";
   /**
+   * `?toolError=1` —— 让默认 edit 调用以**错误**结果收场。
+   * write / edit 成功时不渲染输出块，失败时输出是唯一的错误原因，必须留下：
+   * 没有这个开关，「失败仍显示输出」这条断言在 e2e 里就永远绿不了。
+   */
+  private readonly toolErrorScenario =
+    typeof location !== "undefined" ? (query()?.get("toolError") ?? "") : "";
+  /**
    * FR-011 channel D: the transcript records of two sub-agent runs — a
    * background one (subagent-notify → details.runs[]) and a foreground one
    * (subagent tool result → details.results[]). The shapes are
@@ -2761,8 +2768,18 @@ export class MockBridge implements Bridge {
       type: "tool_execution_end",
       toolCallId: "call_mock_2",
       toolName: "edit",
-      result: { content: [{ type: "text", text: "Patch applied to src/main.tsx" }] },
-      isError: false,
+      result: {
+        content: [
+          {
+            type: "text",
+            text:
+              this.toolErrorScenario === "1"
+                ? "Failed to edit src/main.tsx: permission denied"
+                : "Patch applied to src/main.tsx",
+          },
+        ],
+      },
+      isError: this.toolErrorScenario === "1",
       durationMs: 8,
     });
 

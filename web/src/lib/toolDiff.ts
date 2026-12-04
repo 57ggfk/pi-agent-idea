@@ -97,3 +97,18 @@ export function toolDiffFor(toolName: string, argsJson: string): ToolDiff | null
 export function defaultDiffFolded(toolName: string): boolean {
   return toolName.toLowerCase() === "edit";
 }
+
+/** 成功时输出块只是「Successfully wrote to …」这类零信息文案，不渲染。 */
+const OUTPUTLESS_TOOLS = new Set(["write", "edit"]);
+
+/**
+ * 这个工具调用该不该渲染输出块。
+ *
+ * write / edit 成功时那一句成功文案信息量为零（diff 已经说清改了什么），
+ * 不渲染；失败时输出是唯一的错误原因，必须留下。按 isError 分流而不是按
+ * 文案匹配 —— 文案会随 pi 版本与语言漂移，匹配是脆的。
+ */
+export function shouldShowOutput(toolName: string, isError: boolean): boolean {
+  if (isError) return true;
+  return !OUTPUTLESS_TOOLS.has(toolName.toLowerCase());
+}

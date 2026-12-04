@@ -1,7 +1,10 @@
 /**
- * 工具卡 diff 折叠真机验收（A 档，真实 pi + 真实 JCEF）。
+ * 工具卡 diff 折叠真机验收（B 档，真实 pi + 真实 JCEF）。
  *
- * 前置：装好新构建的 zip 并重启 IDE，Pi Agent 工具窗打开（JCEF CDP :9222）。
+ * B 档四条：±计数在头部 / 点头部空白处折叠 / diff 与输出块同时展开收起 /
+ * write·edit 成功时不渲染那句成功文案。
+ *
+ * 前置：装好新构建的 zip 并重启 IDE，Pi Agent 工具窗打开（CDP :9222）。
  * 用法：node scripts/probe-052-tool-diff-fold-real.mjs [--cdp http://127.0.0.1:9222]
  */
 import { setTimeout as sleep } from "node:timers/promises";
@@ -61,15 +64,14 @@ async function shot(name) {
   console.log("  shot -> " + name + ".png");
 }
 
-/** 按工具名把卡片挂到 window.__card（浏览器没有 :text-is）。 */
-const FIND = "(() => {\n  const name = %NAME%;\n  const cards = [...document.querySelectorAll('.tool-card')];\n  const card = cards.find((c) => (c.querySelector('.tool-name')?.textContent ?? '').trim() === name);\n  window.__card = card ?? null;\n  return !!card;\n})()";
-
+const FIND = "(() => {\n  const name = %NAME%;\n  const card = [...document.querySelectorAll('.tool-card')].find((c) => (c.querySelector('.tool-name')?.textContent ?? '').trim() === name);\n  window.__card = card ?? null;\n  return !!card;\n})()";
 async function findCard(name) {
   return evaluate(FIND.replace("%NAME%", JSON.stringify(name)));
 }
 
-async function clickToggle() {
-  const box = await evaluate("(() => {\n  const card = window.__card;\n  if (!card) return null;\n  const el = card.querySelector('[data-testid=\"tool-diff-toggle\"]');\n  if (!el) return null;\n  const r = el.getBoundingClientRect();\n  if (!r.width || !r.height) return null;\n  return { x: r.x + r.width / 2, y: r.y + r.height / 2 };\n})()");
+/** 点卡片右侧的空白区域 —— 用户要的「点空白区域折叠」。 */
+async function clickCardBlank() {
+  const box = await evaluate("(() => {\n  const card = window.__card;\n  if (!card) return null;\n  const r = card.getBoundingClientRect();\n  return { x: Math.round(r.right - 10), y: Math.round(r.top + 8) };\n})()");
   if (!box) return false;
   await send("Input.dispatchMouseEvent", { type: "mousePressed", x: box.x, y: box.y, button: "left", clickCount: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: box.x, y: box.y, button: "left", clickCount: 1 });
@@ -77,9 +79,8 @@ async function clickToggle() {
   return true;
 }
 
-const STATE = "(() => {\n  const card = window.__card;\n  if (!card) return { found: false };\n  const diff = card.querySelector('.tool-diff');\n  const toggle = card.querySelector('[data-testid=\"tool-diff-toggle\"]');\n  let scrollLayers = 0;\n  let el = card;\n  while (el) {\n    const s = getComputedStyle(el);\n    if (/(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 2) scrollLayers++;\n    el = el.parentElement;\n  }\n  return {\n    found: true,\n    hasDiff: !!diff,\n    expanded: toggle ? toggle.getAttribute('aria-expanded') : null,\n    label: toggle ? (toggle.textContent ?? '').trim() : '',\n    lines: diff ? diff.querySelectorAll('.diff-line').length : -1,\n    dels: diff ? [...diff.querySelectorAll('.diff-line.diff-del')].map((e) => e.textContent) : [],\n    adds: diff ? [...diff.querySelectorAll('.diff-line.diff-add')].map((e) => e.textContent) : [],\n    stat: diff ? (diff.querySelector('.tool-diff-stat')?.innerText ?? '').replace(/\\s+/g, ' ') : '',\n    cardHeight: Math.round(card.getBoundingClientRect().height),\n    scrollLayers,\n  };\n})()";
+const STATE = "(() => {\n  const card = window.__card;\n  if (!card) return { found: false };\n  const head = card.querySelector('.tool-card-head');\n  const diff = card.querySelector('.tool-diff');\n  const caret = card.querySelector('[data-testid=\"tool-diff-toggle\"]');\n  const stat = card.querySelector('.tool-card-head .tool-diff-stat');\n  const out = card.querySelector('.tool-output');\n  let scrollLayers = 0;\n  let el = card;\n  while (el) {\n    const s = getComputedStyle(el);\n    if (/(auto|scroll)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 2) scrollLayers++;\n    el = el.parentElement;\n  }\n  return {\n    found: true,\n    headExpanded: head ? head.getAttribute('aria-expanded') : null,\n    caretExpanded: caret ? caret.getAttribute('aria-expanded') : null,\n    statInHead: !!stat,\n    stat: stat ? (stat.innerText ?? '').replace(/\\s+/g, ' ') : '',\n    lines: diff ? diff.querySelectorAll('.diff-line').length : -1,\n    dels: diff ? [...diff.querySelectorAll('.diff-line.diff-del')].map((e) => e.textContent) : [],\n    adds: diff ? [...diff.querySelectorAll('.diff-line.diff-add')].map((e) => e.textContent) : [],\n    output: out ? (out.innerText ?? '').trim() : null,\n    caretCount: card.querySelectorAll('.tool-caret').length,\n    cardHeight: Math.round(card.getBoundingClientRect().height),\n    scrollLayers,\n  };\n})()";
 
-// --- 1. 真 pi 在跑？ ---------------------------------------------------------
 await sleep(2500);
 const version = await evaluate("document.querySelector('[data-testid=\"status-version\"]')?.textContent ?? ''");
 console.log("pi version on screen: " + version);
@@ -88,7 +89,7 @@ if (!version || version.includes("mock")) {
   process.exit(1);
 }
 
-// --- 2. 已有 edit 卡片吗？没有就让 pi 先 write 再 edit -----------------------
+// 已有 edit 卡片吗？没有就让 pi 先 write 再 edit。
 let found = await findCard("edit");
 if (!found) {
   const typed = await evaluate("(() => {\n  const el = document.querySelector('[data-testid=\"composer-input\"]');\n  if (!el) return false;\n  const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;\n  setter.call(el, 'Create a file named probe-052.txt containing exactly: hello. Then use the edit tool to change the word hello to hello world. Do the write first, then the edit.');\n  el.dispatchEvent(new Event('input', { bubbles: true }));\n  return true;\n})()");
@@ -111,28 +112,43 @@ if (!found) {
 }
 console.log("✓ edit 工具卡出现");
 
-// --- 3. 折叠态断言 + 截图 ----------------------------------------------------
+// --- edit 折叠态（默认折叠）---
 await sleep(1500);
 await findCard("edit");
 const folded = await evaluate(STATE);
-console.log("folded: " + JSON.stringify(folded));
-await shot("30-real-edit-folded");
-if (!folded.hasDiff) note("edit 卡片", "没有 .tool-diff —— 真机形状没被认出来", "high", "查 toolDiffFor 的 edits 解析");
-if (folded.expanded !== "false") note("折叠条", "edit 默认应折叠 aria-expanded=false，实际 " + folded.expanded, "high", "");
-if (folded.lines !== 0) note("折叠态", "折叠时不应渲染 diff 行，实际 " + folded.lines, "high", "");
-if (!/\+\d/.test(folded.stat) || !/-\d/.test(folded.stat)) note("折叠条", "增删行数缺失: " + folded.stat, "medium", "");
+console.log("edit folded: " + JSON.stringify(folded));
+await shot("40-real-edit-folded");
+if (folded.headExpanded !== "false") note("头部", "edit 默认应折叠 aria-expanded=false，实际 " + folded.headExpanded, "high", "");
+if (folded.caretCount !== 0) note("右侧按钮", "右侧仍有 " + folded.caretCount + " 个无文字按钮（caret 应去掉）", "high", "");
+if (!folded.statInHead) note("±计数", "计数不在头部", "high", "B 档要求挪到 .tool-card-head 内");
+if (!/\+\d/.test(folded.stat) || !/-\d/.test(folded.stat)) note("±计数", "增删行数缺失: " + folded.stat, "medium", "");
+if (folded.lines !== 0) note("折叠态", "折叠时不应有 diff 行，实际 " + folded.lines, "high", "");
+if (folded.output !== null) note("成功文案", "write/edit 成功不应渲染输出块，实际: " + folded.output, "high", "");
 
-// --- 4. 展开态断言 + 截图 ----------------------------------------------------
-await clickToggle();
+// --- 点「0.0s」这类非空白区域 → 不折叠 ---
+const dur = await evaluate("(() => {\n  const card = window.__card;\n  const el = card?.querySelector('.tool-duration');\n  if (!el) return null;\n  const r = el.getBoundingClientRect();\n  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };\n})()");
+if (dur) {
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: dur.x, y: dur.y, button: "left", clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: dur.x, y: dur.y, button: "left", clickCount: 1 });
+  await sleep(600);
+}
+await findCard("edit");
+const afterDur = await evaluate(STATE);
+console.log("after 0.0s click: " + JSON.stringify({ headExpanded: afterDur.headExpanded, lines: afterDur.lines }));
+if (afterDur.headExpanded !== "false") note("非空白区域", "点 0.0s 不应折叠，实际 " + afterDur.headExpanded, "high", "");
+
+// --- 点卡片空白区域 → 展开 ---
+await clickCardBlank();
 await findCard("edit");
 const unfolded = await evaluate(STATE);
-console.log("unfolded: " + JSON.stringify(unfolded));
-await shot("31-real-edit-unfolded");
-if (unfolded.expanded !== "true") note("折叠条", "点击后应展开 aria-expanded=true，实际 " + unfolded.expanded, "high", "");
+console.log("edit unfolded: " + JSON.stringify(unfolded));
+await shot("41-real-edit-unfolded");
+if (unfolded.headExpanded !== "true") note("头部", "点头部应展开 aria-expanded=true，实际 " + unfolded.headExpanded, "high", "");
 if (!(unfolded.lines > 0)) note("展开态", "展开后应有 diff 行，实际 " + unfolded.lines, "high", "");
-if (unfolded.scrollLayers > 1) note("滚动层", "卡片内出现 " + unfolded.scrollLayers + " 层滚动 —— 嵌套滚动没去干净", "medium", "");
+if (unfolded.output !== null) note("成功文案", "展开后也不应出现成功文案，实际: " + unfolded.output, "high", "");
+if (unfolded.scrollLayers > 1) note("滚动层", "卡片内出现 " + unfolded.scrollLayers + " 层滚动", "medium", "");
 
-// --- 5. write 卡片默认展开 ---------------------------------------------------
+// --- write 默认展开 + 成功无输出 ---
 let writeFound = await findCard("write");
 for (let i = 0; i < 40 && !writeFound; i++) {
   await sleep(1000);
@@ -145,9 +161,11 @@ if (!writeFound) {
   await findCard("write");
   const w = await evaluate(STATE);
   console.log("write: " + JSON.stringify(w));
-  await shot("32-real-write-unfolded");
-  if (w.expanded !== "true") note("write 折叠条", "write 默认应展开，实际 " + w.expanded, "high", "");
+  await shot("42-real-write-unfolded");
+  if (w.headExpanded !== "true") note("write 头部", "write 默认应展开，实际 " + w.headExpanded, "high", "");
   if (!(w.lines > 0)) note("write 卡片", "write 默认应展开出内容行，实际 " + w.lines, "high", "");
+  if (w.output !== null) note("成功文案", "write 成功不应渲染输出块，实际: " + w.output, "high", "");
+  if (!w.statInHead) note("±计数", "write 卡片计数不在头部", "high", "");
 }
 
 console.log(findings.length === 0 ? "PROBE-052 PASS" : "PROBE-052 FAIL (" + findings.length + ")");

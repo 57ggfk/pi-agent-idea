@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultDiffFolded, toolDiffFor } from "./toolDiff";
+import { defaultDiffFolded, shouldShowOutput, toolDiffFor } from "./toolDiff";
 
 /**
  * write / edit 工具卡的 diff 预览（A 档）。
@@ -153,5 +153,40 @@ describe("defaultDiffFolded", () => {
 
   it("其它工具没有 diff，谈不上折叠", () => {
     expect(defaultDiffFolded("bash")).toBe(false);
+  });
+});
+
+/**
+ * write / edit 的输出块：成功时那一句「Successfully wrote to …」信息量为零
+ * （diff 已经说清改了什么），失败时输出是唯一的错误原因，必须留下。
+ * 按 isError 分流，不按文案匹配 —— 文案会随 pi 版本与语言漂移。
+ */
+describe("shouldShowOutput（write/edit 成功不渲染输出）", () => {
+  it("write 成功不渲染", () => {
+    expect(shouldShowOutput("write", false)).toBe(false);
+  });
+
+  it("edit 成功不渲染", () => {
+    expect(shouldShowOutput("edit", false)).toBe(false);
+  });
+
+  it("write 失败照旧渲染——错误原因只能从这里看", () => {
+    expect(shouldShowOutput("write", true)).toBe(true);
+  });
+
+  it("edit 失败照旧渲染", () => {
+    expect(shouldShowOutput("edit", true)).toBe(true);
+  });
+
+  it("bash 成功照旧渲染（不受本轮改动影响）", () => {
+    expect(shouldShowOutput("bash", false)).toBe(true);
+  });
+
+  it("read 成功照旧渲染", () => {
+    expect(shouldShowOutput("read", false)).toBe(true);
+  });
+
+  it("工具名大小写不敏感", () => {
+    expect(shouldShowOutput("WRITE", false)).toBe(false);
   });
 });

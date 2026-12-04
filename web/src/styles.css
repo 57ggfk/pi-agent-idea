@@ -710,25 +710,19 @@ button {
   font-size: 11px;
 }
 
-.tool-diff-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-secondary);
-}
-
+/* ±计数在头部（B 档）：紧贴工具名，不参与 flex 伸缩，路径先被省略。 */
 .tool-diff-stat {
+  flex: 0 0 auto;
   color: var(--text-secondary);
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.tool-diff-toggle {
-  font-size: 10px;
-  padding: 1px 8px;
-  line-height: 1.4;
+/* 整张卡片都是折叠开关（含空白区域）；只有文件文字与「对比」是独立按钮。
+   头部保留 tabindex 让键盘也能折叠（内层按钮自己的 Enter 不冒泡折叠）。 */
+.tool-card[data-expandable="true"] {
+  cursor: pointer;
 }
 
 .diff-line {
