@@ -157,7 +157,7 @@ try {
     `JSON.stringify([...document.querySelectorAll('[data-testid^="prompts-group-"]')].map(e => e.textContent.trim()))`,
   );
   const rows = await ev(
-    `JSON.stringify([...document.querySelectorAll('[data-testid="prompts-row"]')].map(e => ({ name: e.getAttribute('data-name'), scope: e.getAttribute('data-scope'), text: e.textContent.trim().replace(/\s+/g, ' ') })))`,
+    `JSON.stringify([...document.querySelectorAll('[data-testid="prompts-row"]')].map(e => ({ name: e.getAttribute('data-name'), scope: e.getAttribute('data-scope'), text: e.textContent.trim().replace(/\\s+/g, ' ') })))`,
   );
   log("groups: " + groups);
   log("rows: " + rows);
@@ -186,7 +186,7 @@ try {
   if (readFileSync(created, "utf8") !== BODY_V1) fail("file content differs from what was typed");
   log("OK file on disk: " + created);
   if (!(await wait(q('[data-testid="prompts-reload-bar"]'), 10_000))) fail("reload bar never appeared after save");
-  const reloadText = await ev(q('[data-testid="prompts-reload-bar"]') + ".innerText.replace(/\s+/g, ' ')");
+  const reloadText = await ev(q('[data-testid="prompts-reload-bar"]') + ".innerText.replace(/\\s+/g, ' ')");
   log("reload bar: " + reloadText);
   await shot("55-pychar-prompts-created.png");
 
