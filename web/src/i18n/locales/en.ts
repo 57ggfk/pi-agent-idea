@@ -206,6 +206,8 @@ export const en = {
 
   // -- tool cards ---------------------------------------------------------------
   "tool.showAll": "Show all ({{count}} lines)",
+  "tool.diffFold": "Collapse",
+  "tool.diffUnfold": "Expand",
   "tool.noOutput": "(no output)",
   "tool.diff": "Diff",
   "tool.diffTitle": "Show this file's changes in the IDE diff viewer",

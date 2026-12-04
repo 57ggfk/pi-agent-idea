@@ -694,82 +694,41 @@ button {
   padding: 4px 0;
 }
 
-/* Tool card */
-.tool-card {
-  background: var(--tool-bg);
-  border: 1px solid var(--tool-border);
-  border-radius: 8px;
-  margin: 6px 0;
-  font-size: 12px;
-}
-
-.tool-error {
-  border-color: var(--error);
-}
-
-.tool-card-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  cursor: pointer;
-}
-
 /* Nothing to open: don't advertise a click that does nothing. */
 .tool-card-head[data-expandable="false"] {
   cursor: default;
 }
 
-.tool-name {
-  font-weight: 600;
-}
-
-.tool-args {
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex: 1;
+/* edit / write 的 diff 预览（A 档）：一条折叠条（增删行数 + 折叠开关）加上
+   按需展开的行。**不再自己套一层滚动**（旧的 max-height + overflow-y 让页面
+   和卡片各滚一层，正是「怪怪的」的直接来源）。
+   .tool-card / -head / -args / -meta / -output 的几何在下方「prototype
+   style」一节里定义 —— 此前这里还有一套同名规则，两套互相覆盖，改一处不生效。 */
+.tool-diff {
+  border-top: 1px solid var(--border);
   font-family: "SF Mono", Menlo, Consolas, monospace;
   font-size: 11px;
 }
 
-.tool-meta {
+.tool-diff-bar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+
+.tool-diff-stat {
   color: var(--text-secondary);
-}
-
-.tool-error-tag {
-  color: var(--error);
-  font-weight: 600;
-}
-
-.tool-duration {
   font-variant-numeric: tabular-nums;
 }
 
-.tool-output {
-  margin: 0;
-  padding: 8px 10px;
-  border-top: 1px solid var(--tool-border);
-  overflow-x: auto;
-  font-family: "SF Mono", Menlo, Consolas, monospace;
-  font-size: 11px;
-  white-space: pre-wrap;
-  max-height: 300px;
-  overflow-y: auto;
-}
-
-/* Diff preview for edit / write tool calls */
-.tool-diff {
-  border-top: 1px solid var(--tool-border);
-  font-family: "SF Mono", Menlo, Consolas, monospace;
-  font-size: 11px;
-  overflow-x: auto;
-  max-height: 320px;
-  overflow-y: auto;
+.tool-diff-toggle {
+  font-size: 10px;
+  padding: 1px 8px;
+  line-height: 1.4;
 }
 
 .diff-line {
@@ -2752,6 +2711,8 @@ button {
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--bg-subtle);
+  /* 12px 原在已删除的第一套 .tool-card 里；保留计算值不变。 */
+  font-size: 12px;
   overflow: hidden;
 }
 

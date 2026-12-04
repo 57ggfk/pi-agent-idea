@@ -207,6 +207,8 @@ export const zh: Dict = {
 
   // -- tool cards ---------------------------------------------------------------
   "tool.showAll": "显示全部（{{count}} 行）",
+  "tool.diffFold": "折叠",
+  "tool.diffUnfold": "展开",
   "tool.noOutput": "（无输出）",
   "tool.diff": "对比",
   "tool.diffTitle": "在 IDE 对比查看器中查看此文件的改动",

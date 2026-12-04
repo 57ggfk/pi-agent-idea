@@ -2666,11 +2666,17 @@ export class MockBridge implements Bridge {
       assistantMessageEvent: { type: "toolcall_end", contentIndex: 2, toolCall },
     });
 
-    // second (edit) tool call — exercises the diff view in ToolCard
+    // second (edit) tool call — exercises the diff view in ToolCard.
+    // 权威形状（pi dist/core/tools/edit.d.ts:5-11）：edit 是
+    // `{path, edits:[{oldText,newText}]}`，不是 Claude 的 old_string/new_string。
     const editArgs = {
       path: "src/main.tsx",
-      old_string: 'createRoot(document.getElementById("root")!).render(\n  <App />\n);',
-      new_string: 'createRoot(document.getElementById("root")!).render(\n  <React.StrictMode>\n    <App />\n  </React.StrictMode>,\n);',
+      edits: [
+        {
+          oldText: 'createRoot(document.getElementById("root")!).render(\n  <App />\n);',
+          newText: 'createRoot(document.getElementById("root")!).render(\n  <React.StrictMode>\n    <App />\n  </React.StrictMode>,\n);',
+        },
+      ],
     };
     await sleep(40);
     emit({

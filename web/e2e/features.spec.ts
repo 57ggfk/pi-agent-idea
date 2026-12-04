@@ -80,10 +80,39 @@ test("edit tool call renders a diff preview", async ({ page }) => {
 
   const diff = editCard.locator(".tool-diff");
   await expect(diff).toBeVisible();
-  await expect(diff.locator(".diff-del").first()).toContainText("createRoot");
-  await expect(diff.locator(".diff-add", { hasText: "StrictMode" }).first()).toBeVisible();
+  // A 档：edit 默认折叠 —— 折叠条在，行不在（小改动不该把会话挤开）。
+  const toggle = diff.getByTestId("tool-diff-toggle");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(diff.locator(".diff-line")).toHaveCount(0);
+  // 折叠条上仍然说清改动规模（old_string 3 行、new_string 5 行）。
+  await expect(diff.locator(".tool-diff-stat")).toContainText("+5");
+  await expect(diff.locator(".tool-diff-stat")).toContainText("-3");
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(diff.locator(".diff-line.diff-del").first()).toContainText("createRoot");
+  await expect(diff.locator(".diff-line.diff-add", { hasText: "StrictMode" }).first()).toBeVisible();
   // Well under the 500-line cap: no Show all button.
   await expect(diff.locator(".diff-show-all")).toHaveCount(0);
+});
+
+test("write tool call shows its content unfolded and folds on demand", async ({ page }) => {
+  // ?panel=1 的 scripted run 里有一条权威形状的 write（src/feature.ts）。
+  await page.goto("/?panel=1");
+  await page.getByTestId("composer-input").fill("write a file");
+  await page.getByTestId("send-btn").click();
+  const writeCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "write" }) });
+  await expect(writeCard).toBeVisible({ timeout: 30_000 });
+
+  const diff = writeCard.locator(".tool-diff");
+  const toggle = diff.getByTestId("tool-diff-toggle");
+  // write 默认展开：新文件的内容就是要看的东西。
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(diff.locator(".diff-line.diff-add").first()).toContainText("export const feature = true;");
+
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(diff.locator(".diff-line")).toHaveCount(0);
 });
 
 test("file path references render as clickable ide.openFile links", async ({ page }) => {
