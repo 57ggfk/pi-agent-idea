@@ -6435,3 +6435,84 @@ button.tool-file-link {
   white-space: nowrap;
 }
 
+
+/* ---------------------------------------------------------------------------
+   Prompt templates (spec 20261204-013800-prompt-templates)
+   The rows reuse the shared .panel-row family; only the prompt-specific
+   pieces live here. The list is a plain ul, so the bullets have to go.
+   --------------------------------------------------------------------------- */
+
+.prompts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.prompts-group {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  padding: 10px 0 2px;
+}
+
+.prompts-desc {
+  color: var(--text-secondary);
+}
+
+.prompts-arg {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.prompt-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.prompt-form-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.prompt-editor-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.prompt-scope {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.prompt-text {
+  width: 100%;
+  min-height: 120px;
+  padding: 8px;
+  background: var(--bg-input);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: var(--fs-sm);
+  resize: vertical;
+}
+
+/* The manage tab bar holds eight labels. In a narrow tool window CJK wraps
+   anywhere, so the labels broke into vertical stacks ("提 / 示 / 词"). They
+   stay on one line now and the bar scrolls sideways instead. */
+.manage-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.manage-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.manage-tabs .tab {
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+

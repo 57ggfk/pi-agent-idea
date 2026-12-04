@@ -37,12 +37,12 @@ export const PromptsReloadBar = ({
 }): ReactElement | null => {
   if (!dirty) return null;
   return (
-    <div data-testid="prompts-reload-bar" className="reload-bar">
+    <div data-testid="prompts-reload-bar" className="outcome-banner outcome-ok">
       <span>{t("skill.reloadNeeded")}</span>
       <button
         data-testid="prompts-reload-btn"
         type="button"
-        className="btn btn-ghost"
+        className="btn"
         disabled={busy}
         onClick={onReload}
       >
@@ -77,20 +77,20 @@ export const PromptsList = ({
 }): ReactElement => {
   if (phase === "loading") {
     return (
-      <p data-testid="prompts-loading" className="empty">
+      <p data-testid="prompts-loading" className="panel-empty">
         {t("prompts.loading")}
       </p>
     );
   }
   if (phase === "failed") {
     return (
-      <div data-testid="prompts-failed" className="notice notice-warn">
+      <div data-testid="prompts-failed" className="outcome-banner outcome-fail">
         <p>{t("prompts.loadFailed")}</p>
-        {error ? <p className="prompt-error">{error}</p> : null}
+        {error ? <p>{error}</p> : null}
         <button
           data-testid="prompts-retry"
           type="button"
-          className="btn btn-ghost"
+          className="btn"
           onClick={onRetry}
         >
           {t("common.retry")}
@@ -108,7 +108,7 @@ export const PromptsList = ({
   }
   if (groups.length === 0) {
     return (
-      <p data-testid="prompts-empty" className="empty">
+      <p data-testid="prompts-empty" className="panel-empty">
         {t("prompts.empty")}
       </p>
     );
@@ -134,33 +134,39 @@ export const PromptsList = ({
               data-testid="prompts-row"
               data-name={prompt.name}
               data-scope={prompt.scope}
-              className="prompts-row"
+              className="panel-row"
             >
-              <span className="mono">/{prompt.name}</span>
-              {prompt.description ? (
-                <span className="prompts-desc">{prompt.description}</span>
-              ) : null}
-              {prompt.argumentHint ? (
-                <span className="prompts-arg mono">{prompt.argumentHint}</span>
-              ) : null}
-              {onEdit ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => onEdit(prompt)}
-                >
-                  {t("skill.edit")}
-                </button>
-              ) : null}
-              {onDelete ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => onDelete(prompt)}
-                >
-                  {t("common.delete")}
-                </button>
-              ) : null}
+              <div className="panel-row-main">
+                <span className="panel-row-title mono">/{prompt.name}</span>
+                {prompt.description ? (
+                  <span className="panel-row-sub prompts-desc">
+                    {prompt.description}
+                  </span>
+                ) : null}
+                {prompt.argumentHint ? (
+                  <span className="prompts-arg mono">{prompt.argumentHint}</span>
+                ) : null}
+              </div>
+              <div className="panel-row-actions">
+                {onEdit ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => onEdit(prompt)}
+                  >
+                    {t("skill.edit")}
+                  </button>
+                ) : null}
+                {onDelete ? (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={() => onDelete(prompt)}
+                  >
+                    {t("common.delete")}
+                  </button>
+                ) : null}
+              </div>
             </li>
           ))}
         </Fragment>
@@ -337,42 +343,41 @@ export const PromptsPanel = ({
   };
 
   return (
-    <section className="panel-section" data-testid="prompts-panel">
-      <header className="panel-header">
-        <h2>{t("manage.tab.prompts")}</h2>
-        <div className="panel-actions">
-          <button
-            data-testid="prompts-refresh"
-            type="button"
-            className="btn btn-ghost"
-            disabled={busy || phase === "loading"}
-            onClick={() => void refresh()}
-          >
-            {t("skill.refresh")}
-          </button>
-          <button
-            data-testid="prompts-new"
-            type="button"
-            className="btn btn-ghost"
-            disabled={busy}
-            onClick={toggleCreate}
-          >
-            {creating ? t("common.cancel") : t("prompts.new")}
-          </button>
-        </div>
-      </header>
+    <div data-testid="prompts-panel">
+      <div className="panel-toolbar">
+        <button
+          data-testid="prompts-refresh"
+          type="button"
+          className="btn"
+          disabled={busy || phase === "loading"}
+          onClick={() => void refresh()}
+        >
+          {t("skill.refresh")}
+        </button>
+        <button
+          data-testid="prompts-new"
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={toggleCreate}
+        >
+          {creating ? t("common.cancel") : t("prompts.new")}
+        </button>
+      </div>
 
       <PromptsReloadBar dirty={reloadDirty} busy={reloading} t={t} onReload={reload} />
 
       {creating ? (
         <div data-testid="prompts-create" className="prompt-form">
           <input
+            className="select"
             data-testid="prompts-name"
             aria-label={t("prompts.name")}
             value={draftName}
             onChange={(e) => setDraftName(e.target.value)}
           />
           <select
+            className="select"
             data-testid="prompts-scope"
             aria-label={t("prompts.scope")}
             value={draftScope}
@@ -382,6 +387,7 @@ export const PromptsPanel = ({
             <option value="project">{t("skill.project")}</option>
           </select>
           <textarea
+            className="prompt-text"
             data-testid="prompts-draft"
             aria-label={t("prompts.body")}
             value={draftText}
@@ -392,7 +398,7 @@ export const PromptsPanel = ({
             <button
               data-testid="prompts-create-confirm"
               type="button"
-              className="btn btn-primary"
+              className="btn"
               disabled={!canCreate || busy}
               onClick={() => void create()}
             >
@@ -420,6 +426,7 @@ export const PromptsPanel = ({
             </span>
           </div>
           <textarea
+            className="prompt-text"
             data-testid="prompts-editor-text"
             aria-label={t("prompts.body")}
             value={editorText}
@@ -430,7 +437,7 @@ export const PromptsPanel = ({
             <button
               data-testid="prompts-editor-save"
               type="button"
-              className="btn btn-primary"
+              className="btn"
               disabled={busy}
               onClick={() => void saveEditor()}
             >
@@ -450,12 +457,12 @@ export const PromptsPanel = ({
       ) : null}
 
       {confirming ? (
-        <div data-testid="prompts-confirm" className="notice notice-warn">
+        <div data-testid="prompts-confirm" className="outcome-banner outcome-fail">
           <span>{t("prompts.deleteConfirm", { name: confirming.name })}</span>
           <button
             data-testid="prompts-delete-confirm"
             type="button"
-            className="btn btn-danger"
+            className="btn"
             disabled={busy}
             onClick={() => void remove()}
           >
@@ -474,14 +481,14 @@ export const PromptsPanel = ({
       ) : null}
 
       {message ? (
-        <p className="prompt-ok" role="status">
+        <div className="outcome-banner outcome-ok" role="status">
           {message}
-        </p>
+        </div>
       ) : null}
       {actionError ? (
-        <p data-testid="prompts-action-error" className="prompt-error">
+        <div data-testid="prompts-action-error" className="outcome-banner outcome-fail">
           {actionError}
-        </p>
+        </div>
       ) : null}
 
       <PromptsList
@@ -498,6 +505,6 @@ export const PromptsPanel = ({
           setConfirming({ scope: prompt.scope, name: prompt.name })
         }
       />
-    </section>
+    </div>
   );
 };
