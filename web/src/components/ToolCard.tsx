@@ -4,6 +4,7 @@ import { usePiStore } from "../store/store";
 import { useT } from "../i18n/useT";
 import Icon from "./Icon";
 import { defaultDiffFolded, shouldShowOutput, toolDiffFor, type ToolDiff } from "../lib/toolDiff";
+import { markLocalLayoutChange } from "../lib/localLayout";
 
 function argSummary(argsJson: string, toolName: string): string {
   try {
@@ -136,6 +137,9 @@ export default function ToolCard({
 
   const toggle = () => {
     if (!canExpand) return;
+    // 本地折叠会让消息列变高/变矮：告诉列表「这次别跳底」，内容往下挤、
+    // 卡片原地不动（见 lib/localLayout.ts 与 MessageList 的 ResizeObserver）。
+    markLocalLayoutChange();
     const next = !expanded;
     setExpandedOverride(next);
     writeExpanded(stateKey, next);
@@ -150,7 +154,9 @@ export default function ToolCard({
         // 只有**空白**区域是开关：按钮（路径 / 对比）、meta 里的时长、diff 正文
         // 都不折叠 —— 那些地方要么有独立动作，要么是用来读和选中的。
         const target = e.target as HTMLElement;
-        if (target.closest("button, a, .tool-meta, .tool-diff")) return;
+        // 输出框与 diff 正文是**用来读和选中的**：点它们不折叠。输出框里
+        // 文字下面的空白也在框内（read 的输出框有固定高度），同样不折叠。
+        if (target.closest("button, a, .tool-meta, .tool-diff, .tool-output")) return;
         toggle();
       }}
     >

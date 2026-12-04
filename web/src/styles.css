@@ -725,6 +725,20 @@ button {
   cursor: pointer;
 }
 
+/* 路径按钮只包住**文字**：此前 .tool-args 是 flex:1，按钮被拉满整行，
+   文字左对齐而命中区铺到右边 —— 点路径右侧的空白等于点路径（会打开文件）。
+   这里让它按内容宽度收缩（flex-shrink 仍在，长路径照旧省略号），
+   右侧空出来的地方属于头部 → 点它是折叠，不是打开文件。 */
+.tool-card-head .tool-file-link {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+/* 路径不再撑满，「对比 / 时长」仍要贴右边。 */
+.tool-card-head .tool-meta {
+  margin-left: auto;
+}
+
 .diff-line {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
