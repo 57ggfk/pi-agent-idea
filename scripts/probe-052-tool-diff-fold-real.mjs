@@ -69,7 +69,10 @@ async function click(x, y) {
   await sleep(700);
 }
 
-const FIND = "(() => {\n  const name = %NAME%;\n  const card = [...document.querySelectorAll('.tool-card')].find((c) => (c.querySelector('.tool-name')?.textContent ?? '').trim() === name);\n  window.__card = card ?? null;\n  return !!card;\n})()";
+// 报错的调用没有 diff 也没有 ±计数，不是这张探针量的卡：免费模型时不时把 edit
+// 的参数发成嵌套形状（pi 校验直接拒），第一张 edit 卡常常就是报错卡。跳过
+// .tool-error；若该工具的每次调用都报错，下面的等待会超时并把原因说出来。
+const FIND = "(() => {\n  const name = %NAME%;\n  const card = [...document.querySelectorAll('.tool-card:not(.tool-error)')].find((c) => (c.querySelector('.tool-name')?.textContent ?? '').trim() === name);\n  window.__card = card ?? null;\n  return !!card;\n})()";
 async function findCard(name) {
   return evaluate(FIND.replace("%NAME%", JSON.stringify(name)));
 }
@@ -94,6 +97,16 @@ if (!version || version.includes("mock")) {
 //     记得旧结果直接回答、不调工具 —— 新会话 + 唯一文件名才逼它真动手 ---
 const FILE = "probe-052-" + Date.now() + ".txt";
 await evaluate("(() => { const b = document.querySelector('[data-testid=\"new-session\"]'); if (b) b.click(); return !!b; })()");
+// 当前会话有内容时，这一下只会弹出「新建会话？」确认（007 US3）：不点「新建」，
+// 提示词就发不出去（发送键的点击落在遮罩上），探针会以「没出现 edit 卡」收场。
+for (let i = 0; i < 12; i++) {
+  const confirmed = await evaluate("(() => { const ok = document.querySelector('[data-testid=\"confirm-ok\"]'); if (!ok) return false; ok.click(); return true; })()");
+  if (confirmed) {
+    console.log("non-empty session: confirmed the New Session dialog");
+    break;
+  }
+  await sleep(250);
+}
 await sleep(3000);
 
 let found = await findCard("edit");
@@ -112,10 +125,33 @@ if (!found) {
   }
 }
 if (!found) {
-  console.error("PROBE-052 FAIL: 150s 内没有出现 edit 工具卡");
+  const errored = await evaluate("document.querySelectorAll('.tool-card.tool-error').length");
+  console.error(
+    "PROBE-052 FAIL: 150s 内没有出现 edit 工具卡" +
+      (errored ? "（有 " + errored + " 张报错的工具卡：模型发出的调用参数不合法，不是面板缺陷——换个模型或重跑）" : ""),
+  );
   process.exit(1);
 }
 console.log("✓ edit 工具卡出现");
+
+// --- 等 pi 跑完再量 ---
+// 流式还在往下长时列表跟着底部走，卡片「自己往上跑」是流造成的、不是展开造成的；
+// 不等跑完，「展开不跳底」必误报（2026-12-05 真机）。busy 才是流式状态——
+// running 只表示 pi 进程活着。
+for (let i = 0; i < 150; i++) {
+  const busy = await evaluate("document.querySelector('[data-testid=\"status-dot\"]')?.classList.contains('busy') ?? false");
+  if (!busy) break;
+  await sleep(1000);
+}
+await sleep(1500);
+await findCard("edit");
+// 跑完后最终回答可能把卡片顶出视口：看不见才把它滚进来，看得见就保持「贴着底部」
+// 的原状——那正是下面这条断言要验的最坏情况。
+const visible = await evaluate("(() => {\n  const c = window.__card;\n  if (!c) return false;\n  const r = c.getBoundingClientRect();\n  const l = document.querySelector('[data-testid=\"message-list\"]').getBoundingClientRect();\n  return r.top >= l.top && r.bottom <= l.bottom;\n})()");
+if (!visible) {
+  await evaluate("window.__card.scrollIntoView({ block: 'center' })");
+  await sleep(600);
+}
 
 // --- edit 折叠态 ---
 await sleep(1500);
