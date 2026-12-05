@@ -42,6 +42,10 @@ export type BridgeMethod =
   | "ide.repaint"
   | "ide.pickFiles"
   | "ide.openFile"
+  // 20261204-221808: 文件/目录链接右键菜单。
+  | "ide.revealPath"
+  | "ide.probePaths"
+  | "ide.pathCapabilities"
   | "ide.openSnippet"
   | "ide.showFileDiff"
   | "ide.openTerminal"
@@ -143,6 +147,36 @@ export interface Bridge {
   /** [timeoutMs] overrides the default deadline; 0 waits indefinitely. */
   request<T = unknown>(method: string, params?: unknown, timeoutMs?: number): Promise<T>;
   onEvent(listener: (name: BridgeEventName, data: unknown) => void): void;
+}
+
+// ---------------------------------------------------------------------------
+// 20261204-221808 文件/目录链接右键菜单。
+// 存在性与类型一律由后端判定（§7.3），前端不得凭后缀猜。
+// ---------------------------------------------------------------------------
+
+/** `ide.probePaths` 单条结果。`kind` 是唯一权威的「文件 / 目录 / 不存在」。 */
+export interface ProbeResult {
+  path: string;
+  exists: boolean;
+  kind: "file" | "dir" | "none";
+  absPath?: string;
+  reason?: string;
+}
+
+/** `ide.pathCapabilities` —— 两项能力**不等价**（Linux 常见能开目录、不能选中）。 */
+export interface PathCapabilities {
+  canRevealFile: boolean;
+  canOpenDirectory: boolean;
+  fileManagerName: string;
+}
+
+/** `ide.revealPath` 结果。`reason` 在 `ok=false` 时必有。 */
+export interface RevealResult {
+  ok: boolean;
+  absPath?: string;
+  /** `select` = 定位并选中文件；`open` = 打开目录。 */
+  mode?: "select" | "open";
+  reason?: string;
 }
 
 /** Send an rpc command through the bridge and unwrap the pi response. */

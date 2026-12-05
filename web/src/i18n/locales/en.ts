@@ -216,6 +216,22 @@ export const en = {
   "tool.images_other": "{{count}} images",
   "tool.error": "error",
   "tool.openInIde": "click to open in IDE",
+  // 20261204-221808: file / directory link context menu.
+  "linkMenu.reveal": "Show in file manager",
+  "linkMenu.openDir": "Open directory",
+  "linkMenu.openInIde": "Open in IDE",
+  "linkMenu.copyPath": "Copy path",
+  "linkMenu.noSelect": "cannot select the file",
+  "linkMenu.unsupported": "not supported on this system",
+  "linkMenu.copied": "Path copied",
+  "linkMenu.copyFailed": "Could not copy the path",
+  "linkMenu.failed.notFound": "That path no longer exists",
+  "linkMenu.failed.invalid": "That path is not valid",
+  "linkMenu.failed.noProjectRoot": "The project folder is unknown",
+  "linkMenu.failed.selectUnsupported": "This system cannot select a file in its file manager",
+  "linkMenu.failed.openUnsupported": "This system cannot open a directory",
+  "linkMenu.failed.remote": "Unavailable in a remote IDE session",
+  "linkMenu.failed.generic": "Could not open the file manager",
 
   // -- status bar -----------------------------------------------------------------
   "status.piExited": "pi exited: {{msg}}",

@@ -601,6 +601,12 @@ button {
   text-underline-offset: 2px;
 }
 
+/* 20261204-221808: 目录链接与右键菜单。目录链接沿用文件链接的样式，
+   语义差异由左键行为（打开目录）与右键菜单承担。 */
+.dir-link {
+  text-decoration-style: dashed;
+}
+
 .markdown code {
   background: var(--code-bg);
   border-radius: 3px;
@@ -1781,11 +1787,18 @@ button {
   font-size: 11px;
 }
 
-/* ToolCard: clickable file path + native-diff launcher */
+/* ToolCard: clickable file path + native-diff launcher.
+   20261204-221808（原生菜单改造）：这里从 `<button>` 换成了
+   `<a href="pi-path:…">`（CEF 的原生右键菜单只对有 href 的目标给出 `linkUrl`），
+   所以原来挂在按钮标签上的重置必须搬到这里——`<a>` 不需要
+   `background` / `border` 重置，但 `padding: 0` 与 `text-align: left` 仍要保留，
+   否则 `.tool-args` 的 ellipsis 会被 UA 的链接内边距推开。 */
 .tool-file-link {
   color: var(--accent);
   text-decoration: underline dotted;
   cursor: pointer;
+  padding: 0;
+  text-align: left;
 }
 
 .tool-file-link:hover {
@@ -2905,6 +2918,10 @@ button {
   box-shadow: 0 0 0 1px var(--accent-ring);
   padding: 0 3px;
   margin: 0 -3px;
+  /* 20261204-221808（原生菜单改造）：chip 从 `<span>` 换成
+     `<a href="pi-path:…">`，会继承 UA 的 `text-decoration: underline`——
+     药丸上多一条下划线是可见的回归，这里显式关掉。 */
+  text-decoration: none;
 }
 
 /* 044: folded paste chip — same pill geometry as .ref-token (byte-equal
@@ -6301,13 +6318,10 @@ button {
   text-align: left;
 }
 
-/* The file path in a tool card is a real button too. */
-button.tool-file-link {
-  background: none;
-  border: none;
-  padding: 0;
-  text-align: left;
-}
+/* The file path in a tool card used to be a real <button>; it is now an
+   <a href="pi-path:…"> (20261204-221808, native context menu), so the old
+   button-tag reset no longer applies — see `.tool-file-link` for the
+   link-shaped rules. */
 /* -- the composer's "+" menu (the unified add-content popover) ---------------
    The popover is measured against the tool window at runtime (see
    PlusMenu.tsx), so the CSS only describes the box and its rows — the

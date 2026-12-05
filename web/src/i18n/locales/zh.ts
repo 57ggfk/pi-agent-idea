@@ -217,6 +217,22 @@ export const zh: Dict = {
   "tool.images_other": "{{count}} 张图片",
   "tool.error": "错误",
   "tool.openInIde": "点击在 IDE 中打开",
+  // 20261204-221808: 文件 / 目录链接右键菜单。
+  "linkMenu.reveal": "在文件管理器中显示",
+  "linkMenu.openDir": "打开目录",
+  "linkMenu.openInIde": "在 IDE 中打开",
+  "linkMenu.copyPath": "复制路径",
+  "linkMenu.noSelect": "无法选中该文件",
+  "linkMenu.unsupported": "当前系统不支持",
+  "linkMenu.copied": "路径已复制",
+  "linkMenu.copyFailed": "无法复制路径",
+  "linkMenu.failed.notFound": "该路径已不存在",
+  "linkMenu.failed.invalid": "该路径不合法",
+  "linkMenu.failed.noProjectRoot": "未知的项目目录",
+  "linkMenu.failed.selectUnsupported": "当前系统无法在文件管理器中选中文件",
+  "linkMenu.failed.openUnsupported": "当前系统无法打开目录",
+  "linkMenu.failed.remote": "远程 IDE 会话中不可用",
+  "linkMenu.failed.generic": "无法打开文件管理器",
 
   // -- status bar -----------------------------------------------------------------
   "status.piExited": "pi 已退出：{{msg}}",

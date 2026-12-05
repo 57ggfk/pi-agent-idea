@@ -5,6 +5,7 @@ import { useT } from "../i18n/useT";
 import Icon from "./Icon";
 import { defaultDiffFolded, shouldShowOutput, toolDiffFor, type ToolDiff } from "../lib/toolDiff";
 import { markLocalLayoutChange } from "../lib/localLayout";
+import { piPathHref } from "../lib/linkPaths";
 
 function argSummary(argsJson: string, toolName: string): string {
   try {
@@ -107,9 +108,6 @@ export default function ToolCard({
 }) {
   // 折叠是整张卡片的统一状态：diff 与输出块一起展开/收起（B 档）。
   const [expandedOverride, setExpandedOverride] = useState<boolean | undefined>(undefined);
-  // The IDE refused the path: show it, like the code-block buttons do. A
-  // link that opens nothing must not look like a link that worked.
-  const [openFailed, setOpenFailed] = useState(false);
   const { t } = useT();
   const running = !block.done && block.result !== undefined;
   const isError = block.result?.isError ?? false;
@@ -186,22 +184,22 @@ export default function ToolCard({
           // keyboard, and the file path is the one thing in a tool card worth
           // opening. The card head toggles the folded state, hence
           // stopPropagation — the same rule the Diff button follows.
-          <button
-            type="button"
+          <a
             className="tool-args tool-file-link"
             data-testid="tool-file-link"
+            href={piPathHref(filePath)}
             title={block.argsJson + " · " + t("tool.openInIde")}
             onClick={(e) => {
               e.stopPropagation();
-              void usePiStore.getState().openFile(filePath, 1).then((ok) => {
-                if (ok) return;
-                setOpenFailed(true);
-                setTimeout(() => setOpenFailed(false), 1200);
-              });
+              // `pi-path:` 不可导航：拦掉默认行为，交给 IDE。
+              e.preventDefault();
+              // 20261204-221808 用户口径：能用 IDE 打开才触发；IDE 拒绝就
+              // **不要触发**——不闪 ✗，点击不留任何痕迹（右键菜单仍可用）。
+              void usePiStore.getState().openFile(filePath, 1);
             }}
           >
-            {openFailed ? "✗" : argSummary(block.argsJson, block.toolName)}
-          </button>
+            {argSummary(block.argsJson, block.toolName)}
+          </a>
         ) : (
           <span className="tool-args" title={block.argsJson}>
             {argSummary(block.argsJson, block.toolName)}

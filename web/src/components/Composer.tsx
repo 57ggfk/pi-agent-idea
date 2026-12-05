@@ -39,6 +39,7 @@ import {
 } from "../lib/plusMenu";
 import { tip } from "./Tooltip";
 import Icon from "./Icon";
+import { piPathHref } from "../lib/linkPaths";
 
 /**
  * Which of the composer's menus owns the screen.
@@ -370,11 +371,14 @@ export default function Composer() {
         start: tok.start,
         end: tok.end,
         render: (key) => (
-          <span
+          <a
             key={key}
             className="ref-token"
             data-testid="ref-token"
             data-path={tok.path}
+            // 20261204-221808（原生菜单改造）：`href` 让 CEF 的原生右键菜单
+            // 拿得到路径（`CefContextMenuParams.linkUrl`）。`pi-path:` 不可导航。
+            href={piPathHref(tok.path)}
             // The pill paints over the textarea's own text, so its content is
             // byte-identical to the token — a shorter label would shift the
             // mirror's line breaks. The full path therefore lives in the
@@ -389,9 +393,13 @@ export default function Composer() {
                 ta.setSelectionRange(tok.start, tok.end);
               }
             }}
+            onClick={(e) => {
+              // `pi-path:` 不可导航：拦掉默认行为（选区已由 onMouseDown 处理）。
+              e.preventDefault();
+            }}
           >
             {`@${tok.path}`}
-          </span>
+          </a>
         ),
       });
     }

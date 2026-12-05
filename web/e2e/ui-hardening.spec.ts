@@ -106,7 +106,7 @@ test("the queue-mode menu is reachable with the keyboard", async ({ page }) => {
   await expect(page.getByTestId("send-btn")).toHaveAttribute("title", /Follow-up/);
 });
 
-test("the tool card file path is a real button", async ({ page }) => {
+test("the tool card file path is keyboard reachable and never navigates", async ({ page }) => {
   await page.getByTestId("composer-input").fill("edit something");
   await page.getByTestId("send-btn").click();
   const editCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) });
@@ -115,24 +115,29 @@ test("the tool card file path is a real button", async ({ page }) => {
   const fileLink = editCard.locator(".tool-file-link");
   await expect(fileLink).toBeVisible();
   await expect(fileLink).toContainText("src/main.tsx");
-  await expect(fileLink).toHaveJSProperty("tagName", "BUTTON");
-  await expect(fileLink).toHaveAttribute("type", "button");
+  // 20261204-221808（原生菜单改造）：从 `<button>` 换成 `<a href="pi-path:…">`——
+  // CEF 的原生右键菜单只对有 href 的目标给出 `linkUrl`，没有 href 就拿不到路径。
+  // 键盘可达性不能因此退化：`<a href>` 本身可 Tab 聚焦、Enter 触发。
+  await expect(fileLink).toHaveJSProperty("tagName", "A");
+  await expect(fileLink).toHaveAttribute("href", /^pi-path:/);
+  // `pi-path:` 不可导航：没有真实 URL，就不会被当成外链打开。
+  await expect(fileLink).not.toHaveAttribute("target", "_blank");
 });
 
-test("a file link the IDE refuses says so instead of doing nothing", async ({ page }) => {
+test("a file link the IDE refuses does nothing at all", async ({ page }) => {
   await page.goto("/?openFile=fail");
   await page.getByTestId("composer-input").fill("edit something");
   await page.getByTestId("send-btn").click();
   const editCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) });
   await expect(editCard).toBeVisible({ timeout: 30_000 });
 
-  // The IDE refused the path: the button has to say so, or the click looks
-  // like it worked (the store used to swallow the failure).
+  // 20261204-221808 用户口径：能用 IDE 打开才触发；IDE 拒绝就**不要触发**——
+  // 点击不留任何痕迹（不闪 ✗，路径文字原样）。右键菜单仍然可用。
   const fileLink = editCard.locator(".tool-file-link");
+  const before = await fileLink.textContent();
   await fileLink.click();
-  await expect(fileLink).toHaveText("✗");
-  // …and it recovers: the path is back.
-  await expect(fileLink).toContainText("src/main.tsx", { timeout: 3000 });
+  expect(await fileLink.textContent()).toBe(before);
+  await expect(fileLink).toContainText("src/main.tsx");
 });
 
 test("the transcript can be focused so the keyboard can scroll it", async ({ page }) => {
