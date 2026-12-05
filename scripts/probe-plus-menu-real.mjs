@@ -93,7 +93,7 @@ console.log("  panel:", await ev(`JSON.stringify((() => {
 })())`));
 const list = JSON.parse(kinds);
 check("the menu lists the actions and the commands",
-  list.some((k) => k.startsWith("image")) &&
+  list.some((k) => k.startsWith("attach")) &&
   list.some((k) => k.startsWith("file-ref")) &&
   list.some((k) => k.startsWith("command")),
   list.length + " entries");

@@ -199,9 +199,15 @@ if (!typed) {
 // This is FR-011's core: pi-subagents announces background work through
 // setWidget(widgetKey:"subagent-async") snapshots, and the panel renders one
 // row per job (name, four-state badge, step progress, chain flow).
+// pi 1.7.0 起，自然语言的 "background subagent" 会被路由到 acp_delegate——
+// 那条通道不发 setWidget 帧，面板 jobs 恒 0（2026-12-03 真机复盘）。必须点名
+// pi-subagents 的 subagent 工具并显式授权委派（直接执行是默认，任务复杂度
+// 不授予委派权），否则探针会误报面板缺陷。
 const JOB_PROMPT =
-  "Start a background subagent (async: true) that writes notes/subagent-check.txt " +
-  "containing the text subagent ran. Report the run id as soon as it is started.";
+  "This request authorizes delegation to pi-subagents. Call the subagent tool exactly once with " +
+  "{ agent: \"worker\", async: true, task: \"Create the file notes/subagent-check.txt in " +
+  "the project root containing exactly: subagent ran\" }. " +
+  "Report the run id when started. Do not use acp_delegate.";
 await ensurePanelClosed();
 const jobTyped = await evaluate(`(() => {
   const el = document.querySelector('[data-testid="composer-input"]');
@@ -237,7 +243,8 @@ if (jobTyped) {
       "后台任务",
       "真实后台作业启动了，但面板没有出现作业行——setWidget(subagent-async) 的带作业快照没有落到面板",
       "high",
-      "查 store 的 noteSubagentAsyncWidget 解析与 250ms 节流",
+      "先看下方 widget frames 统计：为 0 说明 pi 没走 subagent 工具（被路由到 acp_delegate，探针提示词问题）；" +
+        "非 0 才查 store 的 noteSubagentAsyncWidget 解析与 250ms 节流",
     );
   }
 }
@@ -267,4 +274,11 @@ console.log("\n=== findings ===");
 for (const f of findings) console.log(`[${f.severity}] ${f.where}: ${f.what}${f.fix ? " → " + f.fix : ""}`);
 writeFileSync(join(SHOT_DIR, "findings-real.json"), JSON.stringify(findings, null, 2));
 console.log(`\n${findings.length} findings`);
+
+// 不显式退出的话，CDP WebSocket 让 node 挂着不退（2026-12-03 踩过：
+// findings 早已写盘，外层 bash 却一直等不到返回）。
+const failed = findings.some((f) => f.severity === "high");
+console.log(failed ? "PROBE-038 FAIL" : "PROBE-038 PASS");
+ws.close();
+process.exit(failed ? 1 : 0);
 
