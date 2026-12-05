@@ -39,6 +39,7 @@ import {
 } from "../lib/plusMenu";
 import { tip } from "./Tooltip";
 import Icon from "./Icon";
+import { useLinkContextMenu } from "./useLinkContextMenu";
 
 /**
  * Which of the composer's menus owns the screen.
@@ -258,6 +259,8 @@ export default function Composer() {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
+  // 20261204-221808 T8d：@路径 chip 上的右键菜单。
+  const linkMenu = useLinkContextMenu();
   // 025 FR-003/004: the injection measured before the layout existed (hidden
   // tool window, tab not yet painted) and clamped to the 34px floor. Holds the
   // pendingPrompt id of the most recent suspect injection; the `.app`
@@ -388,6 +391,14 @@ export default function Composer() {
                 ta.focus();
                 ta.setSelectionRange(tok.start, tok.end);
               }
+            }}
+            onContextMenu={(e) => {
+              // 20261204-221808 T8d：chip 上的右键出菜单；输入框其它位置的
+              // 右键（选中 / 粘贴）行为不变——这里只在 chip 上接管。
+              // chip 的路径来自 IDE，是权威路径（可含空格 / 无分隔符），所以
+              // 跳过正文分类器，只走探测。
+              e.stopPropagation();
+              void linkMenu.open(e, tok.path, true);
             }}
           >
             {`@${tok.path}`}
@@ -1705,6 +1716,7 @@ export default function Composer() {
           <div className="composer-mirror" data-testid="composer-mirror" aria-hidden="true" ref={mirrorRef}>
             {mirrorContent}
           </div>
+          {linkMenu.node}
           {/* 044 FR-004 + #2b: the collapse affordance — lives while the paste
               is expanded; folding captures the edited current text. */}
           {expandedPaste ? (

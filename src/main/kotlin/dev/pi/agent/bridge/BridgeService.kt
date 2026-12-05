@@ -150,6 +150,10 @@ class BridgeService(private val project: Project) : Disposable {
                 "ide.repaint" -> repaintBrowser()
                 "ui.reload" -> uiReloaded(params)
                 "ide.openFile" -> openFileInEditor(params)
+                // 20261204-221808: 文件/目录链接右键菜单。
+                "ide.revealPath" -> revealPath(params)
+                "ide.probePaths" -> probePaths(params)
+                "ide.pathCapabilities" -> pathCapabilities()
                 // 041 FR-002: open a code-block snippet in a read-only, in-memory editor.
                 "ide.openSnippet" -> openSnippetInEditor(params)
                 "ide.showFileDiff" -> showFileDiff(params)
@@ -1649,6 +1653,85 @@ class BridgeService(private val project: Project) : Disposable {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // 20261204-221808 文件/目录链接右键菜单：归一化 + 探测 + 系统定位。
+    // 存在性与类型一律由这里（真实文件系统）判定，前端不得凭后缀猜（§7.3）。
+    // -----------------------------------------------------------------------
+
+    private fun osKind(): OsKind = when {
+        com.intellij.openapi.util.SystemInfo.isWindows -> OsKind.WINDOWS
+        com.intellij.openapi.util.SystemInfo.isMac -> OsKind.MAC
+        else -> OsKind.LINUX
+    }
+
+    private fun normalizePath(raw: String): Normalized {
+        val os = osKind()
+        return PathNormalizer.normalize(
+            raw = raw,
+            root = project.basePath,
+            os = os,
+            exists = { runCatching { java.nio.file.Files.exists(java.nio.file.Path.of(it)) }.getOrDefault(false) },
+            isDirectory = { runCatching { java.nio.file.Files.isDirectory(java.nio.file.Path.of(it)) }.getOrDefault(false) },
+        )
+    }
+
+    /** `ide.probePaths` — 批量归一化 + 存在性 + 类型（目录链接识别的唯一权威来源）。 */
+    private fun probePaths(params: JsonObject): JsonObject {
+        val inputs = params["paths"] as? JsonArray ?: JsonArray(emptyList())
+        val results = inputs.mapNotNull { (it as? JsonPrimitive)?.content }
+            .distinct()
+            .take(MAX_PROBE_PATHS)
+            .map { raw ->
+                val n = normalizePath(raw)
+                buildJsonObject {
+                    put("path", raw)
+                    put("exists", n.kind != Kind.NONE)
+                    put("kind", when (n.kind) {
+                        Kind.FILE -> "file"
+                        Kind.DIR -> "dir"
+                        Kind.NONE -> "none"
+                    })
+                    n.absPath?.let { put("absPath", it) }
+                    n.reason?.let { put("reason", it.name.lowercase().replace('_', '-')) }
+                }
+            }
+        return buildJsonObject { put("results", buildJsonArray { results.forEach { add(it) } }) }
+    }
+
+    /** `ide.pathCapabilities` — 两项能力分开报，前端据此显式降级（FR-8b）。 */
+    private fun pathCapabilities(): JsonObject {
+        val caps = PathReveal.capabilities(IdePlatform)
+        return buildJsonObject {
+            put("canRevealFile", caps.canRevealFile)
+            put("canOpenDirectory", caps.canOpenDirectory)
+            put("fileManagerName", caps.fileManagerName)
+        }
+    }
+
+    /** `ide.revealPath` — 同步前置校验 + 交给系统文件管理器。平台动作只当「已发起」。 */
+    private fun revealPath(params: JsonObject): JsonObject {
+        val path = (params["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("ide.revealPath requires path")
+        val kind = when ((params["kind"] as? JsonPrimitive)?.content) {
+            "dir" -> Kind.DIR
+            else -> Kind.FILE
+        }
+        val normalized = normalizePath(path)
+        val result = PathReveal.reveal(
+            raw = path,
+            kind = kind,
+            normalized = normalized,
+            platform = IdePlatform,
+            remote = PathReveal.isRemotePath(normalized.absPath ?: path),
+        )
+        return buildJsonObject {
+            put("ok", result.ok)
+            result.absPath?.let { put("absPath", it) }
+            result.mode?.let { put("mode", it) }
+            result.reason?.let { put("reason", it) }
+        }
+    }
+
     /** Deletes a tool-window instance's temp paste files (FR-013); failures are logged, never thrown. */
     private fun cleanupPasteTempFiles(instanceId: Int) {
         val files = pasteTempFiles.remove(instanceId) ?: return
@@ -1693,6 +1776,8 @@ class BridgeService(private val project: Project) : Disposable {
         private const val MAX_TRACKED_TOOL_CALLS = 64
         private const val MAX_BASELINES = 50
         private const val MAX_BASELINE_BYTES = 2L * 1024 * 1024
+        /** 20261204-221808 FR-8d: 单批探测上限，避免长会话里 RPC 风暴。 */
+        private const val MAX_PROBE_PATHS = 64
         private val EXCLUDED_PATHS = listOf(
             "/node_modules/", "/build/", "/target/", "/dist/", "/out/",
             "/.git/", "/.idea/", "/.gradle/", "/vendor/",

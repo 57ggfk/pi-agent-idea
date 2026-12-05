@@ -9,6 +9,8 @@ import { i18n } from "../i18n";
 import { copyText } from "../lib/clipboard";
 import { rasterizeElement } from "../lib/copyAsImage";
 import { parseDiffHeaderPath } from "../lib/diffPaths";
+import { classifyLink, inlineCodePath, stripLineSuffix } from "../lib/linkPaths";
+import { useLinkContextMenu } from "./useLinkContextMenu";
 import { parseDelimited, type DelimitedTable } from "../lib/dsvTable";
 import { normalizeFootnoteDefs } from "../lib/footnotePreprocess";
 import { markedKatexExtended } from "../lib/katexInline";
@@ -68,23 +70,77 @@ function registerPurifyHooks() {
   });
 }
 
-// Backticked tokens: any path-looking token with an extension (`src/App.tsx`,
-// `README.md:12`, plus Windows/tilde forms `C:\src\App.tsx:12`, `~/notes/a.md`).
-const INLINE_FILE_RE = /^((?:[A-Za-z]:[\\/])?(?:~[\\/])?[A-Za-z0-9._\-\\/]+\.[A-Za-z0-9]{1,10})(?::(\d{1,6}))?$/;
+// Backticked tokens go through `inlineCodePath`（`lib/linkPaths.ts`）——它用
+// `^...$` 锚定 + 必须带扩展名，**不要求分隔符**（`hello.py` 是合法 token），
+// 同时排除互联网路径。判定口径与测试都在那里，这里不再重复一份正则。
 // Plain text runs: require at least one "/" (or a drive/tilde prefix) so prose
 // like "e.g." or "3.14" is never linkified. Group 2 is the path, group 3 the
 // optional :line suffix.
 const TEXT_FILE_RE =
   /(^|[\s(])((?:(?:[A-Za-z]:[\\/]|~[\\/])(?:[A-Za-z0-9._\-]+[\\/])*|(?:[A-Za-z0-9._\-]+[\\/])+)[A-Za-z0-9._\-]+\.[A-Za-z0-9]{1,10})(?::(\d{1,6}))?/g;
 
-function isLinkablePath(path: string): boolean {
-  return path.length > 0 && !path.includes(" ") && !/^https?:/i.test(path);
-}
-
 function markFileLink(el: HTMLElement, path: string, line?: string) {
   el.classList.add("file-link");
   el.dataset.path = path;
   if (line) el.dataset.line = line;
+}
+
+/**
+ * 20261204-221808 FR-6：目录**候选**（无扩展名、含分隔符）。
+ *
+ * 这里只圈候选，**不加链接样式**——是否真的是目录由 `ide.probePaths` 判定，
+ * 只有 `kind=dir` 才回填成链接（§7.3：前端不得凭后缀猜）。
+ */
+const DIR_CANDIDATE_RE =
+  /(^|[\s(])((?:[A-Za-z]:[\\/]|~[\\/]|[\\/])?(?:[A-Za-z0-9._\-]+[\\/])+[A-Za-z0-9._\-]*\/?)(?=[\s),.:;]|$)/g;
+
+/**
+ * 圈出目录候选并**异步回填**。探测未返回前不加链接样式，所以不会出现
+ * 「先闪一下链接再消失」或假链接。
+ */
+function collectDirCandidates(root: ParentNode): HTMLElement[] {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = (node as Text).parentElement;
+      if (!parent || parent.closest("pre, a, code, .file-link")) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  const nodes: Text[] = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n as Text);
+
+  const spans: HTMLElement[] = [];
+  for (const node of nodes) {
+    const text = node.textContent ?? "";
+    DIR_CANDIDATE_RE.lastIndex = 0;
+    if (!DIR_CANDIDATE_RE.test(text)) continue;
+    DIR_CANDIDATE_RE.lastIndex = 0;
+
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = DIR_CANDIDATE_RE.exec(text)) !== null) {
+      const [, sep, path] = m;
+      const start = m.index + sep.length;
+      if (start > last) frag.appendChild(document.createTextNode(text.slice(last, start)));
+      const candidate = stripLineSuffix(path);
+      // 已经是文件链接的（带扩展名）交给既有通道，不重复处理。
+      if (classifyLink(candidate) === "fs-path" && !/\.[A-Za-z0-9]{1,10}$/.test(candidate)) {
+        const span = document.createElement("span");
+        span.dataset.dirCandidate = candidate;
+        span.textContent = path;
+        frag.appendChild(span);
+        spans.push(span);
+        last = start + path.length;
+      } else {
+        frag.appendChild(document.createTextNode(text.slice(start, start + path.length)));
+        last = start + path.length;
+      }
+    }
+    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    if (spans.length > 0) node.parentElement?.replaceChild(frag, node);
+  }
+  return spans;
 }
 
 /** Wraps path[:line] matches in plain text nodes with clickable spans. */
@@ -1204,6 +1260,8 @@ export default function Markdown({ text }: { text: string }) {
   const copiedUntil = useRef<Map<number, number>>(new Map());
   const openFile = usePiStore((s) => s.openFile);
   const openSnippet = usePiStore((s) => s.openSnippet);
+  const probePaths = usePiStore((s) => s.probePaths);
+  const linkMenu = useLinkContextMenu();
   // The panel theme drives the mermaid palette (2026-11-20): a diagram must
   // follow the bubble it is drawn in, not stay light in a dark IDE.
   const theme = usePiStore((s) => s.theme);
@@ -1224,14 +1282,36 @@ export default function Markdown({ text }: { text: string }) {
     });
     addCopyButtons(root, copiedUntil.current, openSnippet, theme);
     // Inline code tokens (`path.ts:12`) become clickable file links.
+    // 20261204-221808 T12c：反引号 token 已由 `INLINE_FILE_RE` 严格锚定，不再叠加
+    // 要求分隔符的 `classifyLink`——否则 `hello.py` 这类项目根下的单文件名会被
+    // 挡掉（真机验收发现，后端探测其实完全正确）。
     root.querySelectorAll("code").forEach((el) => {
       if (el.closest("pre") || el.classList.contains("file-link")) return;
-      const m = INLINE_FILE_RE.exec(el.textContent ?? "");
-      if (!m || !isLinkablePath(m[1])) return;
-      markFileLink(el, m[1], m[2]);
+      const hit = inlineCodePath(el.textContent ?? "");
+      if (!hit) return;
+      markFileLink(el, hit.path, hit.line);
     });
     // Plain-text path references outside code blocks too.
     linkifyTextNodes(root);
+    // 20261204-221808 FR-6：目录候选 → 探测 → 只把真实目录回填成链接。
+    // 探测未返回前不加链接样式（避免假链接与闪烁）。
+    const candidates = collectDirCandidates(root);
+    if (candidates.length > 0) {
+      const paths = candidates.map((el) => el.dataset.dirCandidate ?? "");
+      void probePaths(paths).then((results) => {
+        const byPath = new Map(results.map((r) => [r.path, r]));
+        for (const el of candidates) {
+          // React 重挂载 / 流式重渲染后节点可能已不在文档里，忽略即可。
+          if (!el.isConnected) continue;
+          const probe = byPath.get(el.dataset.dirCandidate ?? "");
+          if (probe?.kind !== "dir") continue;
+          el.classList.add("file-link", "dir-link");
+          el.dataset.path = el.dataset.dirCandidate ?? "";
+          el.dataset.kind = "dir";
+          delete el.dataset.dirCandidate;
+        }
+      });
+    }
     // 041 #9: ```diff block headers link their file path to ide.openFile.
     root.querySelectorAll("pre code.language-diff").forEach((el) => {
       linkifyDiffHeaders(el as HTMLElement);
@@ -1250,7 +1330,7 @@ export default function Markdown({ text }: { text: string }) {
       const mode = readViewMode(blockStateKey(lang, idx, code.textContent ?? ""));
       void applyBlockViewMode(code, theme, mode, idx);
     });
-  }, [html, openSnippet, theme]);
+  }, [html, openSnippet, theme, probePaths]);
 
   // One delegated handler covers links rendered via dangerouslySetInnerHTML.
   const onContainerClick = (e: MouseEvent<HTMLDivElement>) => {
@@ -1260,19 +1340,41 @@ export default function Markdown({ text }: { text: string }) {
     const path = link.dataset.path;
     if (!path) return;
     e.preventDefault();
-    void openFile(path, Number(link.dataset.line ?? "0")).then((ok) => {
-      if (ok) return;
-      // Same ✗ flash as the code-block buttons: a link that opens nothing
-      // must not look like a link that worked.
-      const original = link.textContent ?? "";
-      link.textContent = "✗";
-      setTimeout(() => {
-        link.textContent = original;
-      }, 1200);
-    });
+    // 20261204-221808 用户口径：页面上直接点击，**能用 IDE 打开才触发**；
+    // 不能用 IDE 打开就**不要触发**——不打开系统目录、不闪 ✗、不留任何痕迹。
+    // 目录不能在编辑器里打开，所以目录链接的左键什么都不做（右键菜单仍在）。
+    if (link.dataset.kind === "dir") return;
+    // 文件链接：IDE 拒绝（不存在 / 远程 / 无项目根）时同样不触发任何反馈。
+    void openFile(path, Number(link.dataset.line ?? "0"));
+  };
+
+  /**
+   * 20261204-221808：链接上的右键。**非链接处不拦截**（FR-11）——只有真的
+   * 接管了才 `preventDefault`，否则 CEF 默认菜单照旧。
+   */
+  const onContainerContextMenu = (e: MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    const link = target.closest(".file-link");
+    if (!(link instanceof HTMLElement)) return;
+    const path = link.dataset.path;
+    if (!path) return;
+    // trusted：`.file-link` / `.dir-link` 只在 `ide.probePaths` 确认磁盘存在后
+    // 才被加上（见上方目录候选回填），所以这里的路径已是权威路径——不能再按
+    // 正文自动识别的规则分类，否则 `hello.py` 这类无分隔符的单文件名会被挡掉
+    // （真机验收 2026-12-05 发现的缺陷）。
+    void linkMenu.open(e, path, true);
   };
 
   return (
-    <div className="markdown" ref={ref} onClick={onContainerClick} dangerouslySetInnerHTML={{ __html: html }} />
+    <>
+      <div
+        className="markdown"
+        ref={ref}
+        onClick={onContainerClick}
+        onContextMenu={onContainerContextMenu}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      {linkMenu.node}
+    </>
   );
 }

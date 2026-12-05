@@ -601,6 +601,65 @@ button {
   text-underline-offset: 2px;
 }
 
+/* 20261204-221808: 目录链接与右键菜单。目录链接沿用文件链接的样式，
+   语义差异由左键行为（打开目录）与右键菜单承担。 */
+.dir-link {
+  text-decoration-style: dashed;
+}
+
+/* The menu is a popover like every other one in the app (.plus-menu /
+   .model-popover / .options-popover): same surface, border, radius and
+   shadow tokens, so a dark IDE never shows a differently-coloured board.
+   z-index 57 matches the tooltip — above the transient popovers (55/56),
+   under the confirm scrim (58), so a dialog is never covered by a menu. */
+.link-context-menu {
+  position: fixed;
+  z-index: 57;
+  min-width: 180px;
+  max-width: 260px;
+  padding: var(--sp-1);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.link-context-menu-item {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-base);
+  text-align: left;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.link-context-menu-item:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.link-context-menu-item:disabled {
+  cursor: default;
+  color: var(--text-tertiary);
+}
+
+.link-context-menu-error {
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-xs);
+  color: var(--error);
+  border-top: 1px solid var(--border);
+  white-space: normal;
+}
+
 .markdown code {
   background: var(--code-bg);
   border-radius: 3px;

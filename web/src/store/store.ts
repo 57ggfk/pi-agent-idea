@@ -1,5 +1,12 @@
 import { create } from "zustand";
-import type { AppTheme, Bridge, ThemePreference } from "../bridge/types";
+import type {
+  AppTheme,
+  Bridge,
+  PathCapabilities,
+  ProbeResult,
+  RevealResult,
+  ThemePreference,
+} from "../bridge/types";
 import { rpc } from "../bridge/types";
 import { getBridge } from "../bridge";
 import { displaySkillText, parseSkillBlock } from "../lib/skillDisplay";
@@ -891,6 +898,16 @@ interface PiStore {
   /** Sends the edited text, branching the old version off first (FR-009). */
   sendEdited(text: string): Promise<void>;
   openFile(path: string, line: number): Promise<boolean>;
+  /**
+   * 20261204-221808: batch existence + type probe. Existence and type are
+   * decided by the backend (spec §7.3) — the frontend never guesses from a
+   * suffix. Deduped, capped at 64, and a failure degrades to `none`.
+   */
+  probePaths(paths: string[]): Promise<ProbeResult[]>;
+  /** 20261204-221808: the two abilities are NOT equivalent (Linux: open yes, select no). */
+  pathCapabilities(): Promise<PathCapabilities>;
+  /** 20261204-221808: reveal a file / open a directory; failures are returned, never swallowed. */
+  revealPath(path: string, kind: "file" | "dir"): Promise<RevealResult>;
   /** Resolves whether the diff actually opened (D5's openOutput needs the outcome to fall back). */
   showFileDiff(path: string): Promise<boolean>;
   /**
@@ -914,6 +931,8 @@ export const usePiStore = create<PiStore>((set, get) => {
   let bridge: Bridge | null = null;
   let initStarted = false;
   let promptSeq = 0;
+  /** 20261204-221808: platform abilities never change mid-session, so one query is enough. */
+  let capabilitiesCache: PathCapabilities | null = null;
   /** Sequence guard for sessions.search responses (US3 race rule). */
   let sessionSearchSeq = 0;
 
@@ -3316,6 +3335,55 @@ export const usePiStore = create<PiStore>((set, get) => {
         return res?.ok !== false;
       } catch {
         return false;
+      }
+    },
+
+    /**
+     * 20261204-221808: batch probe. Dedupe + cap (FR-8d), and a transport
+     * failure degrades every entry to `none` — never a guess (spec §7.3).
+     */
+    async probePaths(paths: string[]): Promise<ProbeResult[]> {
+      const unique = Array.from(new Set(paths)).slice(0, 64);
+      if (!bridge || unique.length === 0) {
+        return unique.map((path) => ({ path, exists: false, kind: "none" as const }));
+      }
+      try {
+        const res = await bridge.request<{ results?: ProbeResult[] }>("ide.probePaths", {
+          paths: unique,
+        });
+        const byPath = new Map((res?.results ?? []).map((r) => [r.path, r]));
+        return unique.map(
+          (path) => byPath.get(path) ?? { path, exists: false, kind: "none" as const },
+        );
+      } catch {
+        return unique.map((path) => ({ path, exists: false, kind: "none" as const }));
+      }
+    },
+
+    /** 20261204-221808: cached — the platform's abilities do not change mid-session. */
+    async pathCapabilities(): Promise<PathCapabilities> {
+      if (capabilitiesCache) return capabilitiesCache;
+      const fallback: PathCapabilities = {
+        canRevealFile: false,
+        canOpenDirectory: false,
+        fileManagerName: "",
+      };
+      if (!bridge) return fallback;
+      try {
+        capabilitiesCache = await bridge.request<PathCapabilities>("ide.pathCapabilities");
+        return capabilitiesCache;
+      } catch {
+        return fallback;
+      }
+    },
+
+    /** 20261204-221808: failures are returned so the menu can show them (FR-7). */
+    async revealPath(path: string, kind: "file" | "dir"): Promise<RevealResult> {
+      if (!bridge) return { ok: false, reason: "no-bridge" };
+      try {
+        return await bridge.request<RevealResult>("ide.revealPath", { path, kind });
+      } catch (e) {
+        return { ok: false, reason: (e as Error).message || "bridge-failed" };
       }
     },
 

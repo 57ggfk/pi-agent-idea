@@ -5,6 +5,7 @@ import { useT } from "../i18n/useT";
 import Icon from "./Icon";
 import { defaultDiffFolded, shouldShowOutput, toolDiffFor, type ToolDiff } from "../lib/toolDiff";
 import { markLocalLayoutChange } from "../lib/localLayout";
+import { useLinkContextMenu } from "./useLinkContextMenu";
 
 function argSummary(argsJson: string, toolName: string): string {
   try {
@@ -107,9 +108,6 @@ export default function ToolCard({
 }) {
   // 折叠是整张卡片的统一状态：diff 与输出块一起展开/收起（B 档）。
   const [expandedOverride, setExpandedOverride] = useState<boolean | undefined>(undefined);
-  // The IDE refused the path: show it, like the code-block buttons do. A
-  // link that opens nothing must not look like a link that worked.
-  const [openFailed, setOpenFailed] = useState(false);
   const { t } = useT();
   const running = !block.done && block.result !== undefined;
   const isError = block.result?.isError ?? false;
@@ -144,6 +142,9 @@ export default function ToolCard({
     setExpandedOverride(next);
     writeExpanded(stateKey, next);
   };
+
+  // 20261204-221808 T8c：路径按钮上的右键菜单。菜单本身不触发卡片折叠。
+  const linkMenu = useLinkContextMenu();
 
   return (
     <div
@@ -193,14 +194,18 @@ export default function ToolCard({
             title={block.argsJson + " · " + t("tool.openInIde")}
             onClick={(e) => {
               e.stopPropagation();
-              void usePiStore.getState().openFile(filePath, 1).then((ok) => {
-                if (ok) return;
-                setOpenFailed(true);
-                setTimeout(() => setOpenFailed(false), 1200);
-              });
+              // 20261204-221808 用户口径：能用 IDE 打开才触发；IDE 拒绝就
+              // **不要触发**——不闪 ✗，点击不留任何痕迹（右键菜单仍可用）。
+              void usePiStore.getState().openFile(filePath, 1);
+            }}
+            onContextMenu={(e) => {
+              // 20261204-221808 T8c：右键出菜单，且**不得**触发卡片折叠。
+              // 路径来自工具参数，是权威路径（可含空格），跳过正文分类器。
+              e.stopPropagation();
+              void linkMenu.open(e, filePath, true);
             }}
           >
-            {openFailed ? "✗" : argSummary(block.argsJson, block.toolName)}
+            {argSummary(block.argsJson, block.toolName)}
           </button>
         ) : (
           <span className="tool-args" title={block.argsJson}>
@@ -236,6 +241,7 @@ export default function ToolCard({
       {expanded && showOutput ? (
         <pre className="tool-output">{shownOutput || t("tool.noOutput")}</pre>
       ) : null}
+      {linkMenu.node}
     </div>
   );
 }

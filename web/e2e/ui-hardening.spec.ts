@@ -119,20 +119,20 @@ test("the tool card file path is a real button", async ({ page }) => {
   await expect(fileLink).toHaveAttribute("type", "button");
 });
 
-test("a file link the IDE refuses says so instead of doing nothing", async ({ page }) => {
+test("a file link the IDE refuses does nothing at all", async ({ page }) => {
   await page.goto("/?openFile=fail");
   await page.getByTestId("composer-input").fill("edit something");
   await page.getByTestId("send-btn").click();
   const editCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) });
   await expect(editCard).toBeVisible({ timeout: 30_000 });
 
-  // The IDE refused the path: the button has to say so, or the click looks
-  // like it worked (the store used to swallow the failure).
+  // 20261204-221808 用户口径：能用 IDE 打开才触发；IDE 拒绝就**不要触发**——
+  // 点击不留任何痕迹（不闪 ✗，路径文字原样）。右键菜单仍然可用。
   const fileLink = editCard.locator(".tool-file-link");
+  const before = await fileLink.textContent();
   await fileLink.click();
-  await expect(fileLink).toHaveText("✗");
-  // …and it recovers: the path is back.
-  await expect(fileLink).toContainText("src/main.tsx", { timeout: 3000 });
+  expect(await fileLink.textContent()).toBe(before);
+  await expect(fileLink).toContainText("src/main.tsx");
 });
 
 test("the transcript can be focused so the keyboard can scroll it", async ({ page }) => {

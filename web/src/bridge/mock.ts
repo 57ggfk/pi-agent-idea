@@ -270,7 +270,40 @@ interface MockModel {
 export class MockBridge implements Bridge {
   readonly kind = "mock" as const;
 
+  /**
+   * 20261204-221808: 探测结果 / 能力 / 远程后端的 knob。
+   *
+   * e2e 与 vitest 都通过 [setPathKnobs] 注入——vitest 下 `location` 不存在，
+   * `query()` 返回 null，所以不能只靠 query 参数。
+   */
+  private pathKnobs: {
+    probe: Record<string, "file" | "dir" | "none">;
+    capabilities: { canRevealFile: boolean; canOpenDirectory: boolean };
+    remote: boolean;
+  } = {
+    probe: {},
+    capabilities: { canRevealFile: true, canOpenDirectory: true },
+    remote: false,
+  };
+
+  setPathKnobs(knobs: {
+    probe?: Record<string, "file" | "dir" | "none">;
+    capabilities?: { canRevealFile: boolean; canOpenDirectory: boolean };
+    remote?: boolean;
+  }): void {
+    if (knobs.probe) this.pathKnobs.probe = { ...this.pathKnobs.probe, ...knobs.probe };
+    if (knobs.capabilities) this.pathKnobs.capabilities = { ...knobs.capabilities };
+    if (knobs.remote !== undefined) this.pathKnobs.remote = knobs.remote;
+  }
+
   private seq = 0;
+  /**
+   * 20261204-221808: 最近一次 `ide.revealPath` 收到的路径。
+   *
+   * sessionStorage 的 echo 在浏览器里给 e2e 用；vitest 是 node 环境，没有
+   * sessionStorage，所以另存一份内存回显供单测断言。
+   */
+  lastRevealPath: string | null = null;
   /** 024: monotonic counter for list-level fork file names. */
   private forkSeq = 0;
   private listeners: Listener[] = [];
@@ -820,6 +853,12 @@ export class MockBridge implements Bridge {
     if (typeof window !== "undefined") {
       (window as unknown as { __piMockIde?: (data: unknown) => void }).__piMockIde = (data) =>
         this.emit("ide", data);
+      // 20261204-221808 e2e hook: 探测结果 / 能力 / 远程后端由测试注入。
+      (
+        window as unknown as {
+          __piMockPathKnobs?: (knobs: Parameters<MockBridge["setPathKnobs"]>[0]) => void;
+        }
+      ).__piMockPathKnobs = (knobs) => this.setPathKnobs(knobs);
     }
   }
 
@@ -964,6 +1003,57 @@ export class MockBridge implements Bridge {
       if (query()?.get("openFile") === "fail") return Promise.reject(new Error("mock refusal"));
       globalThis.sessionStorage?.setItem("pi-mock-open-file", p?.path ?? "");
       return Promise.resolve({ ok: true } as T);
+    }
+    // 20261204-221808: 文件/目录链接右键菜单。mock 没有文件系统，探测结果与
+    // 能力由 knob 决定（e2e / vitest 都通过 setPathKnobs 注入）。
+    if (method === "ide.probePaths") {
+      const p = params as { paths?: string[] } | undefined;
+      const seen = new Set<string>();
+      const results = (p?.paths ?? [])
+        .filter((raw) => (seen.has(raw) ? false : (seen.add(raw), true)))
+        .slice(0, 64)
+        .map((raw) => {
+          const kind = this.pathKnobs.probe[raw] ?? "none";
+          return {
+            path: raw,
+            exists: kind !== "none",
+            kind,
+            ...(kind !== "none" ? { absPath: `${MOCK_PROJECT_PATH}/${raw.replace(/^\.\//, "")}` } : {}),
+            ...(kind === "none" ? { reason: "not-found" } : {}),
+          };
+        });
+      return { results } as T;
+    }
+    if (method === "ide.pathCapabilities") {
+      return {
+        canRevealFile: this.pathKnobs.capabilities.canRevealFile,
+        canOpenDirectory: this.pathKnobs.capabilities.canOpenDirectory,
+        fileManagerName: "Mock Files",
+      } as T;
+    }
+    if (method === "ide.revealPath") {
+      const p = params as { path?: string; kind?: string } | undefined;
+      const raw = p?.path ?? "";
+      const wantDir = p?.kind === "dir";
+      const actual = this.pathKnobs.probe[raw] ?? "none";
+      if (this.pathKnobs.remote) return { ok: false, reason: "remote" } as T;
+      if (actual === "none") return { ok: false, absPath: raw, reason: "not-found" } as T;
+      if ((wantDir ? "dir" : "file") !== actual) {
+        return { ok: false, absPath: raw, reason: "kind-mismatch" } as T;
+      }
+      if (!wantDir && !this.pathKnobs.capabilities.canRevealFile) {
+        return { ok: false, absPath: raw, reason: "select-unsupported" } as T;
+      }
+      if (wantDir && !this.pathKnobs.capabilities.canOpenDirectory) {
+        return { ok: false, absPath: raw, reason: "open-unsupported" } as T;
+      }
+      globalThis.sessionStorage?.setItem("pi-mock-reveal-path", raw);
+      this.lastRevealPath = raw;
+      return {
+        ok: true,
+        absPath: `${MOCK_PROJECT_PATH}/${raw.replace(/^\.\//, "")}`,
+        mode: wantDir ? "open" : "select",
+      } as T;
     }
     if (method === "ide.openSnippet") {
       // 041: echo the received params through sessionStorage so an e2e can
