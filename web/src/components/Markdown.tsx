@@ -9,8 +9,8 @@ import { i18n } from "../i18n";
 import { copyText } from "../lib/clipboard";
 import { rasterizeElement } from "../lib/copyAsImage";
 import { parseDiffHeaderPath } from "../lib/diffPaths";
-import { classifyLink, inlineCodePath, stripLineSuffix } from "../lib/linkPaths";
-import { useLinkContextMenu } from "./useLinkContextMenu";
+import { classifyLink, inlineCodePath, piPathHref, stripLineSuffix } from "../lib/linkPaths";
+
 import { parseDelimited, type DelimitedTable } from "../lib/dsvTable";
 import { normalizeFootnoteDefs } from "../lib/footnotePreprocess";
 import { markedKatexExtended } from "../lib/katexInline";
@@ -82,6 +82,11 @@ const TEXT_FILE_RE =
 function markFileLink(el: HTMLElement, path: string, line?: string) {
   el.classList.add("file-link");
   el.dataset.path = path;
+  // 20261204-221808（原生菜单改造）：CEF 的 `CefContextMenuParams.linkUrl` 只对
+  // 有 `href` 的目标有值，而这里原本是 `<span data-path>`——`linkUrl` 必为空，
+  // 原生菜单就拿不到路径。挂一个 `pi-path:` href 把路径带过去（不可导航：
+  // Kotlin `linkHandler` 见到它一律取消，前端左键也 preventDefault）。
+  if (el instanceof HTMLAnchorElement) el.href = piPathHref(path);
   if (line) el.dataset.line = line;
 }
 
@@ -126,7 +131,10 @@ function collectDirCandidates(root: ParentNode): HTMLElement[] {
       const candidate = stripLineSuffix(path);
       // 已经是文件链接的（带扩展名）交给既有通道，不重复处理。
       if (classifyLink(candidate) === "fs-path" && !/\.[A-Za-z0-9]{1,10}$/.test(candidate)) {
-        const span = document.createElement("span");
+        // `<a>` 而不是 `<span>`：原生右键菜单要靠 `href` 把路径带进 CEF
+        // （`CefContextMenuParams.linkUrl`）。目录候选先不加 `file-link`，
+        // 探测确认 `kind=dir` 后才回填（见下方目录回填）。
+        const span = document.createElement("a");
         span.dataset.dirCandidate = candidate;
         span.textContent = path;
         frag.appendChild(span);
@@ -169,7 +177,7 @@ function linkifyTextNodes(root: ParentNode) {
       const [, sep, path, line] = m;
       const start = m.index + sep.length;
       if (start > last) frag.appendChild(document.createTextNode(text.slice(last, start)));
-      const span = document.createElement("span");
+      const span = document.createElement("a");
       markFileLink(span, path, line);
       span.textContent = m[0].slice(sep.length);
       frag.appendChild(span);
@@ -719,9 +727,10 @@ function wrapTextRange(code: HTMLElement, start: number, end: number, path: stri
     if (s >= len || e <= 0) continue;
     const tail = s > 0 ? node.splitText(s) : node;
     if (e - s < (tail.textContent?.length ?? 0)) tail.splitText(e - s);
-    const span = document.createElement("span");
+    const span = document.createElement("a");
     span.className = "file-link";
     span.dataset.path = path;
+    span.href = piPathHref(path);
     tail.parentNode?.insertBefore(span, tail);
     span.appendChild(tail);
     return;
@@ -1261,7 +1270,6 @@ export default function Markdown({ text }: { text: string }) {
   const openFile = usePiStore((s) => s.openFile);
   const openSnippet = usePiStore((s) => s.openSnippet);
   const probePaths = usePiStore((s) => s.probePaths);
-  const linkMenu = useLinkContextMenu();
   // The panel theme drives the mermaid palette (2026-11-20): a diagram must
   // follow the bubble it is drawn in, not stay light in a dark IDE.
   const theme = usePiStore((s) => s.theme);
@@ -1286,10 +1294,16 @@ export default function Markdown({ text }: { text: string }) {
     // 要求分隔符的 `classifyLink`——否则 `hello.py` 这类项目根下的单文件名会被
     // 挡掉（真机验收发现，后端探测其实完全正确）。
     root.querySelectorAll("code").forEach((el) => {
-      if (el.closest("pre") || el.classList.contains("file-link")) return;
+      if (el.closest("pre") || el.classList.contains("file-link") || el.closest(".file-link")) return;
       const hit = inlineCodePath(el.textContent ?? "");
       if (!hit) return;
-      markFileLink(el, hit.path, hit.line);
+      // `<code>` 本身挂不了 `href`（CEF 只认真链接），所以包一层 `<a>`：
+      // 外层 `<a>` 承担 file-link 语义与 `pi-path:` href，内层 `<code>` 保持
+      // 等宽样式。`el.closest(".file-link")` 已排除重复包裹。
+      const anchor = document.createElement("a");
+      markFileLink(anchor, hit.path, hit.line);
+      el.parentNode?.insertBefore(anchor, el);
+      anchor.appendChild(el);
     });
     // Plain-text path references outside code blocks too.
     linkifyTextNodes(root);
@@ -1308,6 +1322,9 @@ export default function Markdown({ text }: { text: string }) {
           el.classList.add("file-link", "dir-link");
           el.dataset.path = el.dataset.dirCandidate ?? "";
           el.dataset.kind = "dir";
+          // 目录候选是 `<a>`（见 collectDirCandidates）：确认成目录后才挂
+          // `pi-path:` href，让原生右键菜单拿得到路径。
+          if (el instanceof HTMLAnchorElement) el.href = piPathHref(el.dataset.dirCandidate ?? "");
           delete el.dataset.dirCandidate;
         }
       });
@@ -1349,20 +1366,14 @@ export default function Markdown({ text }: { text: string }) {
   };
 
   /**
-   * 20261204-221808：链接上的右键。**非链接处不拦截**（FR-11）——只有真的
-   * 接管了才 `preventDefault`，否则 CEF 默认菜单照旧。
+   * 20261204-221808（原生菜单改造）：链接上的右键**不再由前端接管**——
+   * 交给 CEF 的原生菜单，Kotlin 的 `contextMenuHandler` 往里追加我们的项
+   * （与 `feat/in-app-browser` 的 URL 链接菜单同一条通道）。
+   *
+   * 因此这里既不 `preventDefault` 也不 `stopPropagation`：拦掉就等于没有菜单。
    */
-  const onContainerContextMenu = (e: MouseEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement;
-    const link = target.closest(".file-link");
-    if (!(link instanceof HTMLElement)) return;
-    const path = link.dataset.path;
-    if (!path) return;
-    // trusted：`.file-link` / `.dir-link` 只在 `ide.probePaths` 确认磁盘存在后
-    // 才被加上（见上方目录候选回填），所以这里的路径已是权威路径——不能再按
-    // 正文自动识别的规则分类，否则 `hello.py` 这类无分隔符的单文件名会被挡掉
-    // （真机验收 2026-12-05 发现的缺陷）。
-    void linkMenu.open(e, path, true);
+  const onContainerContextMenu = (_e: MouseEvent<HTMLDivElement>) => {
+    // 故意留空：见上方说明。
   };
 
   return (
@@ -1374,7 +1385,6 @@ export default function Markdown({ text }: { text: string }) {
         onContextMenu={onContainerContextMenu}
         dangerouslySetInnerHTML={{ __html: html }}
       />
-      {linkMenu.node}
     </>
   );
 }

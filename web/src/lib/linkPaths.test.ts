@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { classifyLink, stripLineSuffix } from "./linkPaths";
+import {
+  classifyLink,
+  parsePiPathHref,
+  PI_PATH_SCHEME,
+  piPathHref,
+  stripLineSuffix,
+} from "./linkPaths";
 
 /**
  * spec 20261204-221808 §7.1 / §7.6：前端只做「分类」，不做归一化。
@@ -121,5 +127,48 @@ describe("stripLineSuffix", () => {
 
   it("only strips a suffix at the very end", () => {
     expect(stripLineSuffix("a:1/b.tsx")).toBe("a:1/b.tsx");
+  });
+});
+
+/**
+ * 20261204-221808（原生菜单改造）：`href="pi-path:<encoded>"` 的往返。
+ *
+ * CEF 的 `CefContextMenuParams.linkUrl` 只对有 `href` 的目标有值；我们的链接是
+ * `<span data-path>`，所以靠这个 scheme 把路径带进原生菜单。它不可导航
+ * （Kotlin `linkHandler` 见到 `pi-path:` 一律取消）。
+ */
+describe("pi-path href", () => {
+  it("round-trips every path shape", () => {
+    for (const p of [
+      "src/App.tsx",
+      "hello.py",
+      "C:\src\App.tsx",
+      "C:/src/App.tsx",
+      "src/components/",
+      "~/notes/a.md",
+      "\\server\share\a.txt",
+      "/c/Users/x",
+      "带 空格/中文.txt",
+      "a&b?c#d.txt",
+    ]) {
+      expect(parsePiPathHref(piPathHref(p))).toBe(p);
+    }
+  });
+
+  it("always carries the scheme so CEF can recognise it", () => {
+    expect(piPathHref("hello.py").startsWith(PI_PATH_SCHEME)).toBe(true);
+  });
+
+  it("rejects anything that is not this scheme", () => {
+    expect(parsePiPathHref("https://example.com/a")).toBeNull();
+    expect(parsePiPathHref("file:///C:/x")).toBeNull();
+    expect(parsePiPathHref("")).toBeNull();
+    expect(parsePiPathHref(null)).toBeNull();
+    expect(parsePiPathHref(undefined)).toBeNull();
+  });
+
+  it("rejects an empty path and a malformed escape", () => {
+    expect(parsePiPathHref(PI_PATH_SCHEME)).toBeNull();
+    expect(parsePiPathHref(`${PI_PATH_SCHEME}%E0%A4%A`)).toBeNull();
   });
 });

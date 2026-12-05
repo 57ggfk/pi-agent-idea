@@ -107,3 +107,33 @@ export function stripLineSuffix(text: string): string {
   if (/^[A-Za-z]:$/.test(stripped)) return text;
   return stripped;
 }
+
+/**
+ * 自定义 scheme：链接的 `href` 用它把路径带进 CEF 的原生右键菜单。
+ *
+ * 为什么需要它：CEF 的 `CefContextMenuParams.linkUrl` 只在目标是**真链接**
+ * （有 `href`）时才有值，而我们的文件链接是 `<span data-path>`。加上这个
+ * `href` 之后，`onBeforeContextMenu` 才拿得到路径，菜单才能走 CEF 原生模型
+ * （与 `feat/in-app-browser` 的 URL 链接菜单同一条通道）。
+ *
+ * 它**不是**可导航的地址：Kotlin 的 `linkHandler` 见到 `pi-path:` 一律取消导航，
+ * 前端左键也 `preventDefault`。
+ */
+export const PI_PATH_SCHEME = "pi-path:";
+
+/** 路径 → `pi-path:<encoded>`（`encodeURIComponent` 保证反斜杠 / 空格 / 中文安全）。 */
+export function piPathHref(path: string): string {
+  return `${PI_PATH_SCHEME}${encodeURIComponent(path)}`;
+}
+
+/** `pi-path:<encoded>` → 原始路径；不是这个 scheme 返回 `null`。 */
+export function parsePiPathHref(href: string | null | undefined): string | null {
+  if (!href || !href.startsWith(PI_PATH_SCHEME)) return null;
+  const encoded = href.slice(PI_PATH_SCHEME.length);
+  try {
+    const decoded = decodeURIComponent(encoded);
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return null;
+  }
+}

@@ -134,6 +134,63 @@ class PathNormalizerTest {
         assertEquals("C:\\proj\\%USERPROFILE%\\notes", w.absPath)
     }
 
+    // ---- 项目根 / home 自身的分隔符 --------------------------------------
+
+    @Test
+    fun `project root with forward slashes is unified on windows`() {
+        // `project.basePath` 在 Windows 上返回**正斜杠**（IntelliJ 的 VFS 口径），
+        // 拼接出的绝对路径绝不能是 `C:/proj\untitled\a.txt` 这种混搭。
+        val fs = FakeFs(files = setOf("C:\\Users\\u\\IdeaProjects\\untitled\\file-one.txt"))
+        val r = norm("file-one.txt", root = "C:/Users/u/IdeaProjects/untitled", fs = fs)
+        assertEquals("C:\\Users\\u\\IdeaProjects\\untitled\\file-one.txt", r.absPath)
+        assertEquals(Kind.FILE, r.kind)
+    }
+
+    @Test
+    fun `project root with mixed separators and trailing slash is unified`() {
+        val fs = FakeFs(files = setOf("C:\\proj\\src\\App.tsx"))
+        val r = norm("src/App.tsx", root = "C:/proj/", fs = fs)
+        assertEquals("C:\\proj\\src\\App.tsx", r.absPath)
+        assertEquals(Kind.FILE, r.kind)
+
+        val mixed = norm("src\\App.tsx", root = "C:\\proj/sub/", fs = fs)
+        assertEquals("C:\\proj\\sub\\src\\App.tsx", mixed.absPath)
+    }
+
+    @Test
+    fun `project root separators are never rewritten off windows`() {
+        // 非 Windows 上 root 里的 `\` 是合法文件名字符，绝不能替换。
+        val fs = FakeFs(files = setOf("/proj/a\\b/c.txt"))
+        val r = norm("c.txt", root = "/proj/a\\b", os = OsKind.LINUX, fs = fs)
+        assertEquals("/proj/a\\b/c.txt", r.absPath)
+        assertEquals(Kind.FILE, r.kind)
+    }
+
+    @Test
+    fun `unc project root is unified and keeps its double leading backslash`() {
+        val fs = FakeFs(files = setOf("\\\\server\\share\\a.txt"))
+        val r = norm("a.txt", root = "//server/share", fs = fs)
+        assertEquals("\\\\server\\share\\a.txt", r.absPath)
+        assertEquals(Kind.FILE, r.kind)
+    }
+
+    @Test
+    fun `home with forward slashes is unified on windows`() {
+        val fs = FakeFs(files = setOf("C:\\Users\\u\\notes\\a.md"))
+        val r = norm("~/notes/a.md", root = "C:\\proj", fs = fs, home = "C:/Users/u")
+        assertEquals("C:\\Users\\u\\notes\\a.md", r.absPath)
+        assertEquals(Kind.FILE, r.kind)
+    }
+
+    @Test
+    fun `drive relative path borrows the drive from a forward slash root`() {
+        // 盘符相对（前导 `\`）要能从正斜杠 root 里取到盘符。
+        val fs = FakeFs(files = setOf("D:\\data\\x.txt"))
+        val r = norm("\\data\\x.txt", root = "D:/proj", fs = fs)
+        assertEquals("D:\\data\\x.txt", r.absPath)
+        assertEquals(Kind.FILE, r.kind)
+    }
+
     // ---- 相对 / 绝对 ----------------------------------------------------
 
     @Test

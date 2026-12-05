@@ -39,7 +39,7 @@ import {
 } from "../lib/plusMenu";
 import { tip } from "./Tooltip";
 import Icon from "./Icon";
-import { useLinkContextMenu } from "./useLinkContextMenu";
+import { piPathHref } from "../lib/linkPaths";
 
 /**
  * Which of the composer's menus owns the screen.
@@ -259,8 +259,6 @@ export default function Composer() {
   const taRef = useRef<HTMLTextAreaElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
-  // 20261204-221808 T8d：@路径 chip 上的右键菜单。
-  const linkMenu = useLinkContextMenu();
   // 025 FR-003/004: the injection measured before the layout existed (hidden
   // tool window, tab not yet painted) and clamped to the 34px floor. Holds the
   // pendingPrompt id of the most recent suspect injection; the `.app`
@@ -373,11 +371,14 @@ export default function Composer() {
         start: tok.start,
         end: tok.end,
         render: (key) => (
-          <span
+          <a
             key={key}
             className="ref-token"
             data-testid="ref-token"
             data-path={tok.path}
+            // 20261204-221808（原生菜单改造）：`href` 让 CEF 的原生右键菜单
+            // 拿得到路径（`CefContextMenuParams.linkUrl`）。`pi-path:` 不可导航。
+            href={piPathHref(tok.path)}
             // The pill paints over the textarea's own text, so its content is
             // byte-identical to the token — a shorter label would shift the
             // mirror's line breaks. The full path therefore lives in the
@@ -392,17 +393,13 @@ export default function Composer() {
                 ta.setSelectionRange(tok.start, tok.end);
               }
             }}
-            onContextMenu={(e) => {
-              // 20261204-221808 T8d：chip 上的右键出菜单；输入框其它位置的
-              // 右键（选中 / 粘贴）行为不变——这里只在 chip 上接管。
-              // chip 的路径来自 IDE，是权威路径（可含空格 / 无分隔符），所以
-              // 跳过正文分类器，只走探测。
-              e.stopPropagation();
-              void linkMenu.open(e, tok.path, true);
+            onClick={(e) => {
+              // `pi-path:` 不可导航：拦掉默认行为（选区已由 onMouseDown 处理）。
+              e.preventDefault();
             }}
           >
             {`@${tok.path}`}
-          </span>
+          </a>
         ),
       });
     }
@@ -1716,7 +1713,6 @@ export default function Composer() {
           <div className="composer-mirror" data-testid="composer-mirror" aria-hidden="true" ref={mirrorRef}>
             {mirrorContent}
           </div>
-          {linkMenu.node}
           {/* 044 FR-004 + #2b: the collapse affordance — lives while the paste
               is expanded; folding captures the edited current text. */}
           {expandedPaste ? (

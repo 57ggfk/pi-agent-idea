@@ -5,7 +5,7 @@ import { useT } from "../i18n/useT";
 import Icon from "./Icon";
 import { defaultDiffFolded, shouldShowOutput, toolDiffFor, type ToolDiff } from "../lib/toolDiff";
 import { markLocalLayoutChange } from "../lib/localLayout";
-import { useLinkContextMenu } from "./useLinkContextMenu";
+import { piPathHref } from "../lib/linkPaths";
 
 function argSummary(argsJson: string, toolName: string): string {
   try {
@@ -143,9 +143,6 @@ export default function ToolCard({
     writeExpanded(stateKey, next);
   };
 
-  // 20261204-221808 T8c：路径按钮上的右键菜单。菜单本身不触发卡片折叠。
-  const linkMenu = useLinkContextMenu();
-
   return (
     <div
       className={"tool-card " + (isError ? "tool-error" : "")}
@@ -187,26 +184,22 @@ export default function ToolCard({
           // keyboard, and the file path is the one thing in a tool card worth
           // opening. The card head toggles the folded state, hence
           // stopPropagation — the same rule the Diff button follows.
-          <button
-            type="button"
+          <a
             className="tool-args tool-file-link"
             data-testid="tool-file-link"
+            href={piPathHref(filePath)}
             title={block.argsJson + " · " + t("tool.openInIde")}
             onClick={(e) => {
               e.stopPropagation();
+              // `pi-path:` 不可导航：拦掉默认行为，交给 IDE。
+              e.preventDefault();
               // 20261204-221808 用户口径：能用 IDE 打开才触发；IDE 拒绝就
               // **不要触发**——不闪 ✗，点击不留任何痕迹（右键菜单仍可用）。
               void usePiStore.getState().openFile(filePath, 1);
             }}
-            onContextMenu={(e) => {
-              // 20261204-221808 T8c：右键出菜单，且**不得**触发卡片折叠。
-              // 路径来自工具参数，是权威路径（可含空格），跳过正文分类器。
-              e.stopPropagation();
-              void linkMenu.open(e, filePath, true);
-            }}
           >
             {argSummary(block.argsJson, block.toolName)}
-          </button>
+          </a>
         ) : (
           <span className="tool-args" title={block.argsJson}>
             {argSummary(block.argsJson, block.toolName)}
@@ -241,7 +234,6 @@ export default function ToolCard({
       {expanded && showOutput ? (
         <pre className="tool-output">{shownOutput || t("tool.noOutput")}</pre>
       ) : null}
-      {linkMenu.node}
     </div>
   );
 }

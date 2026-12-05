@@ -156,9 +156,15 @@ object PathNormalizer {
      * - Windows 上前导 `\` 或 `/` 的路径是**盘符相对**的，借项目根的盘符补全；
      *   项目根未知时无法确定盘符 → 失败（不猜）。
      * - 相对路径以项目根为基准；项目根未知 → 失败（§7.2 第 5 条：不退化到 cwd / home）。
+     *
+     * **root 与 home 也要按 OS 统一分隔符**：`project.basePath` 在 Windows 上返回
+     * 正斜杠（IntelliJ VFS 口径），`user.home` 也可能是正斜杠。若不统一，拼接结果
+     * 会是 `C:/proj\untitled\a.txt` 这种混搭——磁盘上能打开，但复制出来的路径不可用。
+     * 非 Windows 上 `\` 是合法文件名字符，[unifySeparators] 不会动它。
      */
     private fun resolveAbsolute(path: String, root: String?, os: OsKind, home: String): String? {
-        val expanded = expandTilde(path, os, home)
+        val expanded = expandTilde(path, os, unifySeparators(home, os))
+        val base = root?.let { unifySeparators(it, os) }
         if (isAbsolute(expanded, os)) {
             if (os != OsKind.WINDOWS) return collapse(expanded, os)
             // 盘符 / UNC：原样。
@@ -166,12 +172,12 @@ object PathNormalizer {
                 return collapse(expanded, os)
             }
             // 盘符相对（前导 `\`）：借项目根的盘符。
-            val drive = root?.let { WINDOWS_DRIVE_RE.find(it)?.value } ?: return null
+            val drive = base?.let { WINDOWS_DRIVE_RE.find(it)?.value } ?: return null
             return collapse(drive + expanded, os)
         }
-        if (root == null) return null
+        if (base == null) return null
         val sep = if (os == OsKind.WINDOWS) "\\" else "/"
-        return collapse(root.trimEnd('\\', '/') + sep + expanded, os)
+        return collapse(base.trimEnd('\\', '/') + sep + expanded, os)
     }
 
     private fun isAbsolute(path: String, os: OsKind): Boolean = when (os) {
@@ -214,12 +220,15 @@ object PathNormalizer {
     /** 折叠重复分隔符与 `.` 段；`..` 保留，由存在性判定决定。 */
     private fun collapse(path: String, os: OsKind): String {
         val sep = if (os == OsKind.WINDOWS) '\\' else '/'
+        // Windows 上 `/` 与 `\` 都是分隔符：先统一，折叠才不会漏掉正斜杠段，
+        // 也绝不可能把混搭原样漏到结果里。非 Windows 上 `\` 是合法文件名字符，不动。
+        val text = if (os == OsKind.WINDOWS) path.replace('/', '\\') else path
         // 裸盘符根（`C:` / `C:\` / `C:/`）必须保留分隔符，否则它不再表示根目录。
-        if (os == OsKind.WINDOWS && Regex("^[A-Za-z]:[\\\\/]?$").matches(path)) {
-            return path.substring(0, 2) + "\\"
+        if (os == OsKind.WINDOWS && Regex("^[A-Za-z]:[\\\\/]?$").matches(text)) {
+            return text.substring(0, 2) + "\\"
         }
-        val uncPrefix = if (os == OsKind.WINDOWS && path.startsWith("\\\\")) "\\\\" else ""
-        val body = if (uncPrefix.isNotEmpty()) path.substring(2) else path
+        val uncPrefix = if (os == OsKind.WINDOWS && text.startsWith("\\\\")) "\\\\" else ""
+        val body = if (uncPrefix.isNotEmpty()) text.substring(2) else text
         // 只按**当前 OS 的分隔符**切分：非 Windows 上 `\` 是合法文件名字符，
         // 绝不能当分隔符（否则 `a\b.txt` 会被打碎成两段）。
         val parts = body.split(sep).filter { it.isNotEmpty() && it != "." }
@@ -227,7 +236,7 @@ object PathNormalizer {
         return when {
             uncPrefix.isNotEmpty() -> uncPrefix + joined
             // 保留前导分隔符（unix 根 / Windows 盘符相对）。
-            path.startsWith(sep) -> sep + joined
+            text.startsWith(sep) -> sep + joined
             else -> joined
         }
     }

@@ -173,6 +173,17 @@ mock e2e 覆盖不到的前端缺陷——**同一个根因**：`classifyLink` �
   `isLinkablePath` 死代码已删。
 - [x] **T14c** 门禁：`npm run typecheck` 干净；`npm test` **868 全绿**（64 文件）；
   `npx playwright test link-context-menu` **18 全绿**；`./gradlew test` 全绿。
+- [x] **T14d** 复制出的路径是分隔符混搭（用户真机反馈）。复制到的是
+  `C:/Users/u/IdeaProjects/untitled\file-one.txt`——**项目根带正斜杠、拼接用反斜杠**。
+  根因：`resolveAbsolute` 只对链接文本做 `unifySeparators`，**没对 `root` / `home`
+  做**；而 `project.basePath` 在 Windows 上返回正斜杠（IntelliJ VFS 口径），
+  `collapse` 又只按 `\` 切分，混搭被原样保留。磁盘上能打开（Windows 接受混搭），
+  但复制出来的路径不可用。修法：`resolveAbsolute` 对 `root` / `home` 先按 OS 统一；
+  `collapse` 在 Windows 上先 `replace('/', '\\')` 再折叠（防御：任何漏网的正斜杠
+  都不会进结果）。**非 Windows 上 `\` 仍不改动**（合法文件名字符）。
+  新增 6 条单测（正斜杠 root / 混合+尾分隔符 root / 非 Windows root 不改写 /
+  UNC root / 正斜杠 home / 正斜杠 root 取盘符），先红后绿；
+  `./gradlew test` 全绿（`PathNormalizerTest` 34 + `PathRevealTest` 13）。
 
 ## T12 门禁与真机
 
@@ -195,6 +206,55 @@ mock e2e 覆盖不到的前端缺陷——**同一个根因**：`classifyLink` �
   已用桥接返回值证明动作被发起并成功返回）；Linux 降级提示（Windows 上不适用）。
 - [ ] **T12d** 全绿后提交（conventional commits，引用 `(#19)`）；
   **推送前问用户**（提交纪律）。**未提交，等用户发话。**
+
+## T15 改成 CEF 原生右键菜单（2026-12-05 用户定稿）
+
+用户口径：右键菜单改用**原生**。参照 `feat/in-app-browser` 的 URL 链接菜单。
+
+- [x] **T15a** 取证：浏览器分支用 `CefContextMenuHandlerAdapter` 往 `CefMenuModel`
+  **追加**条目（F-211 教训：清空 model 会删掉「在新标签打开 / 复制链接地址 /
+  保存图片」），路径来自 `params.linkUrl`。但我们的链接是 `<span data-path>`
+  （**无 href**）——`javap` 取证 `CefContextMenuParams` 全部字段里**没有任何**
+  能给出 `data-path` 的，照搬 `onBeforeContextMenu` 必然拿不到路径。
+  结论：给链接补 `href="pi-path:<encoded>"`（自定义 scheme），路径才进得了 `linkUrl`。
+- [x] **T15b** Kotlin 决策层 `LinkMenu`（纯函数，可单测）：`decide(normalized, caps)`
+  → 文件三项（显示 / 在 IDE 打开 / 复制路径）、目录两项（打开目录 / 复制路径，
+  **无**「在 IDE 中打开」）、`kind=NONE` **不出菜单**、能力不足**保留但置灰**（FR-8b）。
+  新增 `LinkMenuTest`（11 例）全绿。
+- [x] **T15c** `PiAgentPanel`：`contextMenuHandler` 追加条目（`addSeparator` +
+  `addItem` + `setEnabled`），`onContextMenuCommand` 按 `commandId` 分发，
+  未知 id 返回 `false` 交还 CEF；`linkHandler` 见到 `pi-path:` 一律**取消导航**；
+  复制走 IDE 侧 `CopyPasteManager`（不再依赖 JCEF 的 `execCommand` 激活窗口）。
+  注册 / 注销成对。
+- [x] **T15d** 失败反馈改用 **IDE 气球通知**：原生菜单点完即消失，无法「留在菜单里
+  显示原因」。文案走 `PiAgentBundle`（en + zh_CN 各 13 键）。
+- [x] **T15e** 前端：三处链接（正文 / 工具卡片 / Composer chip）改为
+  `<a href="pi-path:…">`；反引号 token 外层包 `<a>`（`<code>` 挂不了 href）；
+  右键**不再拦截**（拦截 = 没有菜单）；左键 `preventDefault` 拦住 `pi-path:` 导航。
+  删除 `LinkContextMenu.tsx` / `useLinkContextMenu.tsx` 及样式。
+  新增 `piPathHref` / `parsePiPathHref` + 4 例往返测试（含中文 / 空格 / UNC / 反斜杠）。
+- [x] **T15f** 门禁：`npx tsc --noEmit` 干净；`npx vitest run` **851 全绿**（62 文件）；
+  `npx playwright test link-context-menu ui-hardening tool-card-fold` **20 全绿**；
+  `./gradlew test` 全绿。`ui-hardening` 的「真 button」断言按新形态改写
+  （`<a href>` 同样可 Tab 聚焦 + Enter 触发，键盘可达性未退化）。
+- [ ] **T15g** 真机验收（**未做**）：菜单外观、置灰项、真实动作（选中文件 / 开目录 /
+  复制）只能在 PyCharm 真机确认——原生菜单不在 DOM 里，CDP 看不到。
+  需装新包后人工确认。
+- [x] **T15i** 复核改造引入的三处回归（改成 `<a href>` 之后的连带影响），按 TDD 修：
+  1. **`pi-path:` 在 popup 通道未被拦截**（真实缺陷）：`onBeforePopup` 只判了
+     localhost，中键 / Ctrl+点击会把 `pi-path:…` 交给 `BrowserUtil.browse` →
+     系统浏览器收到不认识的 scheme。把 scheme 判定与解码收进 `LinkMenu`
+     （`PI_PATH_SCHEME` / `isPiPathUrl` / `decodePiPath`），**两条通道共用**，
+     面板里重复的私有解码与常量删除。新增 3 例（scheme 识别 / 往返解码 /
+     外来的与坏编码返回 null）。
+  2. **`.ref-token` 多出下划线**：chip 从 `<span>` 换 `<a>` 后继承 UA 的
+     `text-decoration: underline`，而 `.ref-token` 从未声明 `text-decoration`。
+  3. **`button.tool-file-link` 整条规则失配**：元素已不是 `<button>`，
+     `padding: 0` / `text-align: left` 静默丢失。搬到 `.tool-file-link`。
+  新增 `web/src/lib/linkStyles.test.ts`（4 例 CSS 文本断言，仓库无 DOM 环境）。
+  门禁：typecheck 干净；vitest **855**（63 文件）；e2e **20**；`gradlew test` 绿；
+  `verifyPlugin` 5 个 IDE 全 Compatible。
+- [ ] **T15h** 提交（等用户发话）。
 
 ## 后续迭代（不在本轮）
 
