@@ -182,4 +182,24 @@
 | `specs/0.5.11-run-report.md` | 新增「发布前体检」一节；发版段碎片数 12 → 41 |
 | `MANUAL_TEST.md` | 新增「0.5.11 链接右键菜单与提示词面板」小节 |
 
-主目录 `d:\code\github\pi-agent-idea` **未动**：仍在 `release/0.5.11`、HEAD `f75b494`，只有体检前就存在的 3 个未跟踪脚本。
+主目录 `d:\code\github\pi-agent-idea` **未动**：仍在 `release/0.5.11`，只有体检前就存在的 3 个未跟踪脚本。
+
+---
+
+## 8. CI 观察（PR #21，run `47648449424`，2026-12-06）
+
+发版执行（按用户 2026-12-06 拍板）：修复分支 3 笔提交 → 合回 `release/0.5.11`（merge `def3707`）→ `collectChangelog -PreleaseDate=2026-12-06` 定稿（`bff08c9`，zh 41 + en 41）→ 推送 → **PR #21**（`release/0.5.11 → main`）。
+
+第一轮 CI **build (ubuntu) 红**：`Issue13SkillsSourcePathTest` 4 条用例在 Linux FAILED——它们硬编码 `C:/Users/me`、依赖 Windows 的 `File` 语义，生产函数 `settingsPathFor`（纯字符串逻辑）本身无缺陷。这是该测试 12-03 合入后首次在 Linux CI 跑（release 分支此前不触发 CI）。修复：4 条改为基于 tempDir 的平台中立写法（`067c76c`），本地复跑全绿后推送。
+
+第二轮 CI **全绿**（run `47648449424`，conclusion=success）：
+
+| check | 结果 |
+|---|---|
+| build (ubuntu-latest) | pass 5m49s |
+| build (macos-latest) | pass 6m8s |
+| build (windows-latest) | pass 6m4s |
+| web（vitest + playwright） | pass 29m27s |
+| changelog（41 碎片规则校验） | pass 4s |
+
+PR #21 当前 `state=OPEN`、`mergeable=MERGEABLE`、`mergeStateStatus=CLEAN`——**CI 全绿、可合并未合**，合 main 与打 tag/publishPlugin 等用户拍板。
