@@ -202,4 +202,13 @@
 | web（vitest + playwright） | pass 29m27s |
 | changelog（41 碎片规则校验） | pass 4s |
 
-PR #21 当前 `state=OPEN`、`mergeable=MERGEABLE`、`mergeStateStatus=CLEAN`——**CI 全绿、可合并未合**，合 main 与打 tag/publishPlugin 等用户拍板。
+PR #21 当时 `state=OPEN`、`mergeable=MERGEABLE`、`mergeStateStatus=CLEAN`——CI 全绿。**用户随后授权「继续走完后续流程」，合并与发布见下方第 9 节。**
+---
+
+## 9. 发布执行（2026-12-06，用户授权「继续走完后续流程」）
+
+- 修复分支 3 笔提交（碎片改名 / 提示词校验 / 文档留痕）合回 `release/0.5.11`（merge `def3707`）→ `collectChangelog -PreleaseDate=2026-12-06` 定稿（`bff08c9`：zh 41 + en 41，碎片已消费）→ 推送 → **PR #21**（`release/0.5.11 → main`）
+- CI 两轮：首轮 ubuntu build 红（`Issue13SkillsSourcePathTest` 硬编码 Windows 路径、12-03 合入后首次在 Linux CI 跑；生产函数 `settingsPathFor` 无缺陷）→ 平台中立修复（`067c76c`）→ 二轮全绿（run `47648449424`，conclusion=success：build ×3 / web 29m1s / changelog）
+- **PR #21 已合 main**：merge commit `07a5f28`（2026-12-06T21:30:47Z）
+- **tag `v0.5.11`**（指向 `07a5f28`）已推送；GitHub Release「Pi Agent 0.5.11」已发布（notes 从 CHANGELOG 的 `## 0.5.11` 段切，中英各 41 条，标 Latest）
+- **publishPlugin**：首轮发布进程被运行时中断、未落地（Marketplace 仍停在 0.5.10，已核实）→ 重跑上架中
