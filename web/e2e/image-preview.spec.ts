@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { attachFiles } from "./helpers/attach";
 
 /**
  * Image preview modal (012 US7, tasks T134–T140). Thumbnails in the
@@ -9,18 +10,16 @@ import { expect, test, type Page } from "@playwright/test";
  */
 
 // 1x1 transparent PNG
-const PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-  "base64",
-);
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 async function sendImages(page: Page, count: number) {
-  await page.setInputFiles(
-    'input[type="file"]',
+  await attachFiles(
+    page,
     Array.from({ length: count }, (_, i) => ({
       name: `pic-${i + 1}.png`,
       mimeType: "image/png",
-      buffer: PNG,
+      data: PNG,
     })),
   );
   await page.getByTestId("composer-input").fill("look at these");
@@ -145,7 +144,7 @@ test("save succeeds with a path; failure and cancel are visible, never faked (T1
   // failure fixtures: the error text shows and NO success note exists
   await page.goto("/?saveimg=fail");
   await expect(page.getByTestId("empty-state")).toBeVisible();
-  await page.setInputFiles('input[type="file"]', { name: "x.png", mimeType: "image/png", buffer: PNG });
+  await attachFiles(page, [{ name: "x.png", mimeType: "image/png", data: PNG }]);
   await page.getByTestId("composer-input").fill("failing save");
   await page.getByTestId("send-btn").click();
   await expect(page.getByTestId("msg-image")).toBeVisible();
@@ -159,7 +158,7 @@ test("save succeeds with a path; failure and cancel are visible, never faked (T1
 
   await page.goto("/?saveimg=cancel");
   await expect(page.getByTestId("empty-state")).toBeVisible();
-  await page.setInputFiles('input[type="file"]', { name: "y.png", mimeType: "image/png", buffer: PNG });
+  await attachFiles(page, [{ name: "y.png", mimeType: "image/png", data: PNG }]);
   await page.getByTestId("composer-input").fill("cancelled save");
   await page.getByTestId("send-btn").click();
   await page.getByTestId("msg-image").click();
@@ -198,9 +197,9 @@ test("a text-only session never opens a preview (T140 zero regression)", async (
 
 test.describe("composer image cards", () => {
   test("thumbnails render at ~48px and open the preview modal with the composer list", async ({ page }) => {
-    await page.setInputFiles('input[type="file"]', [
-      { name: "pic-1.png", mimeType: "image/png", buffer: PNG },
-      { name: "pic-2.png", mimeType: "image/png", buffer: PNG },
+    await attachFiles(page, [
+      { name: "pic-1.png", mimeType: "image/png", data: PNG },
+      { name: "pic-2.png", mimeType: "image/png", data: PNG },
     ]);
     const cards = page.getByTestId("image-card");
     await expect(cards).toHaveCount(2);
@@ -227,9 +226,9 @@ test.describe("composer image cards", () => {
   });
 
   test("removing a card drops the image from the pending list", async ({ page }) => {
-    await page.setInputFiles('input[type="file"]', [
-      { name: "pic-1.png", mimeType: "image/png", buffer: PNG },
-      { name: "pic-2.png", mimeType: "image/png", buffer: PNG },
+    await attachFiles(page, [
+      { name: "pic-1.png", mimeType: "image/png", data: PNG },
+      { name: "pic-2.png", mimeType: "image/png", data: PNG },
     ]);
     await expect(page.getByTestId("image-card")).toHaveCount(2);
     await page

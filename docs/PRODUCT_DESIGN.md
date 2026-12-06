@@ -65,7 +65,7 @@
 | P2-1 | 认证状态面板 | 各 provider 凭据就绪状态一览 | `pi auth check --json` |
 | P2-2 | MCP 服务器管理 | 列表（状态/工具数/错误）、新增 stdio/HTTP 服务器、启停、删除、OAuth 登录/登出 | `pi mcp list --json`、`pi mcp add/remove/login/logout`、`mcp.json` |
 | P2-3 | 扩展包管理 | 已装包列表、从 npm/git/本地路径安装、卸载、更新 | `pi install/remove/list`、`pi update` |
-| P2-4 | Skills 管理 | 用户/项目两级 skills 列表（名称、描述、路径）、新建 Skill 模板、在编辑器中打开 | 扫描 `~/.pi/agent/skills`、`.pi/skills`、`.agents/skills` |
+| P2-4 | Skills 管理 | 用户/项目两级 skills 列表（名称、描述、路径）、新建 Skill 模板、在编辑器中打开 | 扫描用户级 `~/.pi/agent/skills` + `~/.agents/skills`、项目级 `.pi/skills` + `.agents/skills`（需信任项目）；`~/.pi/skills` 不是 pi 的目录 |
 | P2-5 | pi 设置 | 内嵌编辑 `~/.pi/agent/settings.json`（带 schema 提示），常用项图形化开关 | settings.json |
 | P2-6 | 自定义模型/Provider | 查看 `models.json` 中的自定义 provider，跳转编辑 | `models.json` |
 | P2-7 | pi 二进制管理 | 自定义 pi 路径；检测未安装时引导安装（`npm i -g @earendil-works/pi-coding-agent`）；版本显示与更新 | `pi --version`、`pi update` |

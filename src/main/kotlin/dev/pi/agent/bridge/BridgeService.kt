@@ -140,6 +140,9 @@ class BridgeService(private val project: Project) : Disposable {
                 "files.list" -> filesList(params)
                 "files.relpath" -> filesRelPath(params)
                 "files.takeDrop" -> filesTakeDrop()
+                // 031 FR-4/FR-15: 粘贴进来的非图片文件也要有真实路径，
+                // 才能变成 @路径 引用——网页只给得出文件名，绝对路径在剪贴板上。
+                "files.takeClipboard" -> filesTakeClipboard(params)
                 // 044 FR-012: large paste text → temp file → @path reference.
                 "files.saveTemp" -> filesSaveTemp(params, instanceId)
                 // 044 FR-014: existence check for temp paste references.
@@ -147,6 +150,10 @@ class BridgeService(private val project: Project) : Disposable {
                 "ide.repaint" -> repaintBrowser()
                 "ui.reload" -> uiReloaded(params)
                 "ide.openFile" -> openFileInEditor(params)
+                // 20261204-221808: 文件/目录链接右键菜单。
+                "ide.revealPath" -> revealPath(params)
+                "ide.probePaths" -> probePaths(params)
+                "ide.pathCapabilities" -> pathCapabilities()
                 // 041 FR-002: open a code-block snippet in a read-only, in-memory editor.
                 "ide.openSnippet" -> openSnippetInEditor(params)
                 "ide.showFileDiff" -> showFileDiff(params)
@@ -205,6 +212,9 @@ class BridgeService(private val project: Project) : Disposable {
                 "manage.modelsOpenFile" -> modelsOpenFile(params)
                 "ide.saveImage" -> IdeImageActions.saveImage(project, params)
                 "ide.copyImage" -> IdeImageActions.copyImage(params)
+                // 031 加号菜单的「添加文件/图片」：IDEA 原生选择器。
+                // 网页的文件输入拿不到绝对路径，非图片文件没法变成引用。
+                "ide.pickFiles" -> IdeFilePicker.pick(project)
                 "manage.agentsList" -> dev.pi.agent.manage.PiAgents.list(project.basePath)
                 "manage.agentsOpen" -> dev.pi.agent.manage.PiAgents.open(project, project.basePath, params)
                 "manage.agentsCreate" -> dev.pi.agent.manage.PiAgents.create(project.basePath, params)
@@ -219,6 +229,18 @@ class BridgeService(private val project: Project) : Disposable {
                 "manage.skillSetSourceEnabled" -> dev.pi.agent.manage.PiManage.skillSetSourceEnabled(params)
                 "manage.skillToggleModelInvocation" -> dev.pi.agent.manage.PiManage.skillToggleModelInvocation(params)
                 "manage.skillCreate" -> dev.pi.agent.manage.PiManage.skillCreate(params)
+                "manage.promptsList" -> dev.pi.agent.manage.PiManage.promptsList(project.basePath)
+                "manage.promptRead" -> dev.pi.agent.manage.PiManage.promptRead(params, project.basePath)
+                "manage.promptSave" -> dev.pi.agent.manage.PiManage.promptSave(
+                    params,
+                    project.basePath,
+                    dev.pi.agent.process.PiTrust.snapshot(project.basePath).trusted,
+                )
+                "manage.promptDelete" -> dev.pi.agent.manage.PiManage.promptDelete(
+                    params,
+                    project.basePath,
+                    dev.pi.agent.process.PiTrust.snapshot(project.basePath).trusted,
+                )
                 "manage.authOverview" -> dev.pi.agent.manage.PiManage.authOverview()
                 "manage.authCheck" -> dev.pi.agent.manage.PiManage.authCheck(params)
                 "manage.authSet" -> dev.pi.agent.manage.PiCredentials.authSet(params)
@@ -1017,6 +1039,7 @@ class BridgeService(private val project: Project) : Disposable {
             if (state is PiConnectionState.Running) messageQueue(instanceId).onProcessRestarted()
         }
         pushStateEvent(manager.stateOf(instanceId), instanceId)
+        watchDiskVersion(instanceId)
         wireThemeEvents()
     }
 
@@ -1062,16 +1085,43 @@ class BridgeService(private val project: Project) : Disposable {
     // -- VFS refresh after pi writes (spec 009 US4) --------------------------
 
     /**
-     * Debounced VFS refresh for pi's write-class tool calls (FR-011/FR-012):
-     * path-level refresh for named files, whole-project for shell tools and
-     * at every settle. Read-only tools never get here (pure logic in
-     * [VfsRefresh]). The Alarm coalesces bursts into one refresh.
+     * Debounced VFS refresh for pi's write-class tool calls (FR-011/FR-012).
+     *
+     * 9: a settled round no longer refreshes the WHOLE project tree. The
+     * files pi named are refreshed exactly; the whole tree is only refreshed
+     * when a tool could not name the files it touched (bash) — the escape
+     * hatch. Refreshing the whole tree re-reads every file in the project
+     * and reloads the document the user is editing, which is what made the
+     * IDE flash and lose the caret.
+     *
+     * Read-only tools never get here (pure logic in [VfsRefresh]). The Alarm
+     * coalesces bursts into one refresh.
      */
     private val vfsRefreshAlarm = com.intellij.util.Alarm(
         com.intellij.util.Alarm.ThreadToUse.POOLED_THREAD, this,
     )
     private val refreshLock = Any()
+
+    /** The files pi named during the round in progress. */
+    private val roundRefreshPaths = LinkedHashSet<String>()
+
+    /** A tool in this round could not name the files it touched. */
+    private var roundNeedsWholeRefresh = false
+
+    /**
+     * The tool arguments of the calls in flight, keyed by their call id.
+     *
+     * The tracker evicts the OLDEST call when the cap is reached: a plain
+     * map would drop an arbitrary one, and the dropped call's end event
+     * would find no arguments — escalating that edit back to a whole-project
+     * refresh (issue #9).
+     */
+    private val toolArgsByCallId = VfsRefresh.InFlightToolArgs(MAX_TRACKED_TOOL_CALLS)
+
+    /** The files waiting for the next refresh. */
     private val pendingRefreshPaths = LinkedHashSet<String>()
+
+    /** A whole-project refresh is waiting for the next flush. */
     private var pendingWholeRefresh = false
 
     @Volatile
@@ -1079,22 +1129,59 @@ class BridgeService(private val project: Project) : Disposable {
 
     private fun maybeScheduleVfsRefresh(event: JsonObject) {
         val type = event["type"]?.jsonPrimitive?.contentOrNull ?: return
-        if (type == "agent_settled") {
-            // Whole-project refresh settles the round and covers files bash
-            // touched without naming them (rate-limited: FR-011 + plan risk).
-            if (System.currentTimeMillis() - lastWholeRefreshAt >= WHOLE_REFRESH_MIN_INTERVAL_MS) {
-                synchronized(refreshLock) { pendingWholeRefresh = true }
-                scheduleVfsRefresh()
+        when (type) {
+            // pi sends the tool arguments with the START of the call only —
+            // the end event carries the result, not the arguments. Without
+            // this the plugin never learns which file a tool touched, and
+            // every edit escalated to a whole-project refresh (issue #9).
+            "tool_execution_start" -> {
+                val callId = event["toolCallId"]?.jsonPrimitive?.contentOrNull ?: return
+                // A call whose end never arrives would leak its entry — the
+                // tracker only holds the calls in flight.
+                toolArgsByCallId.remember(callId, event["args"] as? JsonObject)
+                return
             }
-            return
+            "tool_execution_end" -> {
+                val tool = event["toolName"]?.jsonPrimitive?.contentOrNull ?: return
+                val callId = event["toolCallId"]?.jsonPrimitive?.contentOrNull
+                val args = callId?.let { toolArgsByCallId.take(it) } ?: (event["args"] as? JsonObject)
+                val plan = VfsRefresh.planForToolCall(tool, args)
+                val paths = synchronized(refreshLock) {
+                    if (plan.whole) {
+                        roundNeedsWholeRefresh = true
+                        emptyList()
+                    } else {
+                        roundRefreshPaths.addAll(plan.paths)
+                        plan.paths
+                    }
+                }
+                // The named files are refreshed right away, so the IDE shows
+                // the change while pi is still working.
+                if (paths.isNotEmpty()) {
+                    synchronized(refreshLock) { pendingRefreshPaths.addAll(paths) }
+                    scheduleVfsRefresh()
+                }
+                return
+            }
+            "agent_settled" -> {
+                // The round is over. What it touched is refreshed exactly; the
+                // whole tree is only refreshed when a tool could not name the
+                // files it touched. The old behaviour — refreshing the whole
+                // project on every settle — is what made the IDE flash and
+                // drop the caret (issue #9).
+                val plan = synchronized(refreshLock) {
+                    val p = VfsRefresh.planForRound(roundRefreshPaths, roundNeedsWholeRefresh)
+                    roundRefreshPaths.clear()
+                    roundNeedsWholeRefresh = false
+                    p
+                }
+                synchronized(refreshLock) {
+                    if (plan.whole) pendingWholeRefresh = true else pendingRefreshPaths.addAll(plan.paths)
+                }
+                scheduleVfsRefresh()
+                return
+            }
         }
-        if (type != "tool_execution_end") return
-        val tool = event["toolName"]?.jsonPrimitive?.contentOrNull ?: return
-        val paths = VfsRefresh.pathsForEvent(tool, event["args"] as? JsonObject)
-        synchronized(refreshLock) {
-            if (paths == null) pendingWholeRefresh = true else pendingRefreshPaths.addAll(paths)
-        }
-        scheduleVfsRefresh()
     }
 
     private fun scheduleVfsRefresh() {
@@ -1108,23 +1195,102 @@ class BridgeService(private val project: Project) : Disposable {
         synchronized(refreshLock) {
             whole = pendingWholeRefresh
             paths = pendingRefreshPaths.toList()
-            pendingWholeRefresh = false
             pendingRefreshPaths.clear()
+            // The flag is TAKEN here. It is re-armed only when the refresh
+            // could not run yet (the rate limit) — a project without a base
+            // path must not leave it set for every later flush.
+            pendingWholeRefresh = false
         }
         if (!whole && paths.isEmpty()) return
         val lfs = com.intellij.openapi.vfs.LocalFileSystem.getInstance()
         val onFinish = Runnable { invalidateFilesCache() }
+        // The named files always refresh — they are exactly the files pi
+        // touched, so this is cheap and it cannot disturb anything else.
+        val ioFiles = paths.mapNotNull { toVfsRefreshPath(it) }
+        if (ioFiles.isNotEmpty()) lfs.refreshIoFiles(ioFiles, true, true, onFinish)
         if (whole) {
-            val root = project.basePath?.let { java.io.File(it) } ?: return
-            lastWholeRefreshAt = System.currentTimeMillis()
-            lfs.refreshIoFiles(listOf(root), true, true, onFinish)
-        } else {
-            val ioFiles = paths.mapNotNull { toVfsRefreshPath(it) }
-            if (ioFiles.isEmpty()) return
-            lfs.refreshIoFiles(ioFiles, true, true, onFinish)
+            val root = project.basePath?.let { java.io.File(it) }
+            if (root != null) {
+                // The whole-project refresh is the expensive one — it re-reads
+                // every file in the project. It is rate-limited so a burst of
+                // shell commands cannot hammer the VFS (FR-011 + plan risk).
+                val now = System.currentTimeMillis()
+                if (now - lastWholeRefreshAt >= WHOLE_REFRESH_MIN_INTERVAL_MS) {
+                    lastWholeRefreshAt = now
+                    refreshWholeProject(root, lfs, onFinish)
+                } else {
+                    // Stay pending: the next flush picks the whole refresh up.
+                    synchronized(refreshLock) { pendingWholeRefresh = true }
+                    LOG.info("vfs-refresh: whole deferred (rate limited)")
+                    scheduleVfsRefresh()
+                }
+            }
         }
         // No paths in the log: tool arguments can embed user content.
         LOG.info("vfs-refresh: whole=$whole paths=${paths.size}")
+    }
+
+    /**
+     * Refreshes the whole project tree — the escape hatch for a tool that
+     * could not name the files it touched.
+     *
+     * 9: the document the user is editing right now is left out of the
+     * refresh. Refreshing it reloads the document, the caret jumps and the
+     * IDE flashes. The tree is walked down to that file and everything else
+     * is refreshed as usual.
+     */
+    private fun refreshWholeProject(
+        root: java.io.File,
+        lfs: com.intellij.openapi.vfs.LocalFileSystem,
+        onFinish: Runnable,
+    ) {
+        val excluded = focusedEditorFilePath()
+        val plan = VfsRefresh.wholeRefreshTargets(root.path, excluded) { dir ->
+            val children = java.io.File(dir).listFiles() ?: return@wholeRefreshTargets emptyList()
+            children.map { it.path }
+        }
+        val deep = plan.deep.mapNotNull { path -> java.io.File(path).takeIf { it.exists() } }
+        val shallow = plan.shallow.mapNotNull { path -> java.io.File(path).takeIf { it.exists() } }
+        if (deep.isEmpty() && shallow.isEmpty()) {
+            // Nothing to single out — refresh the tree as it was.
+            lfs.refreshIoFiles(listOf(root), true, true, onFinish)
+            return
+        }
+        // The cache is invalidated once, after the last refresh went out.
+        if (deep.isNotEmpty()) {
+            lfs.refreshIoFiles(deep, true, true, if (shallow.isEmpty()) onFinish else null)
+        }
+        if (shallow.isNotEmpty()) lfs.refreshIoFiles(shallow, false, true, onFinish)
+    }
+
+    /**
+     * The file the focused editor shows, or null when no editor has focus.
+     *
+     * The editor state is only defined on the EDT, so the lookup hops there.
+     * A failure (a disposed project, a busy EDT) must not cost the refresh
+     * itself: the whole tree is then refreshed as before.
+     */
+    private fun focusedEditorFilePath(): String? {
+        val app = ApplicationManager.getApplication()
+        return try {
+            if (app.isDispatchThread) {
+                readFocusedEditorFilePath()
+            } else {
+                var path: String? = null
+                app.invokeAndWait { path = readFocusedEditorFilePath() }
+                path
+            }
+        } catch (e: Exception) {
+            LOG.debug("focused editor lookup failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun readFocusedEditorFilePath(): String? {
+        val editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).selectedTextEditor
+            ?: return null
+        val document = editor.document ?: return null
+        return com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getFile(document)?.path
     }
 
     /**
@@ -1174,6 +1340,37 @@ class BridgeService(private val project: Project) : Disposable {
         }, instanceId)
     }
 
+    /**
+     * The pi version currently installed on disk.
+     *
+     * Separate from [pushStateEvent] on purpose: that event carries the
+     * version of the pi **process** (a snapshot from when it started), while
+     * this one carries the version of the pi **installation**. They differ
+     * exactly when the user upgraded pi outside the IDE, and the status bar
+     * has to show both (issue #6).
+     */
+    private fun pushDiskVersionEvent(version: String?, instanceId: Int = 1) {
+        push(buildJsonObject {
+            put("t", "event")
+            put("name", "pi-disk-version")
+            put("data", buildJsonObject {
+                put("version", version ?: "")
+            })
+        }, instanceId)
+    }
+
+    /**
+     * Starts watching the on-disk pi version and reports it to the frontend.
+     *
+     * Called once per project when the bridge wires up; the watcher polls on a
+     * slow tick and only pushes when the version actually changed.
+     */
+    private fun watchDiskVersion(instanceId: Int = 1) {
+        val watcher = project.getService(dev.pi.agent.process.PiDiskVersionWatcher::class.java)
+        watcher.addListener { version -> pushDiskVersionEvent(version, instanceId) }
+        watcher.start()
+    }
+
     fun push(record: JsonObject, instanceId: Int = 1) {
         transport.push(record, instanceId)
     }
@@ -1221,9 +1418,13 @@ class BridgeService(private val project: Project) : Disposable {
      * prompt text atomically — two separate events would race the store.
      */
     fun pushIdePrompt(text: String, refs: List<Pair<String, Boolean>> = emptyList()) {
+        // Issue #7: the action belongs to the instance the user is looking
+        // at, not to instance 1 — otherwise every IDE action landed in the
+        // first tab no matter which one was open.
+        val instanceId = currentInstanceId()
         // Ensure a pi process exists and the frontend gets state events.
-        wirePiEvents()
-        PiProcessManager.getInstance(project).client()
+        wirePiEvents(instanceId)
+        PiProcessManager.getInstance(project).client(instanceId)
         push(buildJsonObject {
             put("t", "event")
             put("name", "ide")
@@ -1234,7 +1435,35 @@ class BridgeService(private val project: Project) : Disposable {
                     put("files", ideRefArray(refs))
                 }
             })
-        })
+        }, instanceId)
+    }
+
+    /**
+     * The pi instance an IDE-initiated action belongs to (issue #7).
+     *
+     * The tool window's selected content decides; when that is not a pi
+     * instance (a browser tab) the pi instance that was selected last is
+     * used. When nothing is determinable the caller keeps the old behaviour
+     * and talks to instance 1.
+     */
+    private fun currentInstanceId(): Int {
+        val selected = selectedPiInstanceId()
+        val lastSelected = dev.pi.agent.toolwindow.PiAgentToolWindowFactory.lastSelectedPiInstanceId(project)
+        return resolveTargetInstance(selected, lastSelected, livePiInstanceIds()) ?: 1
+    }
+
+    /** The pi instance whose tab is selected right now, if any. */
+    private fun selectedPiInstanceId(): Int? {
+        val content = ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)
+            ?.contentManager?.selectedContent ?: return null
+        return (content.component as? dev.pi.agent.toolwindow.PiAgentPanel)?.id
+    }
+
+    /** The pi instances that currently have a tab in the tool window. */
+    private fun livePiInstanceIds(): Set<Int> {
+        val manager = ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID)?.contentManager
+            ?: return emptySet()
+        return manager.contents.mapNotNull { (it.component as? dev.pi.agent.toolwindow.PiAgentPanel)?.id }.toSet()
     }
 
     /** `files` payload shared by pushIdePrompt / pushIdeRefs: (path, isDirectory). */
@@ -1260,8 +1489,11 @@ class BridgeService(private val project: Project) : Disposable {
      */
     fun pushIdeRefs(refs: List<Pair<String, Boolean>>, fromDrop: Boolean = false) {
         if (refs.isEmpty()) return
-        wirePiEvents()
-        PiProcessManager.getInstance(project).client()
+        // Issue #7: same routing as pushIdePrompt — the references belong to
+        // the instance the user is looking at.
+        val instanceId = currentInstanceId()
+        wirePiEvents(instanceId)
+        PiProcessManager.getInstance(project).client(instanceId)
         push(buildJsonObject {
             put("t", "event")
             put("name", "ide")
@@ -1270,7 +1502,7 @@ class BridgeService(private val project: Project) : Disposable {
                 put("files", ideRefArray(refs))
                 if (fromDrop) put("fromDrop", true)
             })
-        })
+        }, instanceId)
     }
 
     /**
@@ -1304,6 +1536,31 @@ class BridgeService(private val project: Project) : Disposable {
         // 真机诊断：一次都没出现这条，说明页面根本没派发 HTML5 drop。
         LOG.info("Pi Agent takeDrop: ${paths.size} path(s) -> ${refs.size} ref(s)")
         return buildJsonObject { put("refs", refsJson(refs)) }
+    }
+
+    /**
+     * 031 FR-4/FR-15: the webview knows only the NAME of a pasted file; the
+     * absolute path lives on the system clipboard. Match the names the user
+     * pasted against the clipboard's file list and hand back the paths.
+     *
+     * A name that matches nothing (or several) is simply left out — the
+     * composer tells the user which file could not be placed.
+     */
+    private fun filesTakeClipboard(params: JsonObject): JsonObject {
+        val names = (params["names"] as? kotlinx.serialization.json.JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.content }
+            ?: emptyList()
+        val matches = IdeClipboard.matchFiles(names)
+        return buildJsonObject {
+            put("matches", buildJsonArray {
+                for ((name, path) in matches) {
+                    add(buildJsonObject {
+                        put("name", name)
+                        put("path", path)
+                    })
+                }
+            })
+        }
     }
 
     /**
@@ -1396,6 +1653,85 @@ class BridgeService(private val project: Project) : Disposable {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // 20261204-221808 文件/目录链接右键菜单：归一化 + 探测 + 系统定位。
+    // 存在性与类型一律由这里（真实文件系统）判定，前端不得凭后缀猜（§7.3）。
+    // -----------------------------------------------------------------------
+
+    private fun osKind(): OsKind = when {
+        com.intellij.openapi.util.SystemInfo.isWindows -> OsKind.WINDOWS
+        com.intellij.openapi.util.SystemInfo.isMac -> OsKind.MAC
+        else -> OsKind.LINUX
+    }
+
+    private fun normalizePath(raw: String): Normalized {
+        val os = osKind()
+        return PathNormalizer.normalize(
+            raw = raw,
+            root = project.basePath,
+            os = os,
+            exists = { runCatching { java.nio.file.Files.exists(java.nio.file.Path.of(it)) }.getOrDefault(false) },
+            isDirectory = { runCatching { java.nio.file.Files.isDirectory(java.nio.file.Path.of(it)) }.getOrDefault(false) },
+        )
+    }
+
+    /** `ide.probePaths` — 批量归一化 + 存在性 + 类型（目录链接识别的唯一权威来源）。 */
+    private fun probePaths(params: JsonObject): JsonObject {
+        val inputs = params["paths"] as? JsonArray ?: JsonArray(emptyList())
+        val results = inputs.mapNotNull { (it as? JsonPrimitive)?.content }
+            .distinct()
+            .take(MAX_PROBE_PATHS)
+            .map { raw ->
+                val n = normalizePath(raw)
+                buildJsonObject {
+                    put("path", raw)
+                    put("exists", n.kind != Kind.NONE)
+                    put("kind", when (n.kind) {
+                        Kind.FILE -> "file"
+                        Kind.DIR -> "dir"
+                        Kind.NONE -> "none"
+                    })
+                    n.absPath?.let { put("absPath", it) }
+                    n.reason?.let { put("reason", it.name.lowercase().replace('_', '-')) }
+                }
+            }
+        return buildJsonObject { put("results", buildJsonArray { results.forEach { add(it) } }) }
+    }
+
+    /** `ide.pathCapabilities` — 两项能力分开报，前端据此显式降级（FR-8b）。 */
+    private fun pathCapabilities(): JsonObject {
+        val caps = PathReveal.capabilities(IdePlatform)
+        return buildJsonObject {
+            put("canRevealFile", caps.canRevealFile)
+            put("canOpenDirectory", caps.canOpenDirectory)
+            put("fileManagerName", caps.fileManagerName)
+        }
+    }
+
+    /** `ide.revealPath` — 同步前置校验 + 交给系统文件管理器。平台动作只当「已发起」。 */
+    private fun revealPath(params: JsonObject): JsonObject {
+        val path = (params["path"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+            ?: throw IllegalArgumentException("ide.revealPath requires path")
+        val kind = when ((params["kind"] as? JsonPrimitive)?.content) {
+            "dir" -> Kind.DIR
+            else -> Kind.FILE
+        }
+        val normalized = normalizePath(path)
+        val result = PathReveal.reveal(
+            raw = path,
+            kind = kind,
+            normalized = normalized,
+            platform = IdePlatform,
+            remote = PathReveal.isRemotePath(normalized.absPath ?: path),
+        )
+        return buildJsonObject {
+            put("ok", result.ok)
+            result.absPath?.let { put("absPath", it) }
+            result.mode?.let { put("mode", it) }
+            result.reason?.let { put("reason", it) }
+        }
+    }
+
     /** Deletes a tool-window instance's temp paste files (FR-013); failures are logged, never thrown. */
     private fun cleanupPasteTempFiles(instanceId: Int) {
         val files = pasteTempFiles.remove(instanceId) ?: return
@@ -1435,8 +1771,13 @@ class BridgeService(private val project: Project) : Disposable {
         private const val MAX_FILES = 5000
         private const val VFS_REFRESH_DEBOUNCE_MS = 400L
         private const val WHOLE_REFRESH_MIN_INTERVAL_MS = 2_000L
+
+        /** How many tool calls in flight are remembered (issue #9). */
+        private const val MAX_TRACKED_TOOL_CALLS = 64
         private const val MAX_BASELINES = 50
         private const val MAX_BASELINE_BYTES = 2L * 1024 * 1024
+        /** 20261204-221808 FR-8d: 单批探测上限，避免长会话里 RPC 风暴。 */
+        private const val MAX_PROBE_PATHS = 64
         private val EXCLUDED_PATHS = listOf(
             "/node_modules/", "/build/", "/target/", "/dist/", "/out/",
             "/.git/", "/.idea/", "/.gradle/", "/vendor/",
@@ -1445,4 +1786,39 @@ class BridgeService(private val project: Project) : Disposable {
         @JvmStatic
         fun getInstance(project: Project): BridgeService = project.getService(BridgeService::class.java)
     }
+}
+
+/**
+ * The id of the plugin's tool window.
+ *
+ * The IDE actions, the status widget and the instance router all address the
+ * same tool window; the name is repeated in a few places, so it lives here.
+ */
+internal const val TOOL_WINDOW_ID = "Pi Agent"
+
+/**
+ * Which pi instance an IDE-initiated action belongs to (issue #7).
+ *
+ * The rule (spec 20261127-214745, plan.md §2.1):
+ *
+ *  1. the tool window's selected content is a pi instance → that instance
+ *  2. otherwise the pi instance that was selected last → that instance
+ *  3. otherwise nothing is determinable → null, and the caller keeps the old
+ *     behaviour (instance 1)
+ *
+ * A closed instance is never the target: its tab is gone and so is its
+ * frontend — routing there would drop the action silently (FR-004).
+ *
+ * @param selectedId the pi instance whose tab is selected right now, if any
+ * @param lastSelectedId the pi instance that was selected last, if any
+ * @param liveIds the pi instances that currently have a tab
+ */
+internal fun resolveTargetInstance(
+    selectedId: Int?,
+    lastSelectedId: Int?,
+    liveIds: Set<Int>,
+): Int? {
+    if (selectedId != null && selectedId in liveIds) return selectedId
+    if (lastSelectedId != null && lastSelectedId in liveIds) return lastSelectedId
+    return null
 }

@@ -49,6 +49,12 @@ object PiSkills {
         val codexDir: String,
         /** Real home dir, so the UI can shorten external preset labels to `~`. */
         val homeDir: String,
+        /**
+         * The pi agent dir (PI_CODING_AGENT_DIR, default `~/.pi/agent`). Its
+         * `skills/` subdir is pi's user-level skill dir — the panel must name
+         * that path, not the never-read `~/.pi/skills`.
+         */
+        val agentDir: String,
     )
 
     /**
@@ -68,7 +74,9 @@ object PiSkills {
         val projectSettings = projectSettingsFile?.let(::readSettings)
 
         val exclusions = collectExclusions(listOfNotNull(userSettings, projectSettings))
-        val externalDirs = positiveDirEntries(userSettings)
+        // 13: an entry written as "~/…" is expanded back to its absolute path
+        // before it is used as a directory.
+        val externalDirs = positiveDirEntries(userSettings).map { expandSettingsPath(it, userHome) }
 
         data class Source(val dir: File, val source: String, val scope: String)
         val sources = buildList {
@@ -94,12 +102,10 @@ object PiSkills {
         for (source in sources) {
             if (!source.dir.isDirectory) continue
             val files = mutableListOf<File>()
-            source.dir.walkTopDown()
-                .filter { it.name == "SKILL.md" && it.isFile }
-                .forEach { file ->
-                    val key = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
-                    if (seen.add(key)) files += file
-                }
+            collectSkillFiles(source.dir).forEach { file ->
+                val key = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+                if (seen.add(key)) files += file
+            }
             for (file in files) {
                 val front = PiManage.parseFrontmatter(file)
                 val name = front["name"] ?: file.parentFile.name
@@ -123,7 +129,43 @@ object PiSkills {
             claudeDir = normalizePath(File(userHome, ".claude/skills").absolutePath),
             codexDir = normalizePath(File(userHome, ".codex/skills").absolutePath),
             homeDir = normalizePath(userHome.absolutePath),
+            agentDir = normalizePath(agentDir.absolutePath),
         )
+    }
+
+    /**
+     * The SKILL.md files pi would actually load under [root].
+     *
+     * pi's discovery (verified against pi 1.7.0 with a fake HOME + the RPC
+     * `get_commands` command): **a directory that contains a SKILL.md is a
+     * skill, and pi does not look inside it any further.** A directory
+     * *without* one is only a grouping directory, so the search continues
+     * into it.
+     *
+     * A plain `walkTopDown` therefore over-reports: on this machine the
+     * four files under `~/.agents/skills/microsoft-foundry/models/deploy-model`
+     * were listed by the panel while pi loaded none of them — the
+     * `microsoft-foundry` directory has its own SKILL.md, so pi stops there.
+     */
+    internal fun collectSkillFiles(root: File): List<File> {
+        val found = mutableListOf<File>()
+        val queue = ArrayDeque<File>()
+        queue.addLast(root)
+        while (queue.isNotEmpty()) {
+            val dir = queue.removeFirst()
+            val own = File(dir, "SKILL.md")
+            if (own.isFile) {
+                // A skill directory: pi stops here, its subdirectories are
+                // never searched.
+                found += own
+                continue
+            }
+            // A grouping directory: keep going.
+            dir.listFiles()
+                ?.filter { it.isDirectory }
+                ?.forEach { queue.addLast(it) }
+        }
+        return found
     }
 
     /**
@@ -217,6 +259,45 @@ object PiSkills {
     }
 
     internal fun normalizePath(path: String): String = path.replace('\\', '/').trimEnd('/')
+
+    /**
+     * The path pi's settings.json should carry for [dir].
+     *
+     * 13: a directory under the real user home is written as `~/…`, so the
+     * settings file does not spell out the user's home directory. pi expands
+     * the tilde itself when it reads the `skills` array (verified against
+     * pi 1.6.1: dist/utils/paths.js `normalizePath` → `join(home, …)`,
+     * reached via dist/core/package-manager.js `resolveLocalEntries` →
+     * `resolvePathFromBase`), so the short form means the same directory
+     * to pi.
+     *
+     * A path outside the home stays absolute — the tilde would point
+     * somewhere else.
+     */
+    internal fun settingsPathFor(dir: String, userHome: File): String {
+        val normalized = normalizePath(dir)
+        if (normalized.isBlank()) return normalized
+        val home = normalizePath(userHome.absolutePath)
+        if (home.isBlank()) return normalized
+        if (normalized.equals(home, ignoreCase = true)) return "~"
+        if (!normalized.startsWith("$home/", ignoreCase = true)) return normalized
+        return "~/" + normalized.substring(home.length + 1)
+    }
+
+    /**
+     * The absolute path a settings entry stands for.
+     *
+     * The read side of the same coin as [settingsPathFor]: an entry written
+     * as `~/…` has to be expanded before it can be resolved against the
+     * filesystem. A path that is already absolute is returned unchanged.
+     */
+    internal fun expandSettingsPath(entry: String, userHome: File): String {
+        val normalized = normalizePath(entry)
+        if (normalized == "~") return normalizePath(userHome.absolutePath)
+        if (!normalized.startsWith("~/")) return normalized
+        val home = normalizePath(userHome.absolutePath)
+        return normalizePath(File(home, normalized.removePrefix("~/")).absolutePath)
+    }
 
     /**
      * Display shortening (T1507): `~` for anything under the real home,
@@ -350,25 +431,42 @@ object PiSkills {
         return buildJsonObject { put("ok", true); put("changed", changed); put("enabled", enabled) }
     }
 
-    /** External source wiring (Q2): a plain dir entry in the user settings array. */
-    fun setSourceEnabled(dir: String, enabled: Boolean, agentDir: File): JsonObject {
+    /**
+     * External source wiring (Q2): a plain dir entry in the user settings array.
+     *
+     * 13: the entry is written in the short `~/…` form when the directory is
+     * under the real user home — pi expands the tilde itself (see
+     * [settingsPathFor]). The comparison against the existing entries is done
+     * on the expanded paths, so an entry written by an older plugin version
+     * (absolute) is still recognised and removed.
+     */
+    fun setSourceEnabled(
+        dir: String,
+        enabled: Boolean,
+        agentDir: File,
+        userHome: File = File(System.getProperty("user.home")),
+    ): JsonObject {
         val normalized = normalizePath(dir)
         if (normalized.isBlank()) return error("missing dir")
         val targetFile = File(agentDir, "settings.json")
         val settings = readSettings(targetFile) ?: buildJsonObject { }
         val old = skillEntries(settings)
+        val absolute = expandSettingsPath(normalized, userHome)
+        val stored = settingsPathFor(absolute, userHome)
         val updated: JsonArray = if (enabled) {
-            val present = old.any { (it as? JsonPrimitive)?.content?.let { c -> normalizePath(c) == normalized } == true }
+            val present = old.any {
+                (it as? JsonPrimitive)?.content?.let { c -> expandSettingsPath(c, userHome) == absolute } == true
+            }
             if (present) old
             else buildJsonArray {
                 old.forEach { add(it) }
-                add(JsonPrimitive(normalized))
+                add(JsonPrimitive(stored))
             }
         } else {
             buildJsonArray {
                 old.forEach { el ->
                     val raw = (el as? JsonPrimitive)?.content
-                    if (raw == null || normalizePath(raw) != normalized) add(el)
+                    if (raw == null || expandSettingsPath(raw, userHome) != absolute) add(el)
                 }
             }
         }

@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { ContentBlock } from "../store/types";
 import { usePiStore } from "../store/store";
 import { useT } from "../i18n/useT";
 import Icon from "./Icon";
+import { defaultDiffFolded, shouldShowOutput, toolDiffFor, type ToolDiff } from "../lib/toolDiff";
+import { markLocalLayoutChange } from "../lib/localLayout";
+import { piPathHref } from "../lib/linkPaths";
 
 function argSummary(argsJson: string, toolName: string): string {
   try {
@@ -32,62 +35,63 @@ function filePathOf(argsJson: string): string | null {
   }
 }
 
-interface DiffLine {
-  sign: "-" | "+";
-  text: string;
-}
-
 const MAX_DIFF_LINES = 500;
 
-function splitLines(value: unknown): string[] | null {
-  if (typeof value !== "string") return null;
-  return value.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+/**
+ * 折叠状态与「显示全部」：模块级，键取工具卡 id（toolCallId）。
+ *
+ * **不能**放进组件 state：pi 的 message_end 会用权威消息整条替换 assistant
+ * item（新的 item id → React 重挂载 → state 归零），流式结束的那一刻用户
+ * 刚做的折叠/展开就丢了。理由与 Markdown 的 wrapStates 完全同构。
+ */
+const expandOverrides = new Map<string, boolean>();
+const showAllCards = new Set<string>();
+const EXPAND_STATE_MAX = 200;
+
+/** 没有 id 的旧会话/回放卡片：用工具名 + 参数长度兜底，至少不互相串。 */
+function diffKey(id: string, toolName: string, argsJson: string): string {
+  return id || toolName + ":" + argsJson.length;
+}
+
+function readExpanded(key: string, fallback: boolean): boolean {
+  const override = expandOverrides.get(key);
+  return override === undefined ? fallback : override;
+}
+
+function writeExpanded(key: string, expanded: boolean) {
+  if (!expandOverrides.has(key) && expandOverrides.size >= EXPAND_STATE_MAX) {
+    const oldest = expandOverrides.keys().next();
+    if (!oldest.done) expandOverrides.delete(oldest.value);
+  }
+  expandOverrides.set(key, expanded);
 }
 
 /**
- * Simple diff preview for edit / write tool calls: removed lines from
- * old_string, added lines from new_string (write shows its content as all
- * added). Other tools return null and keep the plain card.
+ * edit / write 的 diff 行（B 档）：折叠状态由卡片头统一控制，这里只负责画。
+ * **不再自己套一层滚动**——页面滚一层就够。
  */
-function diffLinesFor(toolName: string, argsJson: string): DiffLine[] | null {
-  let args: Record<string, unknown>;
-  try {
-    args = JSON.parse(argsJson || "{}") as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-  if (toolName === "edit") {
-    const oldLines = splitLines(args["old_string"]);
-    const newLines = splitLines(args["new_string"]);
-    if (oldLines === null && newLines === null) return null;
-    return [
-      ...(oldLines ?? []).map((text): DiffLine => ({ sign: "-", text })),
-      ...(newLines ?? []).map((text): DiffLine => ({ sign: "+", text })),
-    ];
-  }
-  if (toolName === "write") {
-    const lines = splitLines(args["content"] ?? args["text"]);
-    if (lines === null) return null;
-    return lines.map((text): DiffLine => ({ sign: "+", text }));
-  }
-  return null;
-}
-
-function DiffView({ lines }: { lines: DiffLine[] }) {
-  const [showAll, setShowAll] = useState(false);
+function DiffLines({ stateKey, diff, expanded }: { stateKey: string; diff: ToolDiff; expanded: boolean }) {
+  const [showAll, setShowAll] = useState(() => showAllCards.has(stateKey));
   const { t } = useT();
-  const collapsed = !showAll && lines.length > MAX_DIFF_LINES;
-  const visible = collapsed ? lines.slice(0, MAX_DIFF_LINES) : lines;
+  if (!expanded) return null;
+  const collapsed = !showAll && diff.lines.length > MAX_DIFF_LINES;
+  const visible = collapsed ? diff.lines.slice(0, MAX_DIFF_LINES) : diff.lines;
   return (
-    <div className="tool-diff" data-testid="tool-diff">
+    <div className="tool-diff-lines">
       {visible.map((l, i) => (
-        <div key={i} className={`diff-line ${l.sign === "-" ? "diff-del" : "diff-add"}`}>
+        <div key={i} className={"diff-line " + (l.sign === "-" ? "diff-del" : "diff-add")}>
           {l.sign} {l.text}
         </div>
       ))}
       {collapsed ? (
-        <button className="btn diff-show-all" onClick={() => setShowAll(true)}>
-          {t("tool.showAll", { count: lines.length })}
+        <button
+          className="btn diff-show-all"
+          onClick={() => {
+            setShowAll(true);
+            showAllCards.add(stateKey);
+          }}
+        >
+          {t("tool.showAll", { count: diff.lines.length })}
         </button>
       ) : null}
     </div>
@@ -102,58 +106,100 @@ export default function ToolCard({
   /** Session search points at this card's output: expand it (spec 006 T011). */
   forceOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  // The IDE refused the path: show it, like the code-block buttons do. A
-  // link that opens nothing must not look like a link that worked.
-  const [openFailed, setOpenFailed] = useState(false);
-  const isOpen = open || forceOpen === true;
+  // 折叠是整张卡片的统一状态：diff 与输出块一起展开/收起（B 档）。
+  const [expandedOverride, setExpandedOverride] = useState<boolean | undefined>(undefined);
   const { t } = useT();
   const running = !block.done && block.result !== undefined;
   const isError = block.result?.isError ?? false;
   const output = block.result?.output ?? "";
   const duration = block.result?.durationMs;
-  const diff = diffLinesFor(block.toolName, block.argsJson);
+  // 解析一次就够：argsJson 只在 toolcall_delta 期间增长，流式结束后不再变。
+  const diff = useMemo(
+    () => toolDiffFor(block.toolName, block.argsJson),
+    [block.toolName, block.argsJson],
+  );
   const filePath = filePathOf(block.argsJson);
+  const stateKey = diffKey(block.id, block.toolName, block.argsJson);
+  const defaultExpanded = diff ? !defaultDiffFolded(block.toolName) : false;
+  const expanded = expandedOverride ?? (forceOpen === true ? true : readExpanded(stateKey, defaultExpanded));
 
-  const longOutput = output.length > 400;
-  const shownOutput = longOutput && !isOpen ? output.slice(0, 400) + "…" : output;
-  // A finished call with an empty output still has a detail pane worth opening
-  // ("(no output)"): otherwise the whole card looks dead. A call that is still
-  // running only expands once it has something to show.
   const hasResult = block.result !== undefined;
-  const canExpand = hasResult && (output.length > 0 || block.done);
+  // 有 diff 就能折叠；没有 diff 时沿用旧规则（有输出或已结束才有可看的东西）。
+  const canExpand = !!diff || (hasResult && (output.length > 0 || block.done));
+  // write / edit 成功时那句成功文案不渲染；失败时输出是唯一的错误原因。
+  // 例外：会话内搜索命中这段输出时（forceOpen）必须放行 —— 搜索把卡片展开了却
+  // 什么都不给看，等于把命中藏起来（spec 006 T011）。
+  const showOutput = hasResult && (shouldShowOutput(block.toolName, isError) || forceOpen === true);
+  const longOutput = output.length > 400;
+  const shownOutput = longOutput && !expanded ? output.slice(0, 400) + "…" : output;
+
+  const toggle = () => {
+    if (!canExpand) return;
+    // 本地折叠会让消息列变高/变矮：告诉列表「这次别跳底」，内容往下挤、
+    // 卡片原地不动（见 lib/localLayout.ts 与 MessageList 的 ResizeObserver）。
+    markLocalLayoutChange();
+    const next = !expanded;
+    setExpandedOverride(next);
+    writeExpanded(stateKey, next);
+  };
 
   return (
-    <div className={`tool-card ${isError ? "tool-error" : ""}`} data-testid="tool-card">
+    <div
+      className={"tool-card " + (isError ? "tool-error" : "")}
+      data-testid="tool-card"
+      data-expandable={canExpand}
+      onClick={(e) => {
+        // 只有**空白**区域是开关：按钮（路径 / 对比）、meta 里的时长、diff 正文
+        // 都不折叠 —— 那些地方要么有独立动作，要么是用来读和选中的。
+        const target = e.target as HTMLElement;
+        // 输出框与 diff 正文是**用来读和选中的**：点它们不折叠。输出框里
+        // 文字下面的空白也在框内（read 的输出框有固定高度），同样不折叠。
+        if (target.closest("button, a, .tool-meta, .tool-diff, .tool-output")) return;
+        toggle();
+      }}
+    >
       <div
         className="tool-card-head"
-        data-expandable={canExpand}
-        aria-expanded={canExpand ? isOpen : undefined}
-        onClick={() => canExpand && setOpen((o) => !o)}
+        aria-expanded={canExpand ? expanded : undefined}
+        tabIndex={canExpand ? 0 : undefined}
+        onKeyDown={(e) => {
+          // 内层按钮（路径 / 对比）自己的 Enter 不该顺带折叠卡片。
+          if (e.target !== e.currentTarget) return;
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          toggle();
+        }}
       >
         <span className="tool-icon">{toolIcon(block.toolName)}</span>
         <span className="tool-name">{block.toolName}</span>
+        {diff ? (
+          // ±计数紧贴工具名：它回答的是「这次调用改了什么」，属于名字那一侧。
+          <span className="tool-diff-stat">
+            <span className="diff-add">+{diff.added}</span>{" "}
+            <span className="diff-del">-{diff.removed}</span>
+          </span>
+        ) : null}
         {filePath ? (
           // A real <button>: a <span onClick> cannot be reached with the
           // keyboard, and the file path is the one thing in a tool card worth
-          // opening. The card head toggles the output pane, hence
+          // opening. The card head toggles the folded state, hence
           // stopPropagation — the same rule the Diff button follows.
-          <button
-            type="button"
+          <a
             className="tool-args tool-file-link"
             data-testid="tool-file-link"
-            title={`${block.argsJson} · ${t("tool.openInIde")}`}
+            href={piPathHref(filePath)}
+            title={block.argsJson + " · " + t("tool.openInIde")}
             onClick={(e) => {
               e.stopPropagation();
-              void usePiStore.getState().openFile(filePath, 1).then((ok) => {
-                if (ok) return;
-                setOpenFailed(true);
-                setTimeout(() => setOpenFailed(false), 1200);
-              });
+              // `pi-path:` 不可导航：拦掉默认行为，交给 IDE。
+              e.preventDefault();
+              // 20261204-221808 用户口径：能用 IDE 打开才触发；IDE 拒绝就
+              // **不要触发**——不闪 ✗，点击不留任何痕迹（右键菜单仍可用）。
+              void usePiStore.getState().openFile(filePath, 1);
             }}
           >
-            {openFailed ? "✗" : argSummary(block.argsJson, block.toolName)}
-          </button>
+            {argSummary(block.argsJson, block.toolName)}
+          </a>
         ) : (
           <span className="tool-args" title={block.argsJson}>
             {argSummary(block.argsJson, block.toolName)}
@@ -176,10 +222,18 @@ export default function ToolCard({
           {running ? <span className="spinner" /> : null}
           {isError ? <span className="tool-error-tag">{t("tool.error")}</span> : null}
           {duration != null ? <span className="tool-duration">{(duration / 1000).toFixed(1)}s</span> : null}
+
         </span>
       </div>
-      {diff ? <DiffView lines={diff} /> : null}
-      {isOpen && canExpand ? <pre className="tool-output">{shownOutput || t("tool.noOutput")}</pre> : null}
+      {diff ? (
+        // 点 diff 正文不折叠：那是用来读和选中的，选中时误折叠最烦人。
+        <div className="tool-diff" data-testid="tool-diff" onClick={(e) => e.stopPropagation()}>
+          <DiffLines stateKey={stateKey} diff={diff} expanded={expanded} />
+        </div>
+      ) : null}
+      {expanded && showOutput ? (
+        <pre className="tool-output">{shownOutput || t("tool.noOutput")}</pre>
+      ) : null}
     </div>
   );
 }

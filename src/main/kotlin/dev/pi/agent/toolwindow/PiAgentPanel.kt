@@ -1,23 +1,35 @@
 package dev.pi.agent.toolwindow
 
 import com.intellij.ide.BrowserUtil
+import com.intellij.notification.NotificationGroupManager
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.Project
 import com.intellij.ui.jcef.JBCefApp
 import com.intellij.ui.jcef.JBCefBrowser
+import dev.pi.agent.PiAgentBundle
 import dev.pi.agent.bridge.BridgeService
 import dev.pi.agent.bridge.DropPaths
 import dev.pi.agent.bridge.DropRefs
 import dev.pi.agent.bridge.DropSource
+import dev.pi.agent.bridge.IdePlatform
+import dev.pi.agent.bridge.Kind
+import dev.pi.agent.bridge.LinkMenu
+import dev.pi.agent.bridge.PathNormalizer
+import dev.pi.agent.bridge.PathReveal
 import dev.pi.agent.process.PiProcessManager
 import dev.pi.agent.ui.LocalUiServer
 import dev.pi.agent.ui.PiUiErrorPanel
 import org.cef.CefSettings
 import org.cef.browser.CefBrowser
 import org.cef.browser.CefFrame
+import org.cef.callback.CefContextMenuParams
 import org.cef.callback.CefDragData
+import org.cef.callback.CefMenuModel
+import org.cef.handler.CefContextMenuHandlerAdapter
 import org.cef.handler.CefDisplayHandlerAdapter
 import org.cef.handler.CefDragHandler
 import org.cef.handler.CefLifeSpanHandlerAdapter
@@ -26,6 +38,7 @@ import org.cef.handler.CefLoadHandlerAdapter
 import org.cef.handler.CefRequestHandlerAdapter
 import org.cef.network.CefRequest
 import java.awt.BorderLayout
+import java.awt.datatransfer.StringSelection
 import java.awt.datatransfer.Transferable
 import java.awt.dnd.DropTarget
 import java.awt.dnd.DropTargetAdapter
@@ -91,6 +104,8 @@ class PiAgentPanel(private val project: Project, private val instanceId: Int = 1
         ): Boolean {
             val url = request?.url ?: return false
             if (url.startsWith("http://127.0.0.1:") || url.startsWith("http://localhost:")) return false
+            // `pi-path:` 只为把路径带进 CEF 菜单而存在，绝不能导航（会白屏）。
+            if (LinkMenu.isPiPathUrl(url)) return true
             BrowserUtil.browse(url)
             return true // cancel in-IDE navigation
         }
@@ -112,8 +127,154 @@ class PiAgentPanel(private val project: Project, private val instanceId: Int = 1
         ): Boolean {
             val url = targetUrl ?: return false
             if (url.startsWith("http://127.0.0.1:") || url.startsWith("http://localhost:")) return false
+            // 中键 / Ctrl+点击 / `target=_blank` 走的是这条通道，不是 onBeforeBrowse：
+            // `pi-path:` 落到这里同样必须只取消、不 browse（否则系统浏览器会收到
+            // 一个它不认识的 scheme）。
+            if (LinkMenu.isPiPathUrl(url)) return true
             BrowserUtil.browse(url)
             return true // cancel the popup browser
+        }
+    }
+
+    /**
+     * 20261204-221808（原生菜单改造）：文件 / 目录链接的**原生**右键菜单。
+     *
+     * 参照 `feat/in-app-browser` 的 `PiBrowserHandlers` / chat 面板 handler：
+     * 往 CEF 自带的 `CefMenuModel` **追加**条目，而不是清空它——F-211 的教训是
+     * 清空会删掉「在新标签打开 / 复制链接地址 / 保存图片」。未知 commandId 一律
+     * 返回 false 交还 CEF。
+     *
+     * 路径怎么拿到：链接是 `<span data-path>`（**没有 href**），`params.linkUrl`
+     * 必为空，所以前端把路径编码进 `href="pi-path:<encoded>"`（见
+     * `web/src/lib/linkPaths.ts`）。这个 scheme 只用于让 CEF 把路径带过来：
+     * [linkHandler] 会取消任何 `pi-path:` 导航，前端左键也 `preventDefault`。
+     *
+     * 判不出来（不存在 / 不合法 / 项目根未知）→ **什么都不追加**，用户看到的是
+     * CEF 原样菜单（FR-11 不拦截）。
+     */
+    private val contextMenuHandler = object : CefContextMenuHandlerAdapter() {
+        override fun onBeforeContextMenu(
+            browser: CefBrowser?,
+            frame: CefFrame?,
+            params: CefContextMenuParams?,
+            model: CefMenuModel?,
+        ) {
+            val m = model ?: return
+            val path = LinkMenu.decodePiPath(params?.linkUrl) ?: return
+            val decision = LinkMenu.decide(normalizeForMenu(path), PathReveal.capabilities(IdePlatform))
+            if (!decision.shouldAppend) return
+            m.addSeparator()
+            for (entry in decision.entries) {
+                val id = CefMenuModel.MenuId.MENU_ID_USER_FIRST + entry.item.commandId
+                m.addItem(id, PiAgentBundle.message(LinkMenu.labelKey(entry.item)))
+                if (!entry.enabled) m.setEnabled(id, false)
+            }
+        }
+
+        override fun onContextMenuCommand(
+            browser: CefBrowser?,
+            frame: CefFrame?,
+            params: CefContextMenuParams?,
+            commandId: Int,
+            eventFlags: Int,
+        ): Boolean {
+            val path = LinkMenu.decodePiPath(params?.linkUrl) ?: return false
+            val item = LinkMenu.Item.of(commandId - CefMenuModel.MenuId.MENU_ID_USER_FIRST) ?: return false
+            val normalized = normalizeForMenu(path)
+            when (item) {
+                LinkMenu.Item.COPY_PATH -> copyToClipboard(normalized.absPath ?: path)
+                LinkMenu.Item.OPEN_IN_IDE -> openInIde(path)
+                else -> runReveal(path, normalized, item)
+            }
+            return true
+        }
+    }
+
+    /** `pi-path:<encoded>` → 原始路径文本；不是这个 scheme 就返回 null。 */
+    /** 与 `BridgeService.normalizePath` 同一口径（存在性只在这里判一次）。 */
+    private fun normalizeForMenu(path: String) = PathNormalizer.normalize(
+        raw = path,
+        root = project.basePath,
+        os = when {
+            com.intellij.openapi.util.SystemInfo.isWindows -> dev.pi.agent.bridge.OsKind.WINDOWS
+            com.intellij.openapi.util.SystemInfo.isMac -> dev.pi.agent.bridge.OsKind.MAC
+            else -> dev.pi.agent.bridge.OsKind.LINUX
+        },
+        exists = { runCatching { java.nio.file.Files.exists(java.nio.file.Path.of(it)) }.getOrDefault(false) },
+        isDirectory = { runCatching { java.nio.file.Files.isDirectory(java.nio.file.Path.of(it)) }.getOrDefault(false) },
+    )
+
+    /** 定位 / 开目录：失败必须可见（FR-7）——原生菜单点完就消失，只能用气球。 */
+    private fun runReveal(path: String, normalized: dev.pi.agent.bridge.Normalized, item: LinkMenu.Item) {
+        val kind = if (item == LinkMenu.Item.OPEN_DIR) Kind.DIR else Kind.FILE
+        val result = PathReveal.reveal(
+            raw = path,
+            kind = kind,
+            normalized = normalized,
+            platform = IdePlatform,
+            remote = PathReveal.isRemotePath(normalized.absPath ?: path),
+        )
+        if (!result.ok) notifyFailure(result.reason)
+    }
+
+    private fun openInIde(path: String) {
+        ApplicationManager.getApplication().invokeLater {
+            val vf = runCatching {
+                val io = resolveForMenu(path) ?: return@runCatching null
+                com.intellij.openapi.vfs.LocalFileSystem.getInstance().findFileByIoFile(io)
+            }.getOrNull()
+            if (vf == null) {
+                notifyFailure("not-found")
+                return@invokeLater
+            }
+            runCatching {
+                com.intellij.openapi.fileEditor.OpenFileDescriptor(project, vf, 0, 0).navigate(true)
+            }.onFailure { notifyFailure("invalid") }
+        }
+    }
+
+    private fun resolveForMenu(path: String): java.io.File? {
+        val expanded = if (path.startsWith("~/") || path.startsWith("~\\")) {
+            java.io.File(System.getProperty("user.home"), path.drop(2)).absolutePath
+        } else {
+            path
+        }
+        val file = java.io.File(expanded)
+        if (file.isAbsolute) return file
+        val root = project.basePath ?: return null
+        return java.io.File(root, expanded)
+    }
+
+    /** IDE 侧剪贴板（与浏览器分支同款），不依赖 JCEF 的 execCommand 激活窗口。 */
+    private fun copyToClipboard(text: String) {
+        ApplicationManager.getApplication().invokeLater {
+            runCatching { CopyPasteManager.getInstance().setContents(StringSelection(text)) }
+                .onFailure { notifyFailure("copy-failed") }
+        }
+    }
+
+    /**
+     * 失败反馈：原生菜单无法「留在原地显示原因」，改用 IDE 气球通知。
+     * 文案走 IDE 语言包（`PiAgentBundle`），与前端自绘版的键一一对应。
+     */
+    private fun notifyFailure(reason: String?) {
+        val key = when (reason) {
+            "not-found" -> "linkMenu.failed.notFound"
+            "invalid" -> "linkMenu.failed.invalid"
+            "no-project-root" -> "linkMenu.failed.noProjectRoot"
+            "select-unsupported" -> "linkMenu.failed.selectUnsupported"
+            "open-unsupported" -> "linkMenu.failed.openUnsupported"
+            "remote" -> "linkMenu.failed.remote"
+            "copy-failed" -> "linkMenu.copyFailed"
+            else -> "linkMenu.failed.generic"
+        }
+        ApplicationManager.getApplication().invokeLater {
+            runCatching {
+                NotificationGroupManager.getInstance()
+                    .getNotificationGroup("Pi Agent")
+                    .createNotification(PiAgentBundle.message(key), NotificationType.WARNING)
+                    .notify(project)
+            }.onFailure { log.warn("link menu failure notification could not be shown", it) }
         }
     }
 
@@ -354,6 +515,7 @@ class PiAgentPanel(private val project: Project, private val instanceId: Int = 1
             browser = created
             created.jbCefClient.addRequestHandler(linkHandler, created.cefBrowser)
             created.jbCefClient.addLifeSpanHandler(popupHandler, created.cefBrowser)
+            created.jbCefClient.addContextMenuHandler(contextMenuHandler, created.cefBrowser)
             created.jbCefClient.addLoadHandler(loadHandler, created.cefBrowser)
             created.jbCefClient.addDisplayHandler(consoleHandler, created.cefBrowser)
             created.jbCefClient.addDragHandler(dragHandler, created.cefBrowser)
@@ -511,6 +673,7 @@ class PiAgentPanel(private val project: Project, private val instanceId: Int = 1
         browser = null
         runCatching { current.jbCefClient.removeRequestHandler(linkHandler, current.cefBrowser) }
         runCatching { current.jbCefClient.removeLifeSpanHandler(popupHandler, current.cefBrowser) }
+        runCatching { current.jbCefClient.removeContextMenuHandler(contextMenuHandler, current.cefBrowser) }
         runCatching { current.jbCefClient.removeLoadHandler(loadHandler, current.cefBrowser) }
         runCatching { current.jbCefClient.removeDisplayHandler(consoleHandler, current.cefBrowser) }
         runCatching { current.jbCefClient.removeDragHandler(dragHandler, current.cefBrowser) }
@@ -523,13 +686,19 @@ class PiAgentPanel(private val project: Project, private val instanceId: Int = 1
         disposed = true
         healthWatch.stop()
         disposeBrowser()
-        // ContentManager owns the close decision. The factory asks for
-        // confirmation after removal and stops the instance only when the
-        // close is accepted; keeping this callback side-effect free lets a
-        // cancelled close recreate a fresh panel for the same instance.
+        // ContentManager owns the close decision. The factory's CloseTabAction
+        // asks for confirmation BEFORE removing the Content; only an accepted
+        // close disposes this panel. The post-removal CloseGuard then stops the
+        // pi instance. Keeping dispose() side-effect free (browser resources
+        // only) lets the process lifecycle stay in the factory.
     }
 
     private companion object {
+        /**
+         * 链接 `href` 的自定义 scheme 住在 `LinkMenu.PI_PATH_SCHEME`（判定与解码
+         * 都在那里，两条导航通道共用）。绝不导航：见 [linkHandler] / [popupHandler]。
+         */
+
         /** How often the panel checks that the frontend still polls. */
         const val HEALTH_CHECK_INTERVAL_MS = 30_000
 

@@ -23,8 +23,10 @@ test("@ file completion filters and inserts the selected path", async ({ page })
   await expect(menu.locator(".file-item").first()).toContainText("src/store/store.ts");
 
   await page.keyboard.press("Enter");
-  await expect(input).toHaveValue("@src/store/store.ts ");
-  // Menu closes once the token is complete (trailing space ends the query).
+  // 045 / FR-5a: a reference token carries the unified two-space trailing,
+  // the same text a drag or a paste produces.
+  await expect(input).toHaveValue("@src/store/store.ts  ");
+  // Menu closes once the token is complete (the trailing space ends the query).
   await expect(menu).toBeHidden();
 });
 
@@ -70,7 +72,7 @@ test("error boundary wraps the app and is exported", async ({ page }) => {
   await expect(page.getByTestId("composer-input")).toBeVisible();
 });
 
-test("edit tool call renders a diff preview", async ({ page }) => {
+test("edit tool call renders a foldable diff preview", async ({ page }) => {
   await page.getByTestId("composer-input").fill("edit something");
   await page.getByTestId("send-btn").click();
   const editCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) });
@@ -78,10 +80,63 @@ test("edit tool call renders a diff preview", async ({ page }) => {
 
   const diff = editCard.locator(".tool-diff");
   await expect(diff).toBeVisible();
-  await expect(diff.locator(".diff-del").first()).toContainText("createRoot");
-  await expect(diff.locator(".diff-add", { hasText: "StrictMode" }).first()).toBeVisible();
+  // B 档：±计数在**头部**（不是第二行的折叠条），头部就是折叠开关。
+  const stat = editCard.locator(".tool-card-head .tool-diff-stat");
+  await expect(stat).toContainText("+5");
+  await expect(stat).toContainText("-3");
+  // 右侧不再有「无文字的按钮」（caret 已去掉）；折叠状态挂在头部。
+  await expect(editCard.locator(".tool-caret")).toHaveCount(0);
+  const head = editCard.locator(".tool-card-head");
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await expect(diff.locator(".diff-line")).toHaveCount(0);
+  // write / edit 成功时那句成功文案不渲染输出块。
+  await expect(editCard.locator(".tool-output")).toHaveCount(0);
+  // 点「0.0s」这类**非空白**区域不折叠（只有空白才是开关）。
+  await editCard.locator(".tool-duration").click();
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+
+  // 点卡片空白处（头部）即可展开 —— 开关是整张卡片。
+  await editCard.locator(".tool-name").click();
+  await expect(head).toHaveAttribute("aria-expanded", "true");
+  await expect(diff.locator(".diff-line.diff-del").first()).toContainText("createRoot");
+  await expect(diff.locator(".diff-line.diff-add", { hasText: "StrictMode" }).first()).toBeVisible();
+  await expect(editCard.locator(".tool-output")).toHaveCount(0);
   // Well under the 500-line cap: no Show all button.
   await expect(diff.locator(".diff-show-all")).toHaveCount(0);
+});
+
+test("write tool call shows its content unfolded and folds from the head", async ({ page }) => {
+  // ?panel=1 的 scripted run 里有一条权威形状的 write（src/feature.ts）。
+  await page.goto("/?panel=1");
+  await page.getByTestId("composer-input").fill("write a file");
+  await page.getByTestId("send-btn").click();
+  const writeCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "write" }) });
+  await expect(writeCard).toBeVisible({ timeout: 30_000 });
+
+  const diff = writeCard.locator(".tool-diff");
+  const head = writeCard.locator(".tool-card-head");
+  // write 默认展开：新文件的内容就是要看的东西。
+  await expect(head).toHaveAttribute("aria-expanded", "true");
+  await expect(diff.locator(".diff-line.diff-add").first()).toContainText("export const feature = true;");
+  await expect(writeCard.locator(".tool-output")).toHaveCount(0);
+
+  await writeCard.locator(".tool-name").click();
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await expect(diff.locator(".diff-line")).toHaveCount(0);
+});
+
+test("a failed edit still shows the output that explains why", async ({ page }) => {
+  // ?toolError=1：默认 edit 以错误结果收场。
+  await page.goto("/?toolError=1");
+  await page.getByTestId("composer-input").fill("edit something");
+  await page.getByTestId("send-btn").click();
+  const editCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) });
+  await expect(editCard).toBeVisible({ timeout: 30_000 });
+  await expect(editCard).toHaveClass(/tool-error/);
+
+  // 成功文案可以砍，错误原因不行：展开后必须看得见。
+  await editCard.locator(".tool-name").click();
+  await expect(editCard.locator(".tool-output")).toContainText("permission denied");
 });
 
 test("file path references render as clickable ide.openFile links", async ({ page }) => {

@@ -38,6 +38,23 @@ test.describe("manage view (MockBridge)", () => {
     await expect(page.getByTestId("outcome-banner")).toContainText("✓");
   });
 
+  test("the prompts panel explains why a command name is refused", async ({ page }) => {
+    await page.getByTestId("manage-tab-prompts").click();
+    await expect(page.getByTestId("prompts-row").first()).toBeVisible();
+
+    await page.getByTestId("prompts-new").click();
+    // An illegal name says so instead of just greying the create button.
+    await page.getByTestId("prompts-name").fill("Code Review");
+    await expect(page.getByTestId("prompts-name-error")).toBeVisible();
+    await expect(page.getByTestId("prompts-create-confirm")).toBeDisabled();
+
+    // A legal name clears the hint and the button comes back.
+    await page.getByTestId("prompts-name").fill("code-review");
+    await expect(page.getByTestId("prompts-name-error")).toHaveCount(0);
+    await page.getByTestId("prompts-draft").fill("Review the diff.");
+    await expect(page.getByTestId("prompts-create-confirm")).toBeEnabled();
+  });
+
   test("packages panel shows install line and accepts sources", async ({ page }) => {
     await page.getByTestId("manage-tab-packages").click();
     await expect(page.getByTestId("package-row")).toHaveCount(1);
@@ -652,6 +669,24 @@ test.describe("skills panel 034", () => {
 
     // Duplicate names are flagged beyond the first discovery.
     await expect(page.getByTestId("skill-dup-3")).toContainText("Duplicate");
+  });
+
+  test("names pi's real skill dirs and says where pi loads them from", async ({ page }) => {
+    await openManage(page, "skills=rich");
+    await page.getByTestId("manage-tab-skills").click();
+
+    // The user-level pi group must name the agent dir pi actually reads.
+    const userPi = page.getByTestId("skill-source-user-pi");
+    await expect(userPi).toContainText("~/.pi/agent/skills");
+    await expect(userPi).not.toContainText("~/.pi/skills");
+
+    // …and the panel states the four dirs pi loads from, plus the trap.
+    const hint = page.getByTestId("skills-dir-hint");
+    await expect(hint).toBeVisible();
+    await expect(hint).toContainText("~/.pi/agent/skills");
+    await expect(hint).toContainText("~/.agents/skills");
+    await expect(hint).toContainText(".pi/skills");
+    await expect(hint).toContainText(".agents/skills");
   });
 
   test("the hard switch disables a skill and offers the reload bar", async ({ page }) => {

@@ -5,7 +5,8 @@ import { hitsFromItems } from "../lib/search";
 import { displaySkillText } from "../lib/skillDisplay";
 import { imageSrc } from "../lib/imagePreview";
 import { sameActionIds } from "../lib/messageActions";
-import { initialPin, nextPin, type PinState } from "../lib/pin";
+import { BOTTOM_EPS, initialPin, nextPin, type PinState } from "../lib/pin";
+import { consumeLocalLayoutChange } from "../lib/localLayout";
 import { perfMark } from "../lib/perf";
 import { useT } from "../i18n/useT";
 import Markdown from "./Markdown";
@@ -104,8 +105,15 @@ function ItemViewImpl({
           replay. User items have no header (display:none), so the badge is a
           row of its own. */}
       {item.steer ? (
-        <div className="steer-tag" data-testid="steer-tag">
-          {t("chat.steerTag")}
+        <div className="steer-tag" data-testid="steer-tag" data-state={item.steerState ?? "unknown"}>
+          {/* Issue #8 FR-003: the badge says whether the steer is still queued
+              or already injected. An item without a state (an old transcript)
+              falls back to the plain badge. */}
+          {item.steerState === "queued"
+            ? t("chat.steerTagQueued")
+            : item.steerState === "injected"
+              ? t("chat.steerTagInjected")
+              : t("chat.steerTag")}
         </div>
       ) : null}
       <div className="item-header">
@@ -302,6 +310,22 @@ export default function MessageList() {
     const col = el?.querySelector(".message-col");
     if (!el || !(col instanceof HTMLElement)) return;
     const ro = new ResizeObserver(() => {
+      // 用户本地折叠（工具卡展开/收起）：视图原地不动 —— scrollTop 不变，
+      // 列变高 → 下面的内容往下挤，卡片不会自己往上跑出视野（真机内测反馈）。
+      // 几何照记，否则下一次无关 resize 会拿旧几何跳底。
+      if (consumeLocalLayoutChange()) {
+        const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_EPS;
+        pinRef.current = {
+          pinned: atBottom && pinRef.current.pinned,
+          lastTop: el.scrollTop,
+          lastHeight: el.scrollHeight,
+        };
+        // 内容变高后视口不再贴着底 → 跳底按钮该出现；这不是「新消息」，
+        // 所以不标 unseen。
+        unseenRef.current = false;
+        syncPinUi(pinRef.current.pinned);
+        return;
+      }
       if (pinRef.current.pinned) {
         el.scrollTop = el.scrollHeight;
         pinRef.current = { pinned: true, lastTop: el.scrollTop, lastHeight: el.scrollHeight };

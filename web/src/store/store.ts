@@ -1,15 +1,31 @@
 import { create } from "zustand";
-import type { AppTheme, Bridge, ThemePreference } from "../bridge/types";
+import type {
+  AppTheme,
+  Bridge,
+  PathCapabilities,
+  ProbeResult,
+  RevealResult,
+  ThemePreference,
+} from "../bridge/types";
 import { rpc } from "../bridge/types";
 import { getBridge } from "../bridge";
 import { displaySkillText, parseSkillBlock } from "../lib/skillDisplay";
+import type { BuiltinAction } from "../lib/builtinCommands";
 import {
   clipTitleInput,
   deriveSessionTitle,
   sanitizeLlmTitle,
   validateSessionTitle,
 } from "../lib/sessionTitle";
-import { manageApi, type AuthLoginEventData, type AuthLoginEvent, type AuthLoginPrompt, type EnvDetectResult } from "../manage";
+import {
+  manageApi,
+  type AuthLoginEventData,
+  type AuthLoginEvent,
+  type AuthLoginPrompt,
+  type EnvDetectResult,
+  type SkillInfo,
+} from "../manage";
+import { FLASH_CLASS, prefersReducedMotion } from "../lib/scrollToItem";
 
 /**
  * Panel-side mirror of one pi OAuth login. `events` is capped: providers emit
@@ -32,25 +48,40 @@ import {
   formatTokens,
   itemToMarkdownSource,
   itemsFromMessages,
+  parseSubagentAsyncWidget,
   quoteMarkdownSource,
+  subagentRunsFromEvent,
+  subagentRunsFromMessages,
+  SUBAGENT_ASYNC_WIDGET_KEY,
+  toClipboardMatches,
+  toPickedFiles,
+  upsertExtensionStatus,
+  type AsyncStatusSnapshot,
   type ChatItem,
+  type ClipboardMatch,
   type CommandInfo,
   type ConfirmRequest,
+  type ExtensionStatus,
   type ModelInfo,
   type PendingApproval,
+  type PickedFile,
   type PiNotice,
   type QueueImage,
   type QueueMode,
   type QueueState,
   type QueueStateEvent,
+  type SubagentRun,
   type SessionStats,
 } from "./types";
 import {
   beginLoad,
   emptySources,
+  errorText,
   failedForAutoRetry,
+  maskSecrets,
   rejectLoad,
   resolveLoad,
+  truncate,
   type SourceId,
   type Sources,
 } from "./sources";
@@ -128,6 +159,31 @@ let switchBusy = false;
 let switchQueued: QueuedSwitch | null = null;
 
 /**
+ * D2 (FR-011): the subagent-async widget feed merges through a trailing timer
+ * of this length — pi-subagents events burst (extension-api.md:151), so the
+ * latest frame wins when the timer fires.
+ */
+export const SUBAGENT_FLUSH_MS = 250;
+
+/**
+ * Module-level on purpose (same reasoning as the switch gate above): a store
+ * reset must not resurrect an armed timer, and a pending frame belonging to
+ * the session we just left must not flush into the new one.
+ */
+let subagentFlushTimer: ReturnType<typeof setTimeout> | undefined;
+/** undefined = nothing pending; null = an explicit clear frame; snapshot = apply it. */
+let subagentPending: { apply: AsyncStatusSnapshot | null } | undefined;
+
+/** Tests only: drops the armed flush timer and any pending frame. */
+export function resetSubagentThrottle(): void {
+  if (subagentFlushTimer !== undefined) {
+    clearTimeout(subagentFlushTimer);
+    subagentFlushTimer = undefined;
+  }
+  subagentPending = undefined;
+}
+
+/**
  * 030: clears the relay gate. A store reset wipes state but not this, and a test
  * that parks a switch on a never-resolving gate would otherwise leave `busy`
  * set for every test after it — every later `switchSession` would return early.
@@ -198,6 +254,22 @@ function toPendingRefs(files: unknown): PendingRef[] {
     }
   }
   return out;
+}
+
+/**
+ * The failure text of a skill load, shaped like every other error the UI
+ * shows: masked (a credential must never ride along) and cut to the length a
+ * menu can display. A missing reason still says something — a silent failure
+ * is the bug this whole feature exists to avoid.
+ */
+function skillErrorText(error: unknown): string {
+  const text = errorText(error).trim();
+  // errorText() stringifies whatever it does not recognise, so a missing
+  // reason arrives as the literal "undefined" — that must never reach the
+  // menu's detail line. Plain English on purpose: the skill path keeps its
+  // status local, and the feature's key list (FR-12) has no key for it.
+  const reason = text.length > 0 && text !== "undefined" ? text : "the skill list could not be loaded";
+  return truncate(maskSecrets(reason));
 }
 
 export interface PendingPrompt {
@@ -389,7 +461,15 @@ interface PiStore {
   tab: Tab;
 
   piStatus: "notStarted" | "starting" | "running" | "exited";
+  /** The version of the pi process the plugin is running. */
   piVersion: string;
+  /**
+   * The version of pi installed on the machine right now.
+   *
+   * Differs from [piVersion] when the user upgraded pi outside the IDE — the
+   * running process keeps the old code until it is restarted (issue #6).
+   */
+  piDiskVersion: string;
   exitMessage: string;
   exitStderr: string;
   /**
@@ -465,6 +545,46 @@ interface PiStore {
   outlineOpen: boolean;
   toggleOutline(open?: boolean): void;
 
+  // -- built-in slash commands (0.5.12 first pass) ----------------------------
+
+  /**
+   * One-shot signal telling a picker popover to open (slash `/model`
+   * `/thinking`). nonce bumps per request so two identical requests in a row
+   * still retrigger; pickers react to the nonce, not object identity.
+   */
+  pickerSignal: { target: "model" | "thinking"; nonce: number } | null;
+  /**
+   * Executes a pi TUI built-in slash command on the plugin surface it maps to
+   * (see lib/builtinCommands.ts). Built-ins never go through the prompt path:
+   * the RPC layer would feed "/model" verbatim to the LLM.
+   */
+  runBuiltinCommand(action: BuiltinAction): void;
+  /**
+   * Consumed by the picker that opened for the signal: must be cleared on use,
+   * or a Composer remount (tab round-trip) re-fires the stale signal and the
+   * picker pops open on its own — found on the PyCharm real machine.
+   */
+  clearPickerSignal(): void;
+
+  // -- status panel (specs/20261128-092912-status-panel) -----------------------
+
+  /**
+   * The status panel popover (FR-001). Mutually exclusive with the outline and
+   * the search bar (U2: opening any of the three closes the status panel and
+   * vice versa — the outline/search pair itself keeps coexisting). NOT reset
+   * by session switches: run status and background jobs still mean something
+   * across a switch, so a forced close would only lose the user's place.
+   */
+  statusPanelOpen: boolean;
+  toggleStatusPanel(open?: boolean): void;
+  /**
+   * D6 (FR-004): a pending entry's click — switch to the chat tab, bring the
+   * queue-head approval card into view and flash it. Only the head card
+   * exists (pi asks one question at a time); with nothing pending this still
+   * performs the tab switch so the click never dead-ends.
+   */
+  goToApproval(): Promise<void>;
+
   // -- language (spec 008) ----------------------------------------------------
 
   /** Effective UI language (a registered code), resolved at init (FR-004). */
@@ -473,6 +593,9 @@ interface PiStore {
   languagePref: "system" | string;
   /** IDE locale as reported by `env` — the "system" input. */
   envLocale: string;
+  /** Workspace (IDE project base) path as reported by `env`; empty when unknown.
+   *  Used to render the status panel's output rows as project-relative paths. */
+  projectPath: string;
   /** Applies the choice, persists it, and swaps the dictionary at runtime. */
   setLanguagePreference(pref: "system" | string): Promise<void>;
 
@@ -554,7 +677,7 @@ interface PiStore {
   composerPreview: { images: Array<{ src: string; label: string }>; index: number } | null;
   /** Manage sub-tab, persisted across ManageView mounts (0.5.4 real-machine
    *  UX: leaving Manage and returning no longer resets to MCP). */
-  manageTab: "mcp" | "packages" | "skills" | "agents" | "auth" | "settings" | "diagnostics";
+  manageTab: "mcp" | "packages" | "skills" | "prompts" | "agents" | "auth" | "settings" | "diagnostics";
 
   /**
    * Per-data-source status (spec 003). "Empty" and "failed" must be
@@ -573,9 +696,64 @@ interface PiStore {
   retryFailedSources(): void;
   /** Project files, re-read when the `@` menu opens on stale data (FR-006). */
   loadFiles(): Promise<void>;
+  /**
+   * Skills as `manage.skillsList` reports them — the "+" menu's skill
+   * section. The type is the one the manage panel already uses
+   * (`web/src/manage.ts`); no second skill shape exists.
+   */
+  skills: SkillInfo[];
+  /**
+   * Load state of the skill list.
+   *
+   * Local on purpose: the shared `sources` machine is keyed by `SourceId`,
+   * and a new id there would force a new diagnostics label — a key the
+   * feature's i18n list does not allow. The menu needs three states, not a
+   * diagnostics row.
+   */
+  skillsStatus: "idle" | "loading" | "ready" | "failed";
+  /** Why the last skill load failed — the menu shows it as a detail line. */
+  skillsError?: string;
+  /** The project base the server reported — the plus menu shortens project
+  skill paths against it (FR-5). */
+  skillsProjectBasePath?: string;
+  /**
+   * Reads the skill list. Called when the "+" menu opens and never before:
+   * a project can carry hundreds of skills, and preloading them would slow
+   * every startup down for a menu nobody opened yet.
+   */
+  loadSkills(): Promise<void>;
 
   /** Pending tool-approval dialogs forwarded by the pi-approve extension. */
   approvals: PendingApproval[];
+
+  /**
+   * D1 (FR-003): mirror of the pi process's extension setStatus entries.
+   * Belongs to the pi PROCESS — cleared wholesale when piStatus leaves
+   * running (exited / a new process starting); session switches inside one
+   * process do not clear it (the panel only mirrors; whether entries change
+   * is the extension's own setStatus business).
+   */
+  extensionStatuses: ExtensionStatus[];
+
+  /**
+   * D2 (FR-011): channel-A mirror of pi-subagents' async job view.
+   * `seen` flips on ANY setWidget(subagent-async) frame — including the empty
+   * registration frame — and survives session switches (installed-ness is a
+   * machine-level fact). `snapshot` is the latest parsed snapshot (null =
+   * installed, no jobs) and resets to null on session switch/new: a job
+   * snapshot must never leak across sessions. Frames merge through a ~250ms
+   * trailing timer (SUBAGENT_FLUSH_MS), snapshots replace wholesale.
+   */
+  subagentAsync: { seen: boolean; snapshot: AsyncStatusSnapshot | null; updatedAt: number };
+
+  /**
+   * FR-011 channel D: the sub-agent runs recovered from the transcript
+   * (pi-subagents extension-api.md:157). Channel A only knows the jobs that
+   * are live right now; this is what makes the panel show work that ran
+   * before the plugin attached, or in an earlier turn of this session.
+   * Resets on session switch — a run belongs to the session that spawned it.
+   */
+  subagentRuns: SubagentRun[];
   /** Approval policy of the bundled extension: "yolo" (default) or "ask". */
   approvalMode: "ask" | "yolo";
   /** pi-managed toggles; null until get_state / config.getPrefs answered. */
@@ -617,6 +795,23 @@ interface PiStore {
    * Empty when the drag carried no files or the bridge is too old.
    */
   takeDroppedRefs(): Promise<PendingRef[]>;
+  /**
+   * Opens the IDE's own file chooser and reports what the user picked.
+   *
+   * The webview's file input cannot be used here: Chromium does not give
+   * the renderer the path of a picked file, and a file *reference* needs
+   * that path. So the chooser runs on the IDE side.
+   */
+  pickFiles(): Promise<PickedFile[]>;
+  /**
+   * Matches the names of pasted files against the system clipboard.
+   *
+   * The webview never sees the path of a pasted file (Chromium hides it),
+   * so a pasted file that is not an image can only become a reference when
+   * the IDE side looks the path up. Empty when the clipboard holds no such
+   * file — the composer tells the user which file could not be placed.
+   */
+  takeClipboardFiles(names: string[]): Promise<ClipboardMatch[]>;
   abort(): Promise<void>;
   // -- message queue (spec 005) ---------------------------------------------
   /** Pulls the current queue snapshot (webview reload restore, FR-001). */
@@ -673,7 +868,7 @@ interface PiStore {
   /** Dismisses the provider step; [skip] persists (Q8 default). */
   dismissProviderStep(skip: boolean): Promise<void>;
   /** Manage sub-tab selection (survives ManageView unmounts). */
-  setManageTab(tab: "mcp" | "packages" | "skills" | "agents" | "auth" | "settings" | "diagnostics"): void;
+  setManageTab(tab: "mcp" | "packages" | "skills" | "prompts" | "agents" | "auth" | "settings" | "diagnostics"): void;
   /** Image preview (012 US7). */
   openImagePreview(itemId: number, blockIndex: number): void;
   closeImagePreview(): void;
@@ -689,6 +884,8 @@ interface PiStore {
   renameSessionFile(file: string, name: string): Promise<boolean>;
   deleteSession(file: string): Promise<void>;
   forkSession(): Promise<void>;
+  /** Copies the whole session at the current position (pi's `clone` RPC). */
+  cloneSession(): Promise<void>;
   /** Branches the session at a specific pi reply (spec 007 US1). */
   forkAtItem(itemId: number): Promise<void>;
   exportSession(file: string): Promise<void>;
@@ -704,7 +901,24 @@ interface PiStore {
   /** Sends the edited text, branching the old version off first (FR-009). */
   sendEdited(text: string): Promise<void>;
   openFile(path: string, line: number): Promise<boolean>;
-  showFileDiff(path: string): Promise<void>;
+  /**
+   * 20261204-221808: batch existence + type probe. Existence and type are
+   * decided by the backend (spec §7.3) — the frontend never guesses from a
+   * suffix. Deduped, capped at 64, and a failure degrades to `none`.
+   */
+  probePaths(paths: string[]): Promise<ProbeResult[]>;
+  /** 20261204-221808: the two abilities are NOT equivalent (Linux: open yes, select no). */
+  pathCapabilities(): Promise<PathCapabilities>;
+  /** 20261204-221808: reveal a file / open a directory; failures are returned, never swallowed. */
+  revealPath(path: string, kind: "file" | "dir"): Promise<RevealResult>;
+  /** Resolves whether the diff actually opened (D5's openOutput needs the outcome to fall back). */
+  showFileDiff(path: string): Promise<boolean>;
+  /**
+   * D5 (FR-006): the output section's click. Tries the IDE's native diff
+   * viewer first and falls back to opening the file when the diff was
+   * refused (showFileDiff used to swallow its outcome — it now reports it).
+   */
+  openOutput(path: string): Promise<boolean>;
   /**
    * Answers a pending extension_ui_request: `confirm` takes a boolean,
    * `select`/`input`/`editor` take the chosen string, `null` cancels (pi
@@ -720,6 +934,8 @@ export const usePiStore = create<PiStore>((set, get) => {
   let bridge: Bridge | null = null;
   let initStarted = false;
   let promptSeq = 0;
+  /** 20261204-221808: platform abilities never change mid-session, so one query is enough. */
+  let capabilitiesCache: PathCapabilities | null = null;
   /** Sequence guard for sessions.search responses (US3 race rule). */
   let sessionSearchSeq = 0;
 
@@ -747,6 +963,26 @@ export const usePiStore = create<PiStore>((set, get) => {
    * without every caller having to re-supply its own closure.
    */
   const sourceLoaders = new Map<SourceId, () => Promise<unknown>>();
+
+  /**
+   * The request on the wire per source (issue #10).
+   *
+   * The source machine refuses a second read while one is inflight. That is
+   * right for the menus (they would spam the bridge) but wrong for a
+   * deliberate refresh: a caller that needs a fresh answer must be able to
+   * wait for the running one and then read again — otherwise "refresh twice"
+   * silently refreshes once.
+   */
+  const inflightSources = new Map<SourceId, Promise<unknown>>();
+
+  /**
+   * Serializes the catalog refreshes (issue #10).
+   *
+   * Saving a provider refreshes the model catalog and the thinking levels;
+   * two saves in a row must both land, and a second refresh must not be
+   * refused by the source machine's in-flight guard.
+   */
+  let modelsReloadChain: Promise<unknown> = Promise.resolve();
 
   /**
    * 021 D8: every `switchSession` / `runNewSession` bumps this. A response
@@ -779,6 +1015,31 @@ export const usePiStore = create<PiStore>((set, get) => {
   };
 
   /**
+   * D2 (FR-011, channel A): a `setWidget(subagent-async)` frame arrived.
+   * `seen` flips immediately — the extension is installed, even for the empty
+   * registration frame (probe-036 §4). The parsed snapshot lands through a
+   * trailing timer armed for SUBAGENT_FLUSH_MS: frames arriving inside the
+   * window overwrite the pending one, the timer flushes the latest exactly
+   * once (merge, extension-api.md:151). Invalid frames drop without touching
+   * state; the pending frame itself is dropped by the session resets below so
+   * it can never flush into a session it does not belong to.
+   */
+  const noteSubagentAsyncWidget = (widgetLines: unknown) => {
+    set({ subagentAsync: { ...get().subagentAsync, seen: true } });
+    const parsed = parseSubagentAsyncWidget(widgetLines);
+    if (parsed === undefined) return; // invalid frame — previous state stands
+    subagentPending = { apply: parsed };
+    if (subagentFlushTimer !== undefined) return;
+    subagentFlushTimer = setTimeout(() => {
+      subagentFlushTimer = undefined;
+      if (subagentPending === undefined) return; // a session reset dropped it
+      const apply = subagentPending.apply;
+      subagentPending = undefined;
+      set({ subagentAsync: { seen: true, snapshot: apply, updatedAt: Date.now() } });
+    }, SUBAGENT_FLUSH_MS);
+  };
+
+  /**
    * Runs a source read through the state machine (spec 003).
    *
    * In-flight dedupe lives here rather than in each caller: the composer's
@@ -789,14 +1050,32 @@ export const usePiStore = create<PiStore>((set, get) => {
     sourceLoaders.set(id, fetcher);
     if (get().sources[id].inflight) return undefined;
     set({ sources: beginLoad(get().sources, id) });
+    const pending = (async () => {
+      try {
+        const value = await fetcher();
+        set({ sources: resolveLoad(get().sources, id) });
+        return value;
+      } catch (e) {
+        set({ sources: rejectLoad(get().sources, id, e) });
+        return undefined;
+      }
+    })();
+    // The request on the wire, so a caller that needs a FRESH read can wait
+    // for it instead of being refused by the dedupe guard above (issue #10:
+    // two reloads in a row must both refresh, not "sometimes" refresh).
+    inflightSources.set(id, pending);
     try {
-      const value = await fetcher();
-      set({ sources: resolveLoad(get().sources, id) });
-      return value;
-    } catch (e) {
-      set({ sources: rejectLoad(get().sources, id, e) });
-      return undefined;
+      return (await pending) as T | undefined;
+    } finally {
+      if (inflightSources.get(id) === pending) inflightSources.delete(id);
     }
+  };
+
+  /** Waits out a read that is still on the wire ("" when there is none). */
+  const waitSourceIdle = async (id: SourceId): Promise<void> => {
+    const pending = inflightSources.get(id);
+    if (!pending) return;
+    await pending.catch(() => undefined);
   };
 
   /**
@@ -899,6 +1178,10 @@ export const usePiStore = create<PiStore>((set, get) => {
    * mirror is reset rather than cleared over RPC.
    */
   const resetConversationLocalState = () => {
+    // D2: the old session's job snapshot must not leak into the new one, and
+    // a frame still pending from it must not flush after the switch. `seen`
+    // stays — installed-ness is a machine-level fact, not session state.
+    subagentPending = undefined;
     set({
       pendingPrompt: null,
       editing: null,
@@ -909,6 +1192,9 @@ export const usePiStore = create<PiStore>((set, get) => {
       outlineOpen: false,
       search: { open: false, query: "", index: 0 },
       pendingSearchJump: null,
+      subagentAsync: { seen: get().subagentAsync.seen, snapshot: null, updatedAt: Date.now() },
+      // FR-011 channel D: the new conversation starts with no sub-agent runs.
+      subagentRuns: [],
     });
   };
 
@@ -1081,6 +1367,27 @@ export const usePiStore = create<PiStore>((set, get) => {
     }
   };
 
+  /**
+   * Copies the whole session at the current position (pi's `clone` RPC).
+   * Unlike `runForkSession` (which branches at the last user entry and drops
+   * everything after it), this keeps the full transcript.
+   */
+  const runCloneSession = async () => {
+    if (!bridge) return;
+    try {
+      const result = await rpc<{ cancelled?: boolean }>(bridge, { type: "clone" });
+      if (result?.cancelled) {
+        appendError(t("error.fork.cancelled"));
+        return;
+      }
+      await syncAfterBranch();
+      resetConversationLocalState();
+      await applyForkSuffix();
+    } catch (e) {
+      appendError(t("error.fork.failed", { msg: (e as Error).message }));
+    }
+  };
+
   const runDeleteSession = async (file: string) => {
     if (!bridge) return;
     try {
@@ -1096,17 +1403,85 @@ export const usePiStore = create<PiStore>((set, get) => {
     }
   };
 
+  /**
+   * The texts of the steers the frontend withdrew itself — took back into the
+   * composer or deleted from the queue (issue #8).
+   *
+   * A steer leaves the queue mirror for three different reasons:
+   *   1. pi consumed it  → it is in pi's context now ("injected"),
+   *   2. the user deleted it from the queue,
+   *   3. the user took it back to edit it.
+   * The mirror alone cannot tell them apart — only the frontend knows which of
+   * the three it caused itself. So it records its own withdrawals here, and a
+   * text that vanished from the mirror counts as "injected" only when the
+   * frontend did not touch it.
+   */
+  const withdrawnSteerTexts = new Set<string>();
+
+  /** The text of a steer item in the transcript ("" when it carries none). */
+  const steerItemText = (item: ChatItem): string => {
+    const block = item.blocks.find((b) => b.kind === "text");
+    return block && block.kind === "text" ? block.text : "";
+  };
+
+  /** Is this the transcript copy of a steer that is still waiting in the queue? */
+  const isQueuedSteerWithText = (item: ChatItem, text: string): boolean =>
+    Boolean(item.steer) && item.steerState === "queued" && steerItemText(item) === text;
+
+  /** The text of a queue entry in the mirror ("" when the id is unknown). */
+  const queueItemText = (id: string): string =>
+    get().queue.items.find((item) => item.id === id)?.text ?? "";
+
+  /**
+   * Drops ONE transcript copy of a queued steer, not all of them.
+   *
+   * Two steers can carry the SAME text ("stop" twice), and the transcript
+   * copies of those are indistinguishable to the user — but only one of them
+   * went back to the composer. Removing every copy with that text would take
+   * the other steer's transcript entry with it: it would vanish from the
+   * transcript while still sitting in the queue, which is the very ambiguity
+   * issue #8 is about.
+   */
+  const dropOneSteerCopy = (items: ChatItem[], text: string): ChatItem[] => {
+    const at = items.findIndex((item) => isQueuedSteerWithText(item, text));
+    if (at < 0) return items;
+    return [...items.slice(0, at), ...items.slice(at + 1)];
+  };
+
   /** Full-snapshot update from the Kotlin queue service (spec 005). */
   const applyQueueState = (data: QueueStateEvent | QueueState) => {
+    const mirrorItems = Array.isArray(data.items) ? data.items : [];
+    // Issue #8 FR-003: the transcript copy of a steer says whether it is
+    // still queued or already injected. The mirror is the truth about the
+    // queue — but only for the texts the frontend did not withdraw itself.
+    // Matching is by text: the mirror regenerates its ids when it rebuilds.
+    const mirrorTexts = new Set(mirrorItems.map((item) => item.text));
+    const current = get().items;
+    const updated = current.map((item) => {
+      if (!item.steer || item.steerState !== "queued") return item;
+      const text = steerItemText(item);
+      if (!text) return item;
+      // Still in the mirror → still queued (a mode change does not count).
+      if (mirrorTexts.has(text)) return item;
+      // The frontend took this one back / deleted it: it was never injected.
+      if (withdrawnSteerTexts.has(text)) return item;
+      // pi consumed it → it is in pi's context now.
+      return { ...item, steerState: "injected" as const };
+    });
+    const changed = updated.length !== current.length || updated.some((item, i) => item !== current[i]);
+
     set({
       queue: {
-        items: Array.isArray(data.items) ? data.items : [],
+        items: mirrorItems,
         paused: Boolean(data.paused),
         pauseReason: data.pauseReason ?? null,
         drift: Boolean(data.drift),
       },
       // A snapshot without drift clears the dismissed banner too.
       driftAck: !data.drift,
+      // Only a real transition rewrites the transcript — an unchanged array
+      // would re-render (and re-scroll) the whole message list.
+      ...(changed ? { items: updated } : {}),
     });
   };
 
@@ -1213,9 +1588,26 @@ export const usePiStore = create<PiStore>((set, get) => {
       return;
     }
     if (type === "extension_ui_request") {
-      // Dialog kinds (confirm/select/input/editor) queue as approval cards;
-      // fire-and-forget methods (notify/setStatus/…) parse to null and are
-      // ignored.
+      // FR-003: dialog kinds (confirm/select/input/editor) queue as approval
+      // cards. setStatus mirrors into extensionStatuses (D1). The
+      // subagent-async widget is FR-011's channel-A data feed (D2),
+      // intercepted before the generic drop below. Every other fire-and-
+      // forget method — notify, and any other setWidget (D-4, incl. the
+      // channel-B "subagent-inspect" frame) — stays dropped.
+      const method = String(event["method"] ?? "");
+      if (method === "setWidget" && event["widgetKey"] === SUBAGENT_ASYNC_WIDGET_KEY) {
+        noteSubagentAsyncWidget(event["widgetLines"]);
+        return;
+      }
+      if (method === "setStatus") {
+        const statusKey = event["statusKey"];
+        if (typeof statusKey === "string" && statusKey) {
+          set({
+            extensionStatuses: upsertExtensionStatus(get().extensionStatuses, statusKey, event["statusText"]),
+          });
+        }
+        return;
+      }
       const request = approvalFromEvent(event);
       if (request) set({ approvals: [...get().approvals, request] });
       return;
@@ -1225,6 +1617,25 @@ export const usePiStore = create<PiStore>((set, get) => {
       return;
     }
     set({ items: applyEvent(state.items, event) });
+    // FR-011 channel D, LIVE path: a sub-agent record arrives as an event
+    // while the session runs — a `message_end` carrying the
+    // `subagent-notify` custom message (background), or the `subagent`
+    // tool's `tool_execution_end` (foreground). Without this the panel
+    // would only learn about sub-agents after a full replay.
+    const liveRuns = subagentRunsFromEvent(event);
+    if (liveRuns.length > 0) {
+      const known = new Set(
+        get().subagentRuns.map((r) => r.runId || `${r.origin}:${r.agent}:${r.status}`),
+      );
+      const merged = [...get().subagentRuns];
+      for (const run of liveRuns) {
+        const key = run.runId || `${run.origin}:${run.agent}:${run.status}`;
+        if (known.has(key)) continue;
+        known.add(key);
+        merged.push(run);
+      }
+      if (merged.length !== get().subagentRuns.length) set({ subagentRuns: merged });
+    }
     // 012 T109: pi never names sessions on its own (T101 evidence) — the first
     // real user message becomes the title, written back via set_session_name.
     // Stage B then refines it once the first assistant reply is in.
@@ -1325,9 +1736,11 @@ export const usePiStore = create<PiStore>((set, get) => {
     themePreference: initialPreference,
     ideTheme: "light",
     tab: "chat",
+    pickerSignal: null,
 
     piStatus: "notStarted",
     piVersion: "",
+    piDiskVersion: "",
     exitMessage: "",
     exitStderr: "",
     piNotice: null,
@@ -1351,6 +1764,7 @@ export const usePiStore = create<PiStore>((set, get) => {
     composerResetSeq: 0,
 
     outlineOpen: false,
+    statusPanelOpen: false,
     search: { open: false, query: "", index: 0 },
     pendingSearchJump: null,
     sessionSearch: null,
@@ -1358,8 +1772,13 @@ export const usePiStore = create<PiStore>((set, get) => {
     language: "en",
     languagePref: "system",
     envLocale: "",
+    projectPath: "",
 
     approvals: [],
+    extensionStatuses: [],
+    subagentAsync: { seen: false, snapshot: null, updatedAt: 0 },
+    // FR-011 channel D: sub-agent runs recovered from the transcript.
+    subagentRuns: [],
     // Auto-approve by default; "ask" is opt-in from the options menu.
     approvalMode: "yolo",
     autoCompaction: null,
@@ -1371,6 +1790,9 @@ export const usePiStore = create<PiStore>((set, get) => {
     thinkingLevels: [],
     commands: [],
     files: [],
+    skills: [],
+    skillsStatus: "idle",
+    skillsProjectBasePath: undefined,
     sessions: [],
     manualTitle: false,
     autoTitled: false,
@@ -1391,14 +1813,54 @@ export const usePiStore = create<PiStore>((set, get) => {
       if (tab === "sessions") void get().refreshSessions();
     },
 
+    runBuiltinCommand(action: BuiltinAction) {
+      const bumpPicker = (target: "model" | "thinking") =>
+        set({ pickerSignal: { target, nonce: (get().pickerSignal?.nonce ?? 0) + 1 } });
+      switch (action) {
+        case "model-picker":
+          bumpPicker("model");
+          return;
+        case "thinking-picker":
+          bumpPicker("thinking");
+          return;
+        case "new-session":
+          void get().newSession();
+          return;
+        case "compact":
+          void get().compact();
+          return;
+        // pi's /clone copies the whole session at the current position;
+        // the plugin's forkSession() branches at the last user message and
+        // would drop everything after it.
+        case "clone":
+          void get().cloneSession();
+          return;
+        case "sessions":
+          get().setTab("sessions");
+          return;
+        case "manage":
+          get().setTab("manage");
+          return;
+      }
+    },
+
+    clearPickerSignal() {
+      set({ pickerSignal: null });
+    },
+
     // -- session outline & search (spec 006) -----------------------------------
 
     toggleOutline(open?: boolean) {
-      set({ outlineOpen: open ?? !get().outlineOpen });
+      const next = open ?? !get().outlineOpen;
+      // U2 (FR-001): opening the outline closes the status panel; closing the
+      // outline must not resurrect it. The search keeps coexisting (红线:
+      // only the status panel is exclusive).
+      set({ outlineOpen: next, ...(next ? { statusPanelOpen: false } : {}) });
     },
 
     openSearch() {
-      set({ search: { ...get().search, open: true } });
+      // U2: opening the search closes the status panel.
+      set({ search: { ...get().search, open: true }, statusPanelOpen: false });
     },
 
     closeSearch() {
@@ -1408,6 +1870,36 @@ export const usePiStore = create<PiStore>((set, get) => {
     toggleSearch() {
       if (get().search.open) get().closeSearch();
       else get().openSearch();
+    },
+
+    // -- status panel (specs/20261128-092912-status-panel) -----------------------
+
+    toggleStatusPanel(open?: boolean) {
+      const next = open ?? !get().statusPanelOpen;
+      // U2: opening the panel closes outline and search (the same instant
+      // rule as FR-001); closing it touches nothing else.
+      set({
+        statusPanelOpen: next,
+        ...(next ? { outlineOpen: false, search: { ...get().search, open: false } } : {}),
+      });
+    },
+
+    async goToApproval() {
+      set({ tab: "chat" });
+      if (get().approvals.length === 0) return;
+      // The card mounts with the tab switch — wait for the DOM. Two rAFs (a
+      // frame for the state commit, one for the paint); a plain timeout when
+      // there is no frame clock (headless store tests).
+      await new Promise<void>((r) => {
+        if (typeof requestAnimationFrame !== "function") return setTimeout(r, 0) as unknown as void;
+        requestAnimationFrame(() => requestAnimationFrame(() => r()));
+      });
+      const card =
+        typeof document === "undefined" ? null : document.querySelector<HTMLElement>(".approval-card");
+      if (!card) return;
+      card.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+      card.classList.add(FLASH_CLASS);
+      window.setTimeout(() => card.classList.remove(FLASH_CLASS), 2000);
     },
 
     setSearchQuery(query: string) {
@@ -1538,6 +2030,11 @@ export const usePiStore = create<PiStore>((set, get) => {
         } else if (name === "theme") {
           const t = (data ?? {}) as { theme?: unknown };
           if (isAppTheme(t.theme)) applyIdeTheme(t.theme);
+        } else if (name === "pi-disk-version") {
+          // The on-disk installation moved (an external update). Keep the
+          // running version untouched — it is still what the process runs.
+          const dv = data as { version?: string };
+          set({ piDiskVersion: dv.version ?? "" });
         } else if (name === "pi-state") {
           const st = data as {
             status: PiStore["piStatus"];
@@ -1557,6 +2054,10 @@ export const usePiStore = create<PiStore>((set, get) => {
             exitStderr: st.stderr ?? "",
             // 051: 插件改了启动参数时要说出来（provider 没了 → 改用默认模型）。
             piNotice: st.notice ?? null,
+            // D1: setStatus entries belong to the pi process. Leaving running
+            // (exited, or a new process starting) clears the mirror wholesale —
+            // old entries would be residue of a dead process.
+            ...(st.status !== "running" ? { extensionStatuses: [] } : {}),
           });
           if (st.status === "running") refreshMeta();
         }
@@ -1565,9 +2066,9 @@ export const usePiStore = create<PiStore>((set, get) => {
       // 012 T121: exactly ONE envDetect per boot — SetupCard reads the gate.
       void get().detectSetup();
       try {
-        const env = await bridge.request<{ theme?: unknown; locale?: string }>("env");
+        const env = await bridge.request<{ theme?: unknown; locale?: string; projectPath?: string }>("env");
         if (isAppTheme(env.theme)) applyIdeTheme(env.theme);
-        set({ envLocale: String(env.locale ?? "") });
+        set({ envLocale: String(env.locale ?? ""), projectPath: String(env.projectPath ?? "") });
       } catch {
         // standalone mock provides env as well; ignore failures
       }
@@ -1639,6 +2140,8 @@ export const usePiStore = create<PiStore>((set, get) => {
         const messages = await rpc<{ messages: unknown[] }>(bridge, { type: "get_messages" });
         const restored = itemsFromMessages(messages.messages ?? []);
         if (restored.length > 0) set({ items: restored });
+        // FR-011 channel D: the same replay carries the sub-agent records.
+        set({ subagentRuns: subagentRunsFromMessages(messages.messages ?? []) });
       } catch {
         // mock bridge without get_messages support
       }
@@ -1696,6 +2199,11 @@ export const usePiStore = create<PiStore>((set, get) => {
           item.done = true;
           item.ephemeral = true;
           item.steer = true;
+          // Issue #8 FR-003: a fresh steer starts in the queue.
+          item.steerState = "queued";
+          // A new steer with the same text is a new entry: the old withdrawal
+          // marker must not shadow it.
+          withdrawnSteerTexts.delete(text);
           set({ items: [...get().items, item] });
         }
         return;
@@ -1794,6 +2302,28 @@ export const usePiStore = create<PiStore>((set, get) => {
       }
     },
 
+    async pickFiles() {
+      if (!bridge) return [];
+      try {
+        const res = await bridge.request<{ files?: unknown }>("ide.pickFiles");
+        return toPickedFiles(res.files);
+      } catch {
+        // The dialog failed or the IDE side is too old: nothing was picked.
+        return [];
+      }
+    },
+
+    async takeClipboardFiles(names) {
+      if (!bridge || names.length === 0) return [];
+      try {
+        const res = await bridge.request<{ matches?: unknown }>("files.takeClipboard", { names });
+        return toClipboardMatches(res.matches);
+      } catch {
+        // The IDE side could not read the clipboard: nothing was located.
+        return [];
+      }
+    },
+
     async abort() {
       if (!bridge) return;
       // Approval cards belong to the run being aborted.
@@ -1831,15 +2361,39 @@ export const usePiStore = create<PiStore>((set, get) => {
 
     async queueRemove(id: string) {
       if (!bridge) return;
+      // Issue #8: the frontend withdrew this entry itself, so it says so
+      // BEFORE the request — the queue snapshot that comes back would
+      // otherwise read the disappearance as "pi injected it" (FR-004).
+      const text = queueItemText(id);
+      if (text) withdrawnSteerTexts.add(text);
       try {
-        await bridge.request("queue.remove", { id });
+        const res = await bridge.request<{ ok?: boolean }>("queue.remove", { id });
+        if (res?.ok === false) {
+          // The entry is still in the queue → the transcript copy stays too.
+          if (text) withdrawnSteerTexts.delete(text);
+          return;
+        }
+        // The entry is gone from the queue: its transcript copy goes with it,
+        // otherwise "not in the queue but still in the transcript" is the very
+        // ambiguity this issue is about.
+        if (text) {
+          set((state) => ({
+            items: dropOneSteerCopy(state.items, text),
+          }));
+        }
       } catch (e) {
+        if (text) withdrawnSteerTexts.delete(text);
         appendError(t("error.queueRemove.failed", { msg: (e as Error).message }));
       }
     },
 
     async queueRestore(id: string) {
       if (!bridge) return false;
+      // Issue #8: mark the withdrawal BEFORE the request — the queue snapshot
+      // that comes back would otherwise read the disappearance as "pi
+      // injected it" and mark the transcript copy as injected (FR-004).
+      const mirrored = queueItemText(id);
+      if (mirrored) withdrawnSteerTexts.add(mirrored);
       try {
         const res = await bridge.request<{
           ok: boolean;
@@ -1848,19 +2402,37 @@ export const usePiStore = create<PiStore>((set, get) => {
           error?: string;
         }>("queue.restore", { id });
         if (!res.ok) {
+          if (mirrored) withdrawnSteerTexts.delete(mirrored);
           appendError(res.error ?? t("error.queueRestore.failed", { msg: "" }));
           return false;
         }
-        set({
+        const restoredText = res.text ?? mirrored ?? "";
+        // FR-001/FR-004: a steer that is still queued leaves the transcript
+        // with the queue entry (the user is editing it); one that pi already
+        // took stays in the transcript — it is in pi's context now and must
+        // not be withdrawn silently.
+        const injected = get().items.some(
+          (item) => item.steer && item.steerState === "injected" && steerItemText(item) === restoredText,
+        );
+        set((state) => ({
           pendingPrompt: {
-            text: res.text ?? "",
+            text: restoredText,
             id: ++promptSeq,
             mode: "restore",
             images: res.images ?? [],
           },
-        });
+          items: injected
+            ? state.items
+            : dropOneSteerCopy(state.items, restoredText),
+        }));
+        if (injected) {
+          // FR-004: no silent withdrawal — say it in words, not with a bare
+          // error code the user cannot read.
+          appendError(t("queue.restore.injected"));
+        }
         return true;
       } catch (e) {
+        if (mirrored) withdrawnSteerTexts.delete(mirrored);
         appendError(t("error.queueRestore.failed", { msg: (e as Error).message }));
         return false;
       }
@@ -2023,6 +2595,9 @@ export const usePiStore = create<PiStore>((set, get) => {
       // Captured before the optimistic set below clears it — the abort must
       // still happen for a run that was streaming at click time.
       const wasStreaming = get().isStreaming;
+      // D2: a frame still pending from the old session must not flush into the
+      // target one; the snapshot reset lives in the set below.
+      subagentPending = undefined;
 
       // 021 D3: jump first, fill later. Everything the user can see switches
       // to the target in this one synchronous set (+ repaint); the RPCs below
@@ -2043,6 +2618,11 @@ export const usePiStore = create<PiStore>((set, get) => {
         outlineOpen: false,
         search: { open: false, query: "", index: 0 },
         pendingSearchJump: null,
+        // D2: the old session's job snapshot must not leak into the target
+        // session; `seen` stays (installed-ness is machine-level).
+        subagentAsync: { seen: get().subagentAsync.seen, snapshot: null, updatedAt: Date.now() },
+        // FR-011 channel D: same rule for the transcript-rebuilt runs.
+        subagentRuns: [],
       });
       requestRepaint();
       perfMark("switch.pending", startedAt, { kind: "history" });
@@ -2103,6 +2683,9 @@ export const usePiStore = create<PiStore>((set, get) => {
 
           set({
             items: itemsFromMessages(messages.messages ?? []).filter((i) => !i.ephemeral),
+            // FR-011 channel D: sub-agent runs belong to the session that
+            // spawned them — they never leak across a session switch.
+            subagentRuns: subagentRunsFromMessages(messages.messages ?? []),
             stats,
             sessionName: state?.sessionName,
             sessionId: state?.sessionId,
@@ -2412,6 +2995,33 @@ export const usePiStore = create<PiStore>((set, get) => {
       });
     },
 
+    async cloneSession() {
+      if (!bridge) return;
+      if (get().isStreaming) {
+        appendError(t("error.fork.busy"));
+        return;
+      }
+      if (get().editing) {
+        appendError(t("error.fork.editing"));
+        return;
+      }
+      // pi refuses to clone a session that was never saved (agent-session-runtime
+      // "This session has not been saved yet"). The UI knows it is empty, so
+      // answer in the user's language instead of letting the English error
+      // bubble up (found on the PyCharm real machine 2026-11-28).
+      if (get().items.length === 0) {
+        appendError(t("error.clone.empty"));
+        return;
+      }
+      // i18n: confirm.clone.title / .message / .clone / .cancel
+      get().askConfirm({
+        title: t("confirm.clone.title"),
+        message: t("confirm.clone.message"),
+        confirmLabel: t("confirm.clone.confirm"),
+        onConfirm: runCloneSession,
+      });
+    },
+
     async forkAtItem(itemId: number) {
       if (!bridge) return;
       if (get().isStreaming) {
@@ -2465,6 +3075,8 @@ export const usePiStore = create<PiStore>((set, get) => {
         // records the real message itself, and the transcript wins (plan 5).
         const restored = itemsFromMessages(messages.messages ?? []).filter((i) => !i.ephemeral);
         set({ items: restored });
+        // FR-011 channel D: refresh the sub-agent runs with the same replay.
+        set({ subagentRuns: subagentRunsFromMessages(messages.messages ?? []) });
       } catch {
         // mock bridge without get_messages support
       }
@@ -2516,15 +3128,53 @@ export const usePiStore = create<PiStore>((set, get) => {
     async reloadModels() {
       if (!bridge) return false;
       const b = bridge;
-      let refreshed = false;
-      // Goes through the source machine so a failure stays visible in the
-      // diagnostics panel instead of leaving the picker silently stale (003).
-      await get().loadSource("models", async () => {
-        const r = await b.request<{ models?: ModelInfo[]; refreshed?: boolean }>("models.reload");
-        refreshed = r.refreshed !== false;
-        if (Array.isArray(r.models)) set({ models: r.models });
-      });
-      return refreshed;
+      /**
+       * Issue #10: the model catalog and the thinking levels are two
+       * independent sources, but they describe the SAME provider
+       * configuration — a provider saved in the auth panel changes both. So a
+       * refresh reads both, and the thinking levels are usable right away
+       * instead of after the panel is reopened (which re-ran init()).
+       *
+       * Each read keeps its own failure: a thinking-levels read that fails
+       * marks that source failed and leaves the catalog refresh alone.
+       */
+      const run = async (): Promise<boolean> => {
+        let refreshed = false;
+        // A read that is still on the wire (init() may be running) would be
+        // refused by the source machine — wait it out, then read again, so
+        // "refresh twice" really refreshes twice.
+        await Promise.all([waitSourceIdle("models"), waitSourceIdle("thinkingLevels")]);
+        await Promise.all([
+          // Goes through the source machine so a failure stays visible in the
+          // diagnostics panel instead of leaving the picker silently stale (003).
+          get().loadSource("models", async () => {
+            // The bridge asks pi to rebuild its catalog (models.json needs
+            // the in-process refresh) and answers with the new list.
+            const r = await b.request<{ models?: ModelInfo[]; refreshed?: boolean }>("models.reload");
+            refreshed = r.refreshed !== false;
+            if (Array.isArray(r.models)) {
+              set({ models: r.models });
+              return;
+            }
+            // No catalog in the answer → read it from pi directly.
+            const list = await rpc<{ models?: ModelInfo[] }>(b, { type: "get_available_models" });
+            if (Array.isArray(list.models)) set({ models: list.models });
+          }),
+          get().loadSource("thinkingLevels", async () => {
+            const r = await rpc<{ levels: string[] }>(b, { type: "get_available_thinking_levels" });
+            set({ thinkingLevels: r.levels ?? [] });
+          }),
+        ]);
+        return refreshed;
+      };
+      // Serialize: the second refresh starts after the first one finished, so
+      // the in-flight guard cannot swallow it.
+      const next = modelsReloadChain.then(run, run);
+      modelsReloadChain = next.then(
+        () => undefined,
+        () => undefined,
+      );
+      return next;
     },
 
     async refreshCommands() {
@@ -2564,6 +3214,34 @@ export const usePiStore = create<PiStore>((set, get) => {
         const resp = await b.request<{ files?: string[] }>("files.list", { force: true });
         set({ files: resp.files ?? [] });
       });
+    },
+
+    async loadSkills() {
+      const b = bridge;
+      if (!b) {
+        // No bridge: nothing was attempted, so the list stays "idle". A
+        // "failed" here could never be retried and would show the user a
+        // fault it cannot fix.
+        return;
+      }
+      set({ skillsStatus: "loading", skillsError: undefined });
+      try {
+        const result = await manageApi(b).skillsList();
+        if (!result.ok) {
+          set({ skillsStatus: "failed", skillsError: skillErrorText(result.error) });
+          return;
+        }
+        set({
+          skills: result.skills ?? [],
+          skillsStatus: "ready",
+          skillsError: undefined,
+          // The base the server used — the menu recomputes project-relative
+          // paths against it when displayPath is missing (FR-5).
+          skillsProjectBasePath: result.projectBasePath,
+        });
+      } catch (e) {
+        set({ skillsStatus: "failed", skillsError: skillErrorText(e) });
+      }
     },
 
     clearPendingPrompt() {
@@ -2671,14 +3349,78 @@ export const usePiStore = create<PiStore>((set, get) => {
       }
     },
 
-    /** Shows pi's changes to a file in the IDE's native diff viewer. */
-    async showFileDiff(path: string) {
-      if (!bridge) return;
+    /**
+     * 20261204-221808: batch probe. Dedupe + cap (FR-8d), and a transport
+     * failure degrades every entry to `none` — never a guess (spec §7.3).
+     */
+    async probePaths(paths: string[]): Promise<ProbeResult[]> {
+      const unique = Array.from(new Set(paths)).slice(0, 64);
+      if (!bridge || unique.length === 0) {
+        return unique.map((path) => ({ path, exists: false, kind: "none" as const }));
+      }
+      try {
+        const res = await bridge.request<{ results?: ProbeResult[] }>("ide.probePaths", {
+          paths: unique,
+        });
+        const byPath = new Map((res?.results ?? []).map((r) => [r.path, r]));
+        return unique.map(
+          (path) => byPath.get(path) ?? { path, exists: false, kind: "none" as const },
+        );
+      } catch {
+        return unique.map((path) => ({ path, exists: false, kind: "none" as const }));
+      }
+    },
+
+    /** 20261204-221808: cached — the platform's abilities do not change mid-session. */
+    async pathCapabilities(): Promise<PathCapabilities> {
+      if (capabilitiesCache) return capabilitiesCache;
+      const fallback: PathCapabilities = {
+        canRevealFile: false,
+        canOpenDirectory: false,
+        fileManagerName: "",
+      };
+      if (!bridge) return fallback;
+      try {
+        capabilitiesCache = await bridge.request<PathCapabilities>("ide.pathCapabilities");
+        return capabilitiesCache;
+      } catch {
+        return fallback;
+      }
+    },
+
+    /** 20261204-221808: failures are returned so the menu can show them (FR-7). */
+    async revealPath(path: string, kind: "file" | "dir"): Promise<RevealResult> {
+      if (!bridge) return { ok: false, reason: "no-bridge" };
+      try {
+        return await bridge.request<RevealResult>("ide.revealPath", { path, kind });
+      } catch (e) {
+        return { ok: false, reason: (e as Error).message || "bridge-failed" };
+      }
+    },
+
+    /**
+     * Shows pi's changes to a file in the IDE's native diff viewer. Resolves
+     * whether the diff opened — it used to swallow its outcome, but the
+     * output section's click (D5 openOutput) needs it to decide on a
+     * fallback. Existing `void` callers keep working unchanged.
+     */
+    async showFileDiff(path: string): Promise<boolean> {
+      if (!bridge) return false;
       try {
         await bridge.request("ide.showFileDiff", { path });
+        return true;
       } catch {
         // non-fatal: e.g. file no longer exists
+        return false;
       }
+    },
+
+    /** D5 (FR-006): diff first; when the IDE refuses (file gone, no diff), open the file instead. */
+    async openOutput(path: string): Promise<boolean> {
+      if (await get().showFileDiff(path)) return true;
+      // Kotlin coerces the line to at least 1 (BridgeService openFileInEditor),
+      // so 0 means "no particular line".
+      return get().openFile(path, 0);
     },
 
     /**

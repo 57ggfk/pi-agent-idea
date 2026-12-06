@@ -34,6 +34,18 @@ object DropPaths {
         return out.toList().take(MAX_PATHS)
     }
 
+    /**
+     * 只要 `javaFileListFlavor`（剪贴板通道用）。
+     *
+     * 剪贴板上的文本 flavour 是用户随便复制的文本，不能当路径用；
+     * 文件列表 flavour 才明确是「这些文件」。
+     */
+    fun fileListOnly(t: Transferable): List<String> {
+        val out = LinkedHashSet<String>()
+        readFileList(t, out)
+        return out.toList()
+    }
+
     /** `DataFlavor.javaFileListFlavor`：项目视图拖拽的主通道，元素是 File。 */
     private fun readFileList(t: Transferable, out: MutableSet<String>) {
         if (!t.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) return

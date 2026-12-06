@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { attachFiles } from "./helpers/attach";
 
 /**
  * Geometry assertions for spec 010 (界面细节打磨).
@@ -157,10 +158,8 @@ test("a one-line message bubble is compact and its text is not clipped", async (
  *  compaction without clipping or sideways overflow. */
 test("multi-line, code and image messages stay inside the column", async ({ page }) => {
   await page.setViewportSize({ width: 680, height: 760 });
-  const png = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-    "base64",
-  );
+  const png =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   await page.goto("/");
 
   // (1) five lines of prose
@@ -173,7 +172,7 @@ test("multi-line, code and image messages stay inside the column", async ({ page
   );
 
   // (3) an image attachment
-  await page.setInputFiles('input[type="file"]', { name: "tiny.png", mimeType: "image/png", buffer: png });
+  await attachFiles(page, [{ name: "tiny.png", mimeType: "image/png", data: png }]);
   await expect(page.getByTestId("image-chips")).toContainText("tiny.png");
   await sendAndWait(page, "图片说明");
 

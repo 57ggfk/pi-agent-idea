@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { usePiStore, type SendMode } from "../store/store";
 import { needsRefresh } from "../store/sources";
 import { autosize, autosizeAndReveal, clampComposerHeight, resetComposerHeight } from "../lib/autosize";
-import { collectPathRefs, type PathRef } from "../lib/clipboardRefs";
+import { collectPathRefs, parseUriList, pathLikeTextRef, type PathRef } from "../lib/clipboardRefs";
 import { findTokens, removeRange, tokenBackspaceAt } from "../lib/inlineChips";
 import { injectionTrailing, trailingFor } from "../lib/injectionTrailing";
 import {
@@ -11,25 +11,74 @@ import {
   expandPastes,
   pasteToken,
   replaceToken,
+  scanPasteTokens,
   shouldAutoSaveAsFile,
   shouldCollapse,
   type PasteKind,
+  type PasteTokenWords,
 } from "../lib/pasteCollapse";
 import { findTempRefPaths } from "../lib/tempRefs";
+import { BUILTIN_COMMANDS, type BuiltinCommand, type SlashBuiltinDescKey } from "../lib/builtinCommands";
 import { useT } from "../i18n/useT";
 import type { TFunction } from "i18next";
+import type { CommandInfo } from "../store/types";
 import ModelPicker from "./ModelPicker";
 import SendButton from "./SendButton";
 import ThinkingPicker from "./ThinkingPicker";
 import OptionsPopover from "./OptionsPopover";
+import MenuNotice, { composerNoticeCopy, plusNoticeCopy, type MenuState } from "./MenuNotice";
+import PlusMenu from "./PlusMenu";
+import {
+  buildAllCommandItems,
+  buildSkillItems,
+  buildTopLevelEntries,
+  commandHoverInfo,
+  judgeImageFile,
+  matchesSearchKeywords,
+  plusMenuItemDomId,
+  skillHoverInfo,
+  splitSearchKeywords,
+  type PlusHoverInfo,
+  type PlusMenuItem,
+  type PlusMenuText,
+} from "../lib/plusMenu";
+import PlusSubmenu from "./PlusSubmenu";
+import HoverInfoCard from "./HoverInfoCard";
 import { tip } from "./Tooltip";
 import Icon from "./Icon";
+import { piPathHref } from "../lib/linkPaths";
+
+/**
+ * Which of the composer's menus owns the screen.
+ *
+ * "none" means no composer menu is open. The three menus are mutually
+ * exclusive by construction: the layer decides who is painted and who
+ * answers the keyboard (FR-10).
+ */
+type MenuLayer =
+  | "none"
+  | "plus"
+  /** A submenu of the plus menu owns the screen (FR-10). */
+  | "plus-skill"
+  | "plus-command"
+  | "at"
+  | "slash";
 
 interface PendingImage {
   data: string; // base64 without data: prefix
   mimeType: string;
   name: string;
 }
+
+/** The three states of a plus-menu submenu list (FR-12a/FR-12b). */
+interface PlusMenuNotice {
+  state: "loading" | "failed" | "empty";
+  error?: string;
+  onRetry?: () => void;
+}
+
+/** One slash-menu row: a pi-side command (sent as text, expanded core-side) or a plugin-executed built-in. */
+type SlashEntry = CommandInfo & { builtin?: BuiltinCommand };
 
 const FILE_MENU_MAX = 20;
 
@@ -73,10 +122,6 @@ type Density = 0 | 1 | 2;
 // `user@example.com` still reads as an email, not as a file token.
 const AT_QUERY_RE = /(?:^|[^\w@])@([^\s@]*)$/;
 
-// 044: paste chips in the draft. The token wording is language-neutral by
-// design (restore key = the id), so the scan regex mirrors pasteCollapse's.
-const PASTE_TOKEN_SCAN = /\[Pasted ([A-Za-z]+) #(\d+) \+(\d+) lines\]/g;
-
 /** Hover preview body cap (FR-005): enough to judge, small enough to read. */
 const PASTE_PREVIEW_MAX = 400;
 
@@ -94,70 +139,17 @@ function pasteKindLabel(t: TFunction, kind: PasteKind): string {
   }
 }
 
-type MenuState = "list" | "loading" | "failed" | "empty";
+/** Every kind the detector can return — the order of the label table. */
+const PASTE_KINDS: PasteKind[] = ["Markdown", "JSON", "code", "log", "text"];
 
-/**
- * What a completion menu shows when it has no row to offer.
- *
- * The three non-list states must be distinguishable at a glance (spec 003
- * FR-002): "loading" is in progress, "empty" is an answer, "failed" is a fault
- * — and only the last one offers a retry. Sharing one text for all three is
- * exactly the bug this replaces.
- */
-function MenuNotice({
-  state,
-  testId,
-  label,
-  error,
-  busy,
-  onRetry,
-}: {
-  state: Exclude<MenuState, "list">;
-  testId: string;
-  label: string;
-  error?: string;
-  busy?: boolean;
-  onRetry: () => void;
-}) {
-  const { t } = useT();
-  const what = t(label === "files" ? "composer.menu.files" : "composer.menu.commands");
-  if (state === "loading") {
-    return (
-      <div className="menu-empty menu-loading" data-testid={`${testId}-loading`} data-state="loading">
-        {t("composer.menu.loading", { what })}
-      </div>
-    );
-  }
-  if (state === "failed") {
-    return (
-      <div className="menu-empty menu-failed" data-testid={`${testId}-failed`} data-state="failed">
-        <div className="menu-failed-title">{t("composer.menu.failed", { what })}</div>
-        {error ? (
-          <div className="menu-failed-detail" data-testid={`${testId}-failed-detail`}>
-            {error}
-          </div>
-        ) : null}
-        <button
-          type="button"
-          className="menu-action"
-          data-testid={`${testId}-retry`}
-          disabled={busy}
-          // mousedown, not click: the textarea must not lose focus first.
-          onMouseDown={(e) => {
-            e.preventDefault();
-            onRetry();
-          }}
-        >
-          {busy ? t("composer.retrying") : t("composer.retry")}
-        </button>
-      </div>
-    );
-  }
-  return (
-    <div className="menu-empty" data-testid={`${testId}-empty`} data-state="empty">
-      {t("composer.menu.empty", { what })}
-    </div>
-  );
+/** What the composer keeps per folded paste (issue #11). */
+interface PasteEntry {
+  /** The full original text — restored before sending. */
+  content: string;
+  /** The detected kind — the chip label reads it from here, not from the token. */
+  kind: PasteKind;
+  /** The line count the token carries. */
+  lines: number;
 }
 
 export default function Composer() {
@@ -165,12 +157,33 @@ export default function Composer() {
   const [text, setText] = useState("");
   const [mode, setMode] = useState<SendMode>("auto");
   const [images, setImages] = useState<PendingImage[]>([]);
-  // 044: folded pastes — the textarea carries the language-neutral token,
-  // this map holds the full original per token id, and doSend expands it
-  // (FR-007). `expandedPaste` is the last chip the user expanded and has not
-  // edited since: while the content is still intact in the box, a collapse
-  // affordance can fold it back (US2 再折回).
-  const [pastes, setPastes] = useState<Map<number, string>>(new Map());
+  // 044: folded pastes — the textarea carries the token, this map holds the
+  // full original per token id (plus the kind and the line count, so the
+  // chip label does not have to be parsed back out of the token text —
+  // issue #11), and doSend expands it (FR-007). `expandedPaste` is the last
+  // chip the user expanded and has not edited since: while the content is
+  // still intact in the box, a collapse affordance can fold it back (US2 再折回).
+  const [pastes, setPastes] = useState<Map<number, PasteEntry>>(new Map());
+  /**
+   * The wording of the paste token (issue #11).
+   *
+   * The token's machine core is language-neutral; the words around it are
+   * not — the Chinese UI must show a Chinese placeholder. The token is
+   * written ONCE, when the paste happens: a token already in the draft keeps
+   * the wording it was created with (rewriting it would move the caret and
+   * could lose characters).
+   */
+  const tokenWords = useMemo<PasteTokenWords>(
+    () => ({
+      pasted: t("composer.pasteToken.pasted"),
+      lines: t("composer.pasteToken.lines"),
+      kinds: Object.fromEntries(PASTE_KINDS.map((k) => [k, pasteKindLabel(t, k)])) as Record<
+        PasteKind,
+        string
+      >,
+    }),
+    [t],
+  );
   const [expandedPaste, setExpandedPaste] = useState<
     { id: number; content: string; kind: PasteKind; lines: number; start: number; end: number } | null
   >(null);
@@ -207,6 +220,16 @@ export default function Composer() {
   }, [cancelPreviewClose]);
   // FR-011: pastes beyond the file threshold are offered a save-as-file route.
   const [bigPasteHint, setBigPasteHint] = useState<{ id: number; content: string; kind: PasteKind; lines: number } | null>(null);
+  /**
+   * A file the plugin could not place.
+   *
+   * Since 031 turned "not an image" into "a reference", only two cases
+   * remain: a pasted file that is not an image and whose path could not be
+   * found, and an image too big to be carried as an attachment. Both are
+   * told to the user — a file that vanishes without a word reads as a
+   * broken plugin (FR-4 / FR-15).
+   */
+  const [fileNotice, setFileNotice] = useState<{ reason: "unsupported" | "tooLarge"; files: string[] } | null>(null);
   // 044 FR-014: temp paste files referenced by the draft but already cleaned.
   const [tempRefWarning, setTempRefWarning] = useState<string[] | null>(null);
   const nextPasteIdRef = useRef(1);
@@ -219,6 +242,9 @@ export default function Composer() {
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [fileDismissed, setFileDismissed] = useState(false);
   const [fileHighlight, setFileHighlight] = useState(0);
+  // The "+" menu's own state. Phase 3b moves the visibility into the shared
+  // menu-layer state machine; until then the menu owns its open flag here.
+  const [plusHighlight, setPlusHighlight] = useState(0);
   const send = usePiStore((s) => s.sendImages);
   const abort = usePiStore((s) => s.abort);
   const forkSession = usePiStore((s) => s.forkSession);
@@ -227,6 +253,11 @@ export default function Composer() {
   // typing stays allowed (Q2), sending does not.
   const pendingSwitch = usePiStore((s) => s.pendingSwitch);
   const commands = usePiStore((s) => s.commands);
+  const skills = usePiStore((s) => s.skills);
+  const skillsStatus = usePiStore((s) => s.skillsStatus);
+  const skillsError = usePiStore((s) => s.skillsError);
+  const loadSkills = usePiStore((s) => s.loadSkills);
+  const runBuiltinCommand = usePiStore((s) => s.runBuiltinCommand);
   const files = usePiStore((s) => s.files);
   const filesSource = usePiStore((s) => s.sources.files);
   const commandsSource = usePiStore((s) => s.sources.commands);
@@ -240,12 +271,13 @@ export default function Composer() {
   const savePasteToTempFile = usePiStore((s) => s.savePasteToTempFile);
   const checkTempRefs = usePiStore((s) => s.checkTempRefs);
   const takeDroppedRefs = usePiStore((s) => s.takeDroppedRefs);
+  const pickFiles = usePiStore((s) => s.pickFiles);
+  const takeClipboardFiles = usePiStore((s) => s.takeClipboardFiles);
   const openComposerPreview = usePiStore((s) => s.openComposerPreview);
   const editing = usePiStore((s) => s.editing);
   const cancelEditMessage = usePiStore((s) => s.cancelEditMessage);
   const sendEdited = usePiStore((s) => s.sendEdited);
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
   // 025 FR-003/004: the injection measured before the layout existed (hidden
@@ -297,7 +329,7 @@ export default function Composer() {
   const pasteContent = useCallback(
     (id: number) => {
       const direct = pastes.get(id);
-      if (direct !== undefined) return direct;
+      if (direct !== undefined) return direct.content;
       // An expanded chip's entry is gone from the map; the content lives in
       // expandedPaste until edited.
       return expandedPaste?.id === id ? expandedPaste.content : undefined;
@@ -311,7 +343,8 @@ export default function Composer() {
    *  the memo's chip pills call it during render. */
   const expandPaste = useCallback(
     (id: number, kind: PasteKind, lines: number, start: number, end: number) => {
-      const content = pastes.get(id);
+      const entry = pastes.get(id);
+      const content = entry?.content;
       if (content === undefined) return;
       const ta = taRef.current;
       // Snapshot the selection before expanding: the deferred select-all below
@@ -359,11 +392,14 @@ export default function Composer() {
         start: tok.start,
         end: tok.end,
         render: (key) => (
-          <span
+          <a
             key={key}
             className="ref-token"
             data-testid="ref-token"
             data-path={tok.path}
+            // 20261204-221808（原生菜单改造）：`href` 让 CEF 的原生右键菜单
+            // 拿得到路径（`CefContextMenuParams.linkUrl`）。`pi-path:` 不可导航。
+            href={piPathHref(tok.path)}
             // The pill paints over the textarea's own text, so its content is
             // byte-identical to the token — a shorter label would shift the
             // mirror's line breaks. The full path therefore lives in the
@@ -378,20 +414,32 @@ export default function Composer() {
                 ta.setSelectionRange(tok.start, tok.end);
               }
             }}
+            onClick={(e) => {
+              // `pi-path:` 不可导航：拦掉默认行为（选区已由 onMouseDown 处理）。
+              e.preventDefault();
+            }}
           >
             {`@${tok.path}`}
-          </span>
+          </a>
         ),
       });
     }
-    PASTE_TOKEN_SCAN.lastIndex = 0;
-    for (let m = PASTE_TOKEN_SCAN.exec(text); m; m = PASTE_TOKEN_SCAN.exec(text)) {
-      // Scan groups: 1 = kind, 2 = id, 3 = lines (mirror of pasteToken's text).
-      const id = Number(m[2]);
-      const kind = m[1] as PasteKind;
-      const lines = Number(m[3]);
-      const start = m.index;
-      const end = start + m[0].length;
+    // Issue #11: the ONE scanner (pasteCollapse owns the token grammar) — the
+    // chip layer and the textarea can never disagree about where a token is.
+    for (const match of scanPasteTokens(text)) {
+      const { id, lines, start, end } = match;
+      // The kind comes from the paste map, not from the token text: the token
+      // wording is localized, the map is not.
+      const entry = pastes.get(id);
+      // Only a REAL paste gets a chip. Prose that looks like a token
+      // ("[see #3 +42 lines]") must stay the user's own text — painting a
+      // chip over it would make it expand into an old paste on send.
+      const known =
+        entry !== undefined
+          ? entry.lines === lines
+          : expandedPaste?.id === id && expandedPaste.lines === lines;
+      if (!known) continue;
+      const kind = entry?.kind ?? expandedPaste?.kind ?? "text";
       events.push({
         start,
         end,
@@ -414,7 +462,7 @@ export default function Composer() {
             }}
             onMouseLeave={schedulePreviewClose}
           >
-            {m[0]}
+            {match.text}
           </span>
         ),
       });
@@ -546,11 +594,11 @@ export default function Composer() {
     }
     const kind = detectPasteKind(current);
     const lines = countLines(current.replace(/\r\n/g, "\n"));
-    const token = pasteToken(id, kind, lines);
+    const token = pasteToken(id, kind, lines, tokenWords);
     selfChangeRef.current = true;
     applyText(text.slice(0, start) + token + text.slice(end));
-    setPastes((prev) => new Map(prev).set(id, current));
-  }, [applyText, expandedPaste, text]);
+    setPastes((prev) => new Map(prev).set(id, { content: current, kind, lines }));
+  }, [applyText, expandedPaste, text, tokenWords]);
 
   /** Folds a paste in at the current selection (FR-001/FR-002). 044 #4: pastes
    *  beyond the file threshold auto-save to a temp file reference — no prompt
@@ -564,13 +612,13 @@ export default function Composer() {
       const id = nextPasteIdRef.current++;
       const kind = detectPasteKind(plain);
       const lines = countLines(plain.replace(/\r\n/g, "\n"));
-      const token = pasteToken(id, kind, lines);
+      const token = pasteToken(id, kind, lines, tokenWords);
       const trailing = trailingFor(plain);
       const start = ta?.selectionStart ?? text.length;
       const end = ta?.selectionEnd ?? text.length;
       const next = text.slice(0, start) + token + trailing + text.slice(end);
       applyText(next);
-      setPastes((prev) => new Map(prev).set(id, plain));
+      setPastes((prev) => new Map(prev).set(id, { content: plain, kind, lines }));
       if (shouldAutoSaveAsFile(lines)) {
         void savePasteAsFile({ id, content: plain, kind, lines });
       }
@@ -589,8 +637,10 @@ export default function Composer() {
     },
     // savePasteAsFile intentionally omitted: it reads the draft through
     // textRef, so the stale closure below cannot affect it (same-tick call).
+    // tokenWords IS a dependency: a language switch must change the wording
+    // of the NEXT token (issue #11).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [applyText, text],
+    [applyText, text, tokenWords],
   );
 
   /** FR-011/FR-012: swap a folded chip for an `@path` reference to a temp
@@ -723,6 +773,9 @@ export default function Composer() {
     const promptMode = pendingPrompt.mode ?? "replace";
     setSlashDismissed(false);
     setFileDismissed(false);
+    // The IDE handed the composer a new draft — the "+" menu belongs to the
+    // old one and closes with it.
+    setPlusOpen(false);
     // 045: the unified trailing rule applied ONCE here — multi-line content
     // ends with one newline, single-line content with two spaces (Markdown
     // hard break); equivalent existing trailing is never stacked. restore/edit
@@ -833,6 +886,9 @@ export default function Composer() {
     if (composerResetSeq === 0) return;
     setText("");
     setImages([]);
+    // The "+" menu belongs to the draft it was opened for. A reset means a
+    // new draft, so the menu closes with it.
+    setPlusOpen(false);
     setSlashDismissed(false);
     setFileDismissed(false);
     if (taRef.current) {
@@ -840,20 +896,185 @@ export default function Composer() {
     }
   }, [composerResetSeq]);
 
+  /**
+   * Whether the "+" menu is open.
+   *
+   * The layer below is DERIVED, not stored: the draft says which of the two
+   * text menus it asks for, and the "+" menu outranks both of them. Deriving
+   * it during the render keeps it in step with the keystroke — a stored layer
+   * would lag one frame behind, and the Enter that follows the last character
+   * would arrive before the menu knew it was open.
+   */
+  const [plusOpen, setPlusOpen] = useState(false);
+
   const slashQuery = /^\//.test(text) && !text.includes(" ") ? text.slice(1).toLowerCase() : null;
   // The menus no longer require matches to show up: a query with no result used
   // to close the menu silently, which is indistinguishable from "broken".
-  const slashOpen = slashQuery !== null && !slashDismissed;
-  const slashMatches = slashOpen
-    ? commands.filter((c) => c.name.toLowerCase().includes(slashQuery)).slice(0, 8)
+  // The text-derived values below are CANDIDATES: they say which menu the
+  // draft asks for. Whether a menu is actually painted is decided by
+  // activeMenu alone, so two menus can never be open at the same time.
+  const slashCandidate = slashQuery !== null && !slashDismissed;
+  // pi's TUI-layer built-ins (lib/builtinCommands.ts) lead the menu, like the
+  // pi TUI itself does. They execute on plugin surfaces and never reach the
+  // prompt path — sending "/model" verbatim would feed it to the LLM.
+  /** Localized copy for the plus menu — one object, rebuilt with the locale. */
+  const plusText = useMemo<PlusMenuText>(
+    () => ({
+      attach: { label: t("plus.item.attach.label"), description: t("plus.item.attach.desc") },
+      fileRef: { label: t("plus.item.fileRef.label"), description: t("plus.item.fileRef.desc") },
+      skill: { label: t("plus.item.skill.label"), description: t("plus.item.skill.desc") },
+      command: { label: t("plus.item.command.label"), description: t("plus.item.command.desc") },
+      builtin: Object.fromEntries(
+        BUILTIN_COMMANDS.map((c) => [c.descKey, t(c.descKey)]),
+      ) as Record<SlashBuiltinDescKey, string>,
+    }),
+    [t],
+  );
+
+  /** The four top-level entries — the skills and commands live behind the
+   *  two triggers, so the top level stays short (FR-1). */
+  const plusEntries = useMemo(() => buildTopLevelEntries(plusText), [plusText]);
+
+  /** The project base the server reported — the path rule (FR-5) shortens
+   *  project skills against it. */
+  const skillsProjectBasePath = usePiStore((s) => s.skillsProjectBasePath);
+
+  /** The two searchable lists (project-relative paths included, FR-5). */
+  const skillItems = useMemo(
+    () => buildSkillItems(skills, plusText, skillsProjectBasePath),
+    [skills, plusText, skillsProjectBasePath],
+  );
+  const commandItems = useMemo(
+    () => buildAllCommandItems(commands, plusText),
+    [commands, plusText],
+  );
+
+  /** Which submenu is open — none, skills, or commands (FR-2). */
+  const [plusSubmenu, setPlusSubmenu] = useState<"none" | "skill" | "command">("none");
+  /** The submenu search field text. */
+  const [plusSearch, setPlusSearch] = useState("");
+  /** The highlighted entry inside the open submenu, -1 when none. */
+  const [plusSubmenuHighlight, setPlusSubmenuHighlight] = useState(-1);
+
+  /** The submenu entries, filtered by the search — AND over name and path
+   *  (FR-2/FR-4). */
+  const plusSubmenuItems = useMemo(
+    () =>
+      (plusSubmenu === "skill" ? skillItems : commandItems).filter((item) =>
+        matchesSearchKeywords(item, splitSearchKeywords(plusSearch)),
+      ),
+    [plusSubmenu, skillItems, commandItems, plusSearch],
+  );
+
+  /** The notice of the open skill submenu — loading / failed / empty (FR-12a). */
+  const plusSubmenuNotice = useMemo<PlusMenuNotice | undefined>(() => {
+    if (plusSubmenu !== "skill") return undefined;
+    if (skillsStatus === "loading") return { state: "loading" };
+    if (skillsStatus === "failed") {
+      return { state: "failed", error: skillsError, onRetry: () => void loadSkills() };
+    }
+    return skills.length === 0 ? { state: "empty" } : undefined;
+  }, [plusSubmenu, skillsStatus, skillsError, skills.length, loadSkills]);
+
+  /** One for the command submenu — built-ins keep it non-empty, so "empty"
+   *  is the pi list being truly empty (FR-12b). */
+  const plusCommandNotice = useMemo<PlusMenuNotice | undefined>(() => {
+    if (commandsSource.status === "loading") return { state: "loading" };
+    if (commandsSource.status === "failed") {
+      return { state: "failed", error: commandsSource.error, onRetry: () => void retrySource("commands") };
+    }
+    return commandItems.length === 0 ? { state: "empty" } : undefined;
+  }, [commandsSource.status, commandsSource.error, commandItems.length, retrySource]);
+
+
+  /** Every top-level entry — the keyboard walks this list. */
+  const plusHighlightItems = plusEntries;
+
+  const builtinEntries: SlashEntry[] = useMemo(
+    () =>
+      BUILTIN_COMMANDS.map((c) => ({
+        name: c.name,
+        description: t(c.descKey),
+        source: "builtin",
+        builtin: c,
+      })),
+    [t],
+  );
+  const slashMatches = slashCandidate
+    ? [...builtinEntries, ...commands]
+        .filter((c) => c.name.toLowerCase().includes(slashQuery))
+        .slice(0, 8)
     : [];
 
   const atMatch = AT_QUERY_RE.exec(text);
   const atQuery = atMatch ? atMatch[1] : null;
-  const atOpen = atQuery !== null && !fileDismissed;
-  const fileMatches = atOpen
+  const atCandidate = atQuery !== null && !fileDismissed;
+  const fileMatches = atCandidate
     ? files.filter((f) => f.toLowerCase().includes(atQuery.toLowerCase())).slice(0, FILE_MENU_MAX)
     : [];
+
+  /**
+   * Which menu owns the screen.
+   *
+   * One layer decides who is visible and who answers the keyboard (FR-10).
+   * The "+" menu outranks the two text menus, and the file menu outranks the
+   * slash menu — so "/@foo" shows exactly one menu, not two.
+   */
+  const activeMenu: MenuLayer = plusOpen
+    ? plusSubmenu === "skill"
+      ? "plus-skill"
+      : plusSubmenu === "command"
+        ? "plus-command"
+        : "plus"
+    : atCandidate
+      ? "at"
+      : slashCandidate
+        ? "slash"
+        : "none";
+
+  /** The plus menu family owns the screen — the submenu counts. */
+  const plusActive = activeMenu === "plus" || activeMenu === "plus-skill" || activeMenu === "plus-command";
+  const menuPopupId =
+    activeMenu === "plus" ? "plus-menu" : plusActive ? "plus-submenu" : undefined;
+  const menuSelectedId = (() => {
+    if (activeMenu === "plus") {
+      return plusHighlightItems[plusHighlight] ? plusMenuItemDomId(plusHighlight) : undefined;
+    }
+    if (plusActive) {
+      const item = plusSubmenuItems[Math.min(plusSubmenuHighlight, plusSubmenuItems.length - 1)];
+      return item ? plusMenuItemDomId(plusSubmenuHighlight, "plus-submenu") : undefined;
+    }
+    return undefined;
+  })();
+
+  /** The hover card content — driven by the highlighted submenu entry, so the
+   *  keyboard reviews an entry the pointer never touched (FR-6). */
+  const hoverInfo = useMemo<PlusHoverInfo | null>(() => {
+    if (!plusActive) return null;
+    const item = plusSubmenuItems[Math.min(plusSubmenuHighlight, plusSubmenuItems.length - 1)];
+    if (!item) return null;
+    if (item.kind === "skill") {
+      const skill = skills.find((s) => s.name === item.id);
+      return skill ? skillHoverInfo(skill, skillsProjectBasePath) : null;
+    }
+    // The card speaks from the entry itself: pi-side commands carry their own
+    // source; built-ins are not in the pi list, so the entry carries
+    // "builtin" in place of a path and keeps its assembled description.
+    const source = item.searchPath === "builtin" ? "builtin" : undefined;
+    const cmd: Pick<CommandInfo, "name" | "description" | "source"> = {
+      name: item.id,
+      description: item.description,
+      source: "",
+    };
+    return commandHoverInfo(cmd, source);
+  }, [plusActive, plusSubmenuItems, plusSubmenuHighlight, skills, commands, skillsProjectBasePath]);
+
+  /** The row the card anchors to — the highlighted submenu entry. */
+  const hoverAnchorSelector = useMemo(() => {
+    if (!plusActive) return "";
+    const i = Math.min(plusSubmenuHighlight, plusSubmenuItems.length - 1);
+    return i >= 0 ? `#plus-submenu-item-${i}` : "";
+  }, [plusActive, plusSubmenuItems.length, plusSubmenuHighlight]);
 
   // "No matching files" is only the truth once the list has actually loaded.
   // Before, an empty menu meant one of four things and looked identical in all
@@ -866,26 +1087,36 @@ export default function Composer() {
         : filesSource.status === "ready"
           ? "empty"
           : "loading";
-  const slashMenuState: MenuState =
-    slashMatches.length > 0
+  // The pi command list can fail while the menu still has the seven
+  // built-in commands, which never come from pi. Deriving the state from the
+  // MATCHES made the failure invisible: the list was never empty, so the
+  // notice could never show and a broken pi looked like a working one
+  // (spec 003 FR-002). The failure is now read from the source it belongs
+  // to, and the built-ins stay usable below the notice.
+  const slashRemoteFailed = commandsSource.status === "failed";
+  const slashMenuState: MenuState = slashRemoteFailed
+    ? "failed"
+    : slashMatches.length > 0
       ? "list"
-      : commandsSource.status === "failed"
-        ? "failed"
-        : commandsSource.status === "ready"
-          ? "empty"
-          : "loading";
+      : commandsSource.status === "ready"
+        ? "empty"
+        : "loading";
   // A bridge that does not implement the call at all gets no menu: showing a
   // permanent "failed" badge for a feature that cannot exist is noise.
-  const fileMenuShown = atOpen && filesSource.status !== "unsupported";
-  const slashMenuShown = slashOpen && commandsSource.status !== "unsupported";
+  //
+  // The layer decides who is painted. The candidates above only say what the
+  // draft asks for; without this arbitration "/@foo" would paint both the
+  // file menu and the slash menu.
+  const fileMenuShown = activeMenu === "at" && filesSource.status !== "unsupported";
+  const slashMenuShown = activeMenu === "slash" && commandsSource.status !== "unsupported";
 
   // Opening `@` re-reads the file list once it is stale (FR-006). Keyed on
   // *opening* the menu, not on every keystroke: the old code fired a request
   // per character and had to back off to survive it.
   useEffect(() => {
-    if (!atOpen) return;
+    if (!atCandidate) return;
     if (needsRefresh(usePiStore.getState().sources.files)) void loadFiles();
-  }, [atOpen, loadFiles]);
+  }, [atCandidate, loadFiles]);
 
   const doSend = async () => {
     // 021: the send path is gated on the switch, not just the button (a
@@ -905,7 +1136,10 @@ export default function Composer() {
     setTempRefWarning(null);
     // 044 FR-007: pi receives the full original content, never the chip
     // tokens — the transcript stays fully viewable and copyable.
-    const body = expandPastes(text, pastes).trim();
+    const body = expandPastes(
+      text,
+      new Map([...pastes].map(([id, entry]) => [id, { content: entry.content, lines: entry.lines }])),
+    ).trim();
     // Tokens live inline in the text (018 US1) — a message of only references
     // is non-empty text, so "text or images" is the whole sendability rule.
     if (!body && images.length === 0) return;
@@ -937,17 +1171,130 @@ export default function Composer() {
     collapseComposer();
   };
 
-  const applySlashCommand = (name: string) => {
-    applyText(`/${name} `);
+  /**
+   * Opens the "+" menu and loads the skill list.
+   *
+   * The list is fetched on open, not at startup: it can be long, and nobody
+   * needs it before they ask for it (plan.md §2.7).
+   */
+  const openPlusMenu = () => {
+    setPlusOpen(true);
+    setPlusHighlight(0);
+    setPlusSubmenu("none");
+    setPlusSearch("");
+    setPlusSubmenuHighlight(-1);
+    void loadSkills();
+  };
+
+  /**
+   * Runs a "+" menu entry.
+   *
+   * Every kind reuses the channel the typed path uses — a picture goes
+   * through the file input, a file reference through the "@" completion, a
+   * skill through the text pi parses, a command through the command path.
+   * "Added from the menu" and "typed" must not be two different things
+   * (spec US2).
+   */
+  const runPlusItem = (item: PlusMenuItem) => {
+    setPlusOpen(false);
+    setPlusHighlight(0);
+    if (item.kind === "attach") {
+      // The IDE's own file chooser — see attachFromIde. The browser's file
+      // input cannot serve this entry: Chromium hides the path of every
+      // picked file, and a reference needs that path (031 FR-4).
+      void attachFromIde();
+      return;
+    }
+    if (item.kind === "file-ref") {
+      // The "@" completion menu is the only way to pick a project file in
+      // this version — there is no IDE file chooser (that would need a new
+      // bridge method, and the feature adds none).
+      insertAtQuery("@");
+      return;
+    }
+    if (item.kind === "skill") {
+      insertSkill(item.label);
+      return;
+    }
+    // A command: pi's built-ins run on the plugin's own surfaces, the rest
+    // are inserted as text — the same split the slash menu makes.
+    const builtin = BUILTIN_COMMANDS.find((c) => c.name === item.id);
+    if (builtin) {
+      applyText("");
+      setSlashDismissed(false);
+      runBuiltinCommand(builtin.action);
+      return;
+    }
+    applyText(`/${item.id} `);
     taRef.current?.focus();
   };
 
-  /** Replaces the trailing "@query" token with "@path " and moves the caret. */
+  /**
+   * Opens a submenu of the "+" menu — the skills or the commands (FR-2).
+   * The search field clears so the first query starts from nothing.
+   */
+  const openPlusSubmenu = (kind: "skill" | "command") => {
+    setPlusSubmenu(kind);
+    setPlusSearch("");
+    setPlusSubmenuHighlight(0);
+  };
+
+  /** Closes the submenu and hands the caret back to the textarea. The focus moves
+   *  synchronously — a deferred focus would leave the next Escape aimed at the
+   *  search field that just unmounted (the flake this guards). */
+  const closePlusSubmenu = () => {
+    setPlusSubmenu("none");
+    setPlusSearch("");
+    setPlusSubmenuHighlight(-1);
+    taRef.current?.focus();
+  };
+
+  /**
+   * Runs an entry of an open submenu — the same channels the typed paths use
+   * (spec US4), so the menu path and the typed path never diverge.
+   */
+  const runPlusSubmenuItem = (item: PlusMenuItem) => {
+    setPlusOpen(false);
+    setPlusSubmenu("none");
+    setPlusSearch("");
+    setPlusSubmenuHighlight(-1);
+    if (item.kind === "skill") {
+      insertSkill(item.label);
+      return;
+    }
+    const builtin = BUILTIN_COMMANDS.find((c) => c.name === item.id);
+    if (builtin) {
+      applyText("");
+      setSlashDismissed(false);
+      runBuiltinCommand(builtin.action);
+      return;
+    }
+    applyText(`/${item.id} `);
+    taRef.current?.focus();
+  };
+
+  const applySlashCommand = (entry: SlashEntry) => {
+    if (entry.builtin) {
+      // Built-ins execute locally — the typed "/name" must not go out as a
+      // message (the RPC prompt path would feed it verbatim to the LLM).
+      applyText("");
+      setSlashDismissed(false);
+      runBuiltinCommand(entry.builtin.action);
+      return;
+    }
+    applyText(`/${entry.name} `);
+    taRef.current?.focus();
+  };
+
+  /** Replaces the trailing "@query" token with "@path  " and moves the caret. */
   const insertFile = (path: string) => {
     const m = AT_QUERY_RE.exec(text);
     if (!m) return;
     const atIdx = m.index + m[0].indexOf("@");
-    const next = text.slice(0, atIdx) + `@${path} `;
+    // 045: a reference token carries the unified two-space trailing, so the
+    // token does not re-open the "@" menu and the two paths that create one
+    // (this and insertRefTokens) produce the same text (FR-5a).
+    const next = text.slice(0, atIdx) + `@${path}  `;
     applyText(next);
     setFileHighlight(0);
     const caret = next.length;
@@ -960,10 +1307,80 @@ export default function Composer() {
     });
   };
 
-  const addFiles = async (fileList: FileList | File[]) => {
+  /**
+   * Puts a query at the end of the draft so the "@" menu takes over.
+   *
+   * The "@" has to be the LAST thing in the draft and preceded by a
+   * character that cannot end a word (AT_QUERY_RE) — so a separator goes
+   * BEFORE it, never after: a trailing space would put the caret outside the
+   * query and the menu would not open at all.
+   */
+  const insertAtQuery = (query: string) => {
+    // A draft that already ends in an @-query keeps it: the user asked for
+    // the file menu, and their query is the filter they want it filtered by.
+    // Appending a second "@" would leave the old query behind as stray text
+    // in the message.
+    const existing = AT_QUERY_RE.exec(text);
+    let next: string;
+    if (existing) {
+      next = text;
+    } else {
+      const base = text;
+      const needsSeparator = base.length > 0 && !/\s$/.test(base);
+      next = base + (needsSeparator ? " " : "") + query;
+      applyText(next);
+    }
+    setFileHighlight(0);
+    // The @ menu was dismissed with Escape at some point; that flag is only
+    // cleared by a real keystroke, and this is not one — without clearing it
+    // the menu would stay shut and the click would do nothing.
+    setFileDismissed(false);
+    const caret = next.length;
+    requestAnimationFrame(() => {
+      const ta = taRef.current;
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(caret, caret);
+      }
+    });
+  };
+
+  /**
+   * Inserts a skill invocation.
+   *
+   * pi parses "/skill:name " both at the head of a message and in the middle
+   * of it — but only the head form works when the draft starts with another
+   * slash command or with a local execution prefix ("!" / "$ "), because
+   * those switch pi off the mid-prompt form. So the token goes to the end
+   * normally, and to the front when the draft starts with one of those.
+   */
+  const insertSkill = (name: string) => {
+    const token = `/skill:${name} `;
+    const startsWithCommand = /^(\/|!|\$)/.test(text.trimStart());
+    const next = startsWithCommand ? token + text : text + token;
+    applyText(next);
+    const caret = next.length;
+    requestAnimationFrame(() => {
+      const ta = taRef.current;
+      if (ta) {
+        ta.focus();
+        ta.setSelectionRange(caret, caret);
+      }
+    });
+  };
+
+  /**
+   * Attaches browser files as image chips.
+   *
+   * Only images land here: a file that is not an image is a REFERENCE, and
+   * the reference channel needs a path the browser never hands out (031
+   * FR-4/FR-15) — that path comes from the IDE side, see
+   * `referenceByClipboard`.
+   */
+  const attachImages = async (fileList: FileList | File[]) => {
     const added: PendingImage[] = [];
     for (const file of Array.from(fileList)) {
-      if (!file.type.startsWith("image/")) continue;
+      if (!judgeImageFile(file).isImage) continue;
       try {
         const data = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
@@ -1049,6 +1466,70 @@ export default function Composer() {
   );
 
   /**
+   * The "+" menu's 「添加文件/图片」: the IDE's own file chooser.
+   *
+   * The webview cannot open a file picker for this entry: Chromium hides the
+   * path of every picked file, and a reference points at a path on disk
+   * (031 FR-4). So the chooser runs on the IDE side and reports what the
+   * user picked.
+   *
+   * An image becomes an attachment (pi's image block); anything else becomes
+   * an `@path` reference — the very same thing dragging that file in would
+   * do, so the two ways of adding a file agree.
+   */
+  const attachFromIde = useCallback(async () => {
+    const picked = await pickFiles();
+    if (picked.length === 0) return;
+    const attached: PendingImage[] = [];
+    const refs: PathRef[] = [];
+    const oversized: string[] = [];
+    for (const file of picked) {
+      if (!file.image) {
+        // Not an image: a reference to the file itself.
+        refs.push({ path: file.path, dir: false });
+        continue;
+      }
+      if (file.data) {
+        attached.push({
+          data: file.data,
+          mimeType: file.mimeType || "image/png",
+          name: file.name,
+        });
+      } else {
+        // Too big to be carried along (the IDE side caps the inline size).
+        // Told to the user instead of vanishing (031 FR-4).
+        oversized.push(file.name);
+      }
+    }
+    if (attached.length > 0) setImages((prev) => [...prev, ...attached]);
+    if (refs.length > 0) await resolveAndInsert(refs);
+    // Every pick replaces the notice: a good one must not leave the previous
+    // complaint on screen next to a chip that was just attached.
+    setFileNotice(oversized.length > 0 ? { reason: "tooLarge", files: oversized } : null);
+  }, [pickFiles, resolveAndInsert]);
+
+  /**
+   * A pasted file that is not an image becomes a REFERENCE (031 FR-4/FR-15).
+   *
+   * The browser knows the file's name but not where it lives; the IDE side
+   * can look the name up on the system clipboard, which is where a file the
+   * user copied in the file manager still is. A name that is not on the
+   * clipboard cannot be placed — the user is told which file it was.
+   */
+  const referenceByClipboard = useCallback(
+    async (names: string[]) => {
+      const matches = await takeClipboardFiles(names);
+      const placed = new Set(matches.map((m) => m.name.toLowerCase()));
+      const lost = names.filter((n) => !placed.has(n.toLowerCase()));
+      if (matches.length > 0) {
+        await resolveAndInsert(matches.map((m) => ({ path: m.path, dir: false })));
+      }
+      setFileNotice(lost.length > 0 ? { reason: "unsupported", files: lost } : null);
+    },
+    [takeClipboardFiles, resolveAndInsert],
+  );
+
+  /**
    * Drop → inline reference tokens (spec 015 + 016, 018 US1). Channel order
    * is deliberate:
    *
@@ -1070,8 +1551,8 @@ export default function Composer() {
     // Everything read from `dt` must be read synchronously — the object is
     // neutered as soon as the handler yields.
     const files = Array.from(dt.files ?? []);
-    const imageFiles = files.filter((f) => f.type.startsWith("image/"));
-    const hasNonImages = files.some((f) => !f.type.startsWith("image/"));
+    const imageFiles = files.filter((f) => judgeImageFile(f).isImage);
+    const hasNonImages = files.some((f) => !judgeImageFile(f).isImage);
     const plain = dt.getData("text/plain") ?? "";
     const dropped = collectPathRefs(sweepFiles(dt), dt.getData("text/uri-list") ?? "", plain);
     // 真机诊断：这一行会由 JCEF 的 console handler 写进 idea.log，用来判断
@@ -1080,7 +1561,7 @@ export default function Composer() {
       `[pi-agent] drop: types=${Array.from(dt.types ?? []).join(",")} files=${files.length} plain=${plain.length}`,
     );
 
-    if (imageFiles.length > 0) void addFiles(imageFiles);
+    if (imageFiles.length > 0) void attachImages(imageFiles);
     void (async () => {
       // 无条件先问 IDE（spec 016 真机修复）：CEF 与 AWT 两条通道任一记下真路径
       // 都算数。IDEA 项目树拖拽常常只带 text/uri-list 或纯文本、没有 Files，
@@ -1165,7 +1646,7 @@ export default function Composer() {
             <MenuNotice
               state={fileMenuState}
               testId="file-menu"
-              label="files"
+              copy={composerNoticeCopy(t, "files")}
               error={filesSource.error}
               busy={filesSource.inflight}
               onRetry={() => void retrySource("files")}
@@ -1193,30 +1674,31 @@ export default function Composer() {
       ) : null}
       {slashMenuShown ? (
         <div className="slash-menu" data-testid="slash-menu" data-state={slashMenuState}>
-          {slashMenuState === "list" ? (
-            slashMatches.map((c, i) => (
-              <div
-                key={c.name}
-                className={`slash-item ${i === highlightIndex ? "slash-active" : ""}`}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  applySlashCommand(c.name);
-                }}
-              >
-                <span className="slash-name">/{c.name}</span>
-                <span className="slash-desc">{c.description ?? c.source}</span>
-              </div>
-            ))
-          ) : (
+          {slashMenuState === "list" ? null : (
             <MenuNotice
               state={slashMenuState}
               testId="slash-menu"
-              label="commands"
+              copy={composerNoticeCopy(t, "commands")}
               error={commandsSource.error}
               busy={commandsSource.inflight}
               onRetry={() => void retrySource("commands")}
             />
           )}
+          {slashMenuState === "list" || slashRemoteFailed
+            ? slashMatches.map((c, i) => (
+                <div
+                  key={c.name}
+                  className={`slash-item ${i === highlightIndex ? "slash-active" : ""}`}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applySlashCommand(c);
+                  }}
+                >
+                  <span className="slash-name">/{c.name}</span>
+                  <span className="slash-desc">{c.description ?? c.source}</span>
+                </div>
+              ))
+            : null}
         </div>
       ) : null}
       {/* Reference chips moved inline (018 US1): tokens are rendered by the
@@ -1257,6 +1739,37 @@ export default function Composer() {
           </button>
         </div>
       ) : null}
+      {/* A file the plugin could not place — the user is told which one
+          and why (031 FR-4 / FR-15). */}
+      {fileNotice ? (
+        <div
+          className="paste-big-hint"
+          data-testid={
+            fileNotice.reason === "tooLarge" ? "plus-image-too-large" : "plus-unsupported-type"
+          }
+        >
+          <span>
+            {t(
+              fileNotice.reason === "tooLarge"
+                ? "plus.error.imageTooLarge"
+                : "plus.error.unsupportedType",
+              { file: fileNotice.files.join("、") },
+            )}
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-testid={
+              fileNotice.reason === "tooLarge"
+                ? "plus-image-too-large-dismiss"
+                : "plus-unsupported-type-dismiss"
+            }
+            onClick={() => setFileNotice(null)}
+          >
+            {t("common.dismiss")}
+          </button>
+        </div>
+      ) : null}
       {/* 044 #4: auto-saving a huge paste to a temp file failed — the folded
           chip kept the content; this is the perceivable failure notice. */}
       {bigPasteHint ? (
@@ -1278,17 +1791,6 @@ export default function Composer() {
         </div>
       ) : null}
       <div className="composer-box">
-        <input
-          ref={fileRef}
-          type="file"
-          accept="image/*"
-          multiple
-          style={{ display: "none" }}
-          onChange={(e) => {
-            if (e.target.files) void addFiles(e.target.files);
-            e.target.value = "";
-          }}
-        />
       {images.length > 0 ? (
         <div className="image-chips" data-testid="image-chips">
           {images.map((img, i) => {
@@ -1388,12 +1890,29 @@ export default function Composer() {
           placeholder={t("composer.placeholder")}
           rows={1}
           value={text}
+          // Which menu owns the screen — the single source of truth (FR-10).
+          // It is on the DOM so the e2e can assert the exclusivity without
+          // reaching into the component.
+          data-menu={activeMenu}
+          // The focus never leaves the textarea while a menu is open, so the
+          // highlight is announced from here (FR-8).
+          //
+          // aria-owns makes the popup a logical child of the textarea: without
+          // it the activedescendant would point across the DOM tree, which
+          // assistive technology is not required to follow.
+          aria-owns={menuPopupId}
+          aria-controls={menuPopupId}
+          aria-expanded={plusActive}
+          aria-activedescendant={plusActive ? menuSelectedId : undefined}
           onScroll={syncMirrorScroll}
           onChange={(e) => {
             setText(e.target.value);
             setHighlightIndex(0);
             setSlashDismissed(false);
             setFileDismissed(false);
+            // Typing closes the "+" menu — the keystroke belongs to the
+            // textarea, and the menu must not swallow it (spec US4).
+            setPlusOpen(false);
             if (!composingRef.current) autosize(e.target, e.target.closest(".app") as HTMLElement | null);
           }}
           onCompositionStart={() => {
@@ -1406,21 +1925,65 @@ export default function Composer() {
           }}
           onPaste={(e) => {
             const cb = e.clipboardData;
-            const pasted = Array.from(cb.files).filter((f) => f.type.startsWith("image/"));
-            if (pasted.length > 0) {
-              e.preventDefault();
-              void addFiles(pasted);
-              return;
-            }
+            const pastedFiles = Array.from(cb.files);
+            const pasted = pastedFiles.filter((f) => judgeImageFile(f).isImage);
+            // A pasted file that is not an image is no longer a refused
+            // attachment but a REFERENCE (031 FR-4/FR-15): the IDE side finds
+            // where it lives, the browser only ever knew its name.
+            const otherFiles = pastedFiles.filter((f) => !judgeImageFile(f).isImage);
             // A copied file / project-tree node still pastes as a reference
             // (015), but 018 US3 tightened the text flavour: only a whole
             // payload of one whitespace-free path counts. Multi-line markdown
             // pastes are text now — the default browser insertion runs.
             const plain = cb.getData("text/plain") ?? "";
-            const dropped = collectPathRefs(sweepFiles(cb), cb.getData("text/uri-list") ?? "", plain);
+            const entries = sweepFiles(cb);
+            // A file item that names a REAL path (more than one segment) is a
+            // project file the user copied — a reference, and a reference is
+            // not a failure (015 / 016 / 018). A file item that carries only a
+            // NAME is not a path (016): the plugin cannot attach it, so it
+            // gets the notice instead (FR-15).
+            const projectFiles = entries.filter(
+              (entry) => !entry.isImage && (entry.fullPath ?? "").split("/").filter(Boolean).length > 1,
+            );
+            // The references, in the order the flavours are trusted: a file
+            // item with a real path, then a file:// uri-list, then a whole
+            // payload that is one path (015 / 016 / 018). A file item that
+            // carries only a NAME is not one of them — it is a file the
+            // plugin cannot take (016), and it gets the notice (FR-15).
+            const uriRefs = parseUriList(cb.getData("text/uri-list") ?? "");
+            const textRef = pathLikeTextRef(plain);
+            const dropped: PathRef[] =
+              projectFiles.length > 0
+                ? projectFiles.map((entry) => ({ path: entry.fullPath!, dir: entry.isDirectory }))
+                : uriRefs.length > 0
+                  ? uriRefs
+                  : textRef
+                    ? [textRef]
+                    : [];
+            if (pasted.length > 0) {
+              e.preventDefault();
+              // The images go in; a file that is not an image rides along as
+              // a reference instead of vanishing (031 FR-4/FR-15).
+              void attachImages(pasted);
+              if (otherFiles.length > 0) {
+                void referenceByClipboard(otherFiles.map((f) => f.name));
+              }
+              return;
+            }
             if (dropped.length > 0) {
               e.preventDefault();
+              // A pasted file that names a project path is a REFERENCE, not a
+              // failed attachment (015 / 016 / 018) — it must not be turned
+              // into an error by the notice below.
               void resolveAndInsert(dropped);
+              return;
+            }
+            if (otherFiles.length > 0) {
+              // Neither an image nor a path the page can see: the IDE side
+              // looks the name up on the system clipboard, and a name that is
+              // not there is told to the user (031 FR-4/FR-15).
+              e.preventDefault();
+              void referenceByClipboard(otherFiles.map((f) => f.name));
               return;
             }
             // 044 FR-001: a large plain-text paste folds into a chip (the full
@@ -1432,7 +1995,67 @@ export default function Composer() {
             }
           }}
           onKeyDown={(e) => {
-            if (atOpen) {
+            // The "+" menu answers the keyboard first — it is the topmost
+            // layer. Everything about it lives HERE and nowhere else: a
+            // document-level listener would see the same Enter (the textarea
+            // handler preventDefaults it but does not stopPropagation) and
+            // would run the item AND send the message (FR-8).
+            if (activeMenu === "plus-skill" || activeMenu === "plus-command") {
+              // The search field owns the caret while a submenu is open; the
+              // arrows review the list inside it (FR-8).
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const n = plusSubmenuItems.length;
+                if (n > 0) {
+                  setPlusSubmenuHighlight((i) =>
+                    Math.min(Math.max(i + (e.key === "ArrowDown" ? 1 : -1), 0), n - 1),
+                  );
+                }
+                return;
+              }
+              if (e.key === "Enter") {
+                e.preventDefault();
+                const item = plusSubmenuItems[Math.min(plusSubmenuHighlight, plusSubmenuItems.length - 1)];
+                if (item) runPlusSubmenuItem(item);
+                return;
+              }
+              if (e.key === "Escape") {
+                // Close the submenu first — the plus menu keeps its highlight.
+                e.preventDefault();
+                closePlusSubmenu();
+                return;
+              }
+            }
+            if (activeMenu === "plus") {
+              const items = plusHighlightItems;
+              if (items.length > 0) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setPlusHighlight((i) => Math.min(i + 1, items.length - 1));
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setPlusHighlight((i) => Math.max(i - 1, 0));
+                  return;
+                }
+                if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                  e.preventDefault();
+                  const item = items[Math.min(plusHighlight, items.length - 1)];
+                  if (item) runPlusItem(item);
+                  return;
+                }
+              }
+              if (e.key === "Escape") {
+                // Close the topmost layer only — the text stays and the
+                // caret stays in the textarea.
+                e.preventDefault();
+                setPlusOpen(false);
+                setPlusHighlight(0);
+                return;
+              }
+            }
+            if (activeMenu === "at") {
               if (fileMatches.length > 0) {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
@@ -1457,7 +2080,7 @@ export default function Composer() {
                 return;
               }
             }
-            if (slashOpen) {
+            if (activeMenu === "slash") {
               if (slashMatches.length > 0) {
                 if (e.key === "ArrowDown") {
                   e.preventDefault();
@@ -1471,7 +2094,7 @@ export default function Composer() {
                 }
                 if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
                   e.preventDefault();
-                  applySlashCommand(slashMatches[highlightIndex].name);
+                  applySlashCommand(slashMatches[highlightIndex]);
                   return;
                 }
               }
@@ -1486,7 +2109,7 @@ export default function Composer() {
             // (018 US1, separator space included). Skipped while the @ menu
             // is open: the trailing token is then a query being typed, which
             // must edit character-wise.
-            if (e.key === "Backspace" && !atOpen && !slashOpen) {
+            if (e.key === "Backspace" && activeMenu === "none") {
               const ta = taRef.current;
               if (ta && ta.selectionStart === ta.selectionEnd) {
                 const span = tokenBackspaceAt(tokens, text, ta.selectionStart);
@@ -1525,15 +2148,50 @@ export default function Composer() {
           ref={controlsRef}
         >
           <div className="tools-left">
-            <button
-              type="button"
-              className="icon-btn"
-              {...tip(t("composer.attach"))}
-              aria-label={t("composer.attach")}
-              onClick={() => fileRef.current?.click()}
+            <PlusMenu
+              open={plusOpen}
+              onOpenChange={(open) => {
+                // The layer owns the visibility; the button only asks for it.
+                if (open) openPlusMenu();
+                else {
+                  setPlusOpen(false);
+                  setPlusHighlight(0);
+                  // The submenu belongs to the open menu — closing the menu
+                  // closes it with one closer (FR-2).
+                  setPlusSubmenu("none");
+                  setPlusSearch("");
+                  setPlusSubmenuHighlight(-1);
+                }
+              }}
+              items={plusEntries}
+              highlight={plusHighlight}
+              onHighlightChange={setPlusHighlight}
+              onSelect={runPlusItem}
+              onOpenSubmenu={openPlusSubmenu}
             >
-              <Icon name="paperclip" />
-            </button>
+              {/* The open submenu — its own popover with a search field (FR-2). */}
+              {plusOpen && plusSubmenu !== "none" ? (
+                <PlusSubmenu
+                  kind={plusSubmenu}
+                  title={t(plusSubmenu === "skill" ? "plus.section.skill" : "plus.section.command")}
+                  items={plusSubmenuItems}
+                  query={plusSearch}
+                  onQueryChange={setPlusSearch}
+                  highlight={plusSubmenuHighlight}
+                  onHighlightChange={setPlusSubmenuHighlight}
+                  onSelect={runPlusSubmenuItem}
+                  onClose={() => closePlusSubmenu()}
+                  notice={plusSubmenu === "skill" ? plusSubmenuNotice : plusCommandNotice}
+                  noticeCopy={plusNoticeCopy(
+                    t,
+                    t(plusSubmenu === "skill" ? "plus.state.noSkills" : "plus.state.noCommands"),
+                  )}
+                  noMatchText={t("plus.search.noMatch")}
+                />
+              ) : null}
+            </PlusMenu>
+            {/* The hover card of the highlighted submenu entry (FR-6). */}
+            <HoverInfoCard info={hoverInfo} anchorSelector={hoverAnchorSelector} />
             <span className="divider" aria-hidden="true" />
             <ModelPicker />
             <ThinkingPicker />

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { attachFiles } from "./helpers/attach";
 
 /**
  * Composer 的「浮框式」构成（输入区分隔竞品调研拍板）：
@@ -12,18 +13,16 @@ import { expect, test, type Page } from "@playwright/test";
  */
 
 // 1x1 transparent PNG
-const PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
-  "base64",
-);
+const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 
 async function attach(page: Page, count: number) {
-  await page.setInputFiles(
-    'input[type="file"]',
+  await attachFiles(
+    page,
     Array.from({ length: count }, (_, i) => ({
       name: `pic-${i + 1}.png`,
       mimeType: "image/png",
-      buffer: PNG,
+      data: PNG,
     })),
   );
   await expect(page.getByTestId("image-chips")).toBeVisible();
@@ -75,15 +74,19 @@ test("the breathing room lives at the content end, not above the input box", asy
       listBottom: cs.paddingBottom,
       gapPresent: !!gap,
       visibleEndGap: +(list.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom).toFixed(1),
+      overflows: list.scrollHeight > list.clientHeight + 1,
     };
   });
   expect(s.composerTop).toBe("0px");
   expect(s.listBottom).toBe("12px");
   expect(s.gapPresent).toBe(false);
-  // mock 回复以纯文本结尾（无代码块底边距）→ 可见留白 = 列表 padding 12px
-  //（行高残余给 ±2px 公差）
+  // 可见留白 = 列表 padding 12px（行高残余给 ±2px 公差）。
+  // 上界只在内容**溢出**时成立：B 档起 write/edit 成功文案不再渲染，这个场景
+  // 的回复比一屏短，列表不滚动，末尾剩的是空白而不是双重留白 —— 此时真正要守
+  // 的是「输入框上方没有第二层留白」（composerTop / listBottom / 无 spacer，
+  // 上面三条已断言）。
   expect(s.visibleEndGap).toBeGreaterThanOrEqual(10);
-  expect(s.visibleEndGap).toBeLessThanOrEqual(16);
+  if (s.overflows) expect(s.visibleEndGap).toBeLessThanOrEqual(16);
 });
 
 test("the chip row is capped at ~two rows with internal scroll (safety valve)", async ({ page }) => {

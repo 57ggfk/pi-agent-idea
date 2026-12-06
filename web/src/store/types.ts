@@ -9,7 +9,7 @@
  * eager English base bundle keeps Node tests producing real text (FR-007).
  */
 
-import { displaySkillText } from "../lib/skillDisplay";
+import { displaySkillText, parseSkillBlock } from "../lib/skillDisplay";
 import { FALLBACK, i18n } from "../i18n";
 import { formatNumber } from "../i18n/format";
 
@@ -73,6 +73,15 @@ export interface ChatItem {
   ephemeral?: boolean;
   /** Renders the「插话」badge on an ephemeral steer item. */
   steer?: boolean;
+  /**
+   * Issue #8 FR-003: whether the steer is still waiting in pi's queue
+   * ("queued") or pi has already taken it into the running turn
+   * ("injected").
+   *
+   * Undefined on items that carry no state (an old transcript) — the UI
+   * falls back to the plain badge for those.
+   */
+  steerState?: "queued" | "injected";
 }
 
 // -- Message queue (spec 005) ----------------------------------------------
@@ -185,6 +194,99 @@ export interface PendingApproval {
   receivedAt: number;
 }
 
+/**
+ * One file the user picked in the IDE's own file chooser (the "+" menu's
+ * 「添加文件/图片」entry).
+ *
+ * **Why the IDE side picks, not the webview**: Chromium does not hand the
+ * renderer the path of a picked file (see `IdeFileDrop.kt` for the same
+ * constraint on the drag channel). A file *reference* needs the real path,
+ * so the chooser runs on the IDE side and reports what it picked.
+ *
+ * The shape mirrors Kotlin's `IdeFilePicker.PickedFile` — the two sides
+ * agree on these field names (constitution I).
+ */
+export interface PickedFile {
+  /** Absolute path on disk — the reference points here. */
+  path: string;
+  /** File name, for the chip. */
+  name: string;
+  /** The OS' MIME type; empty when the OS could not tell. */
+  mimeType: string;
+  /** Size in bytes. */
+  size: number;
+  /** Whether the OS says this is an image. */
+  image: boolean;
+  /** Base64 content (no `data:` prefix) for images; absent otherwise. */
+  data?: string;
+}
+
+/**
+ * Normalizes the `files` payload of `ide.pickFiles` into picked files.
+ *
+ * A malformed entry is dropped rather than half-kept: a file without a path
+ * cannot become a reference, and one without bytes cannot become an image.
+ */
+export function toPickedFiles(files: unknown): PickedFile[] {
+  if (!Array.isArray(files)) return [];
+  const out: PickedFile[] = [];
+  for (const f of files) {
+    const o = (f ?? {}) as {
+      path?: unknown;
+      name?: unknown;
+      mimeType?: unknown;
+      size?: unknown;
+      image?: unknown;
+      data?: unknown;
+    };
+    if (typeof o.path !== "string" || o.path.length === 0) continue;
+    const name = typeof o.name === "string" && o.name.length > 0 ? o.name : o.path.split(/[\\/]/).pop() ?? o.path;
+    out.push({
+      path: o.path,
+      name,
+      mimeType: typeof o.mimeType === "string" ? o.mimeType : "",
+      size: typeof o.size === "number" && o.size >= 0 ? o.size : 0,
+      image: o.image === true,
+      data: typeof o.data === "string" && o.data.length > 0 ? o.data : undefined,
+    });
+  }
+  return out;
+}
+
+/**
+ * One match between a pasted file's name and a file on the system clipboard.
+ *
+ * The webview only ever learns the NAME of a pasted file (Chromium hides the
+ * path); the absolute path lives on the system clipboard, which only the IDE
+ * side can read. So the IDE answers with name → path pairs, and the composer
+ * turns the paths into `@path` references.
+ *
+ * The shape mirrors Kotlin's `IdeClipboard` match pairs (constitution I).
+ */
+export interface ClipboardMatch {
+  /** The name the user pasted. */
+  name: string;
+  /** The absolute path on disk — the reference points here. */
+  path: string;
+}
+
+/**
+ * Normalizes the `matches` payload of `files.takeClipboard`.
+ *
+ * A match without a path cannot become a reference, so it is dropped.
+ */
+export function toClipboardMatches(matches: unknown): ClipboardMatch[] {
+  if (!Array.isArray(matches)) return [];
+  const out: ClipboardMatch[] = [];
+  for (const m of matches) {
+    const o = (m ?? {}) as { name?: unknown; path?: unknown };
+    if (typeof o.path !== "string" || o.path.length === 0) continue;
+    const name = typeof o.name === "string" && o.name.length > 0 ? o.name : o.path.split(/[\\/]/).pop() ?? o.path;
+    out.push({ name, path: o.path });
+  }
+  return out;
+}
+
 const DIALOG_METHODS: readonly string[] = ["confirm", "select", "input", "editor"];
 
 /**
@@ -209,6 +311,718 @@ export function approvalFromEvent(event: AnyRecord): PendingApproval | null {
     timeoutMs: typeof event["timeout"] === "number" ? event["timeout"] : undefined,
     receivedAt: Date.now(),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Status panel data layer (specs/20261128-092912-status-panel, plan D1/D2/D4/D5)
+//
+// Pure folds over pi's wire events / transcript items — no React, no store.
+// Wire shapes were verified against the local pi 1.6.1 package
+// (dist/modes/rpc/rpc-mode.js:106-115 setStatus; dist/core/tools/write.d.ts
+// and edit.d.ts args schemas; pi core ToolName union index.d.ts:23) and
+// probe-036 (specs/20261128-092912-status-panel/probe.md §4/§5). The JSON
+// wire carries no schema validation, so every parser degrades instead of
+// throwing.
+// ---------------------------------------------------------------------------
+
+// -- D1: extension setStatus entries (FR-003) ---------------------------------
+
+/**
+ * One entry of the status bar a pi extension maintains via `setStatus(key,
+ * text)`. The mirror belongs to the pi PROCESS: the store clears it wholesale
+ * when piStatus leaves running (exited / a new process starting); session
+ * switches inside one process do not clear it — the panel only mirrors, and
+ * whether entries change is the extension's own setStatus business.
+ */
+export interface ExtensionStatus {
+  statusKey: string;
+  text: string;
+  updatedAt: number;
+}
+
+/** Plan D1 D-推荐值: a chatty extension must not grow the mirror unbounded. */
+export const EXTENSION_STATUS_CAP = 12;
+
+/**
+ * Folds one `setStatus` frame into the mirror. A string text upserts at the
+ * key's existing position (insertion order stays stable); any non-string
+ * text — including the key the wire drops when the extension called
+ * `setStatus(key, undefined)` — clears the entry. Past the cap the oldest
+ * updatedAt is evicted; a same-ms burst falls back to FIFO. `now` is
+ * injectable so tests can pin eviction order.
+ */
+export function upsertExtensionStatus(
+  list: ExtensionStatus[],
+  statusKey: string,
+  text: unknown,
+  now: number = Date.now(),
+): ExtensionStatus[] {
+  const idx = list.findIndex((s) => s.statusKey === statusKey);
+  if (typeof text !== "string") {
+    return idx >= 0 ? list.filter((_, i) => i !== idx) : list;
+  }
+  if (idx >= 0) {
+    const next = list.slice();
+    next[idx] = { statusKey, text, updatedAt: now };
+    return next;
+  }
+  const next = [...list, { statusKey, text, updatedAt: now }];
+  if (next.length <= EXTENSION_STATUS_CAP) return next;
+  let oldest = 0;
+  for (let i = 1; i < next.length; i++) {
+    if (next[i].updatedAt < next[oldest].updatedAt) oldest = i;
+  }
+  return next.filter((_, i) => i !== oldest);
+}
+
+// -- D2: pi-subagents async job view (FR-011, channel A) ----------------------
+//
+// pi-subagents publishes its job view through `setWidget("subagent-async")`;
+// the first widget line carries `PI_SUBAGENT_ASYNC_JSON:<snapshot JSON>` and
+// an empty frame registers the widget (probe-036 §4). Types below are the
+// panel-facing subset of AsyncStatusSnapshot (pi-subagents
+// src/runs/shared/async-status-projection.d.ts, probe-036 §5). Snapshots
+// replace wholesale, never merge (extension-api.md:386).
+
+export const SUBAGENT_ASYNC_WIDGET_KEY = "subagent-async";
+export const SUBAGENT_ASYNC_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
+export const SUBAGENT_ASYNC_SNAPSHOT_KIND = "pi-subagents.async-status-snapshot";
+export const SUBAGENT_ASYNC_SNAPSHOT_VERSION = 1;
+
+export interface AsyncStatusSnapshotCaps {
+  maxRuns?: number;
+  maxChildrenPerNode?: number;
+  maxDepth?: number;
+  maxStringLength?: number;
+  maxSerializedBytes?: number;
+}
+
+export interface AsyncStatusSnapshotOmitted {
+  runs?: number;
+  children?: number;
+  byteLimitExceeded?: boolean;
+}
+
+export interface AsyncStatusSnapshotNode {
+  id: string;
+  /** "subagent" | "workflow" | "step" | "host-step" on conforming frames. */
+  kind?: string;
+  label: string;
+  /**
+   * Raw wire value. The .d.ts contract is the八值
+   * queued|running|complete|failed|partial|paused|stopped|rejected — a
+   * violation renders as "unknown" (mapJobState), it never throws.
+   */
+  state?: unknown;
+  children?: AsyncStatusSnapshotNode[];
+}
+
+export interface AsyncStatusSnapshot {
+  kind: string;
+  version: number;
+  generatedAt?: string;
+  caps?: AsyncStatusSnapshotCaps;
+  omitted?: AsyncStatusSnapshotOmitted;
+  runs: AsyncStatusSnapshotNode[];
+}
+
+/**
+ * Parses the widgetLines of a `setWidget(subagent-async)` frame:
+ * - widgetLines missing / empty (the probe's registration frame) → `null`, the
+ *   CLEAR semantics (snapshot = none, extension installed);
+ * - a frame failing prefix / JSON / kind / version validation → `undefined`,
+ *   DROP it — current state stands;
+ * - otherwise the parsed snapshot.
+ */
+export function parseSubagentAsyncWidget(widgetLines: unknown): AsyncStatusSnapshot | null | undefined {
+  if (!Array.isArray(widgetLines) || widgetLines.length === 0) return null;
+  const first = widgetLines[0];
+  if (typeof first !== "string" || !first.startsWith(SUBAGENT_ASYNC_PREFIX)) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(first.slice(SUBAGENT_ASYNC_PREFIX.length));
+  } catch {
+    return undefined;
+  }
+  const rec = asRecord(parsed);
+  if (!rec) return undefined;
+  if (rec["kind"] !== SUBAGENT_ASYNC_SNAPSHOT_KIND || rec["version"] !== SUBAGENT_ASYNC_SNAPSHOT_VERSION) {
+    return undefined;
+  }
+  const caps = asRecord(rec["caps"]);
+  const omitted = asRecord(rec["omitted"]);
+  return {
+    kind: SUBAGENT_ASYNC_SNAPSHOT_KIND,
+    version: SUBAGENT_ASYNC_SNAPSHOT_VERSION,
+    ...(typeof rec["generatedAt"] === "string" ? { generatedAt: rec["generatedAt"] } : {}),
+    ...(caps ? { caps: snapshotCaps(caps) } : {}),
+    ...(omitted ? { omitted: snapshotOmitted(omitted) } : {}),
+    runs: Array.isArray(rec["runs"])
+      ? rec["runs"].map(snapshotNode).filter((n): n is AsyncStatusSnapshotNode => n !== null)
+      : [],
+  };
+}
+
+function snapshotCaps(raw: AnyRecord): AsyncStatusSnapshotCaps {
+  const num = (key: string) => (typeof raw[key] === "number" ? (raw[key] as number) : undefined);
+  return {
+    maxRuns: num("maxRuns"),
+    maxChildrenPerNode: num("maxChildrenPerNode"),
+    maxDepth: num("maxDepth"),
+    maxStringLength: num("maxStringLength"),
+    maxSerializedBytes: num("maxSerializedBytes"),
+  };
+}
+
+function snapshotOmitted(raw: AnyRecord): AsyncStatusSnapshotOmitted {
+  return {
+    runs: typeof raw["runs"] === "number" ? (raw["runs"] as number) : undefined,
+    children: typeof raw["children"] === "number" ? (raw["children"] as number) : undefined,
+    byteLimitExceeded: raw["byteLimitExceeded"] === true,
+  };
+}
+
+function snapshotNode(raw: unknown): AsyncStatusSnapshotNode | null {
+  const rec = asRecord(raw);
+  if (!rec) return null;
+  const node: AsyncStatusSnapshotNode = {
+    id: String(rec["id"] ?? ""),
+    kind: typeof rec["kind"] === "string" ? rec["kind"] : undefined,
+    label: typeof rec["label"] === "string" ? rec["label"] : "",
+    state: rec["state"],
+  };
+  if (Array.isArray(rec["children"])) {
+    const children = rec["children"].map(snapshotNode).filter((n): n is AsyncStatusSnapshotNode => n !== null);
+    if (children.length > 0) node.children = children;
+  }
+  return node;
+}
+
+/** FR-011's panel badge set. "unknown" is neutral: shown verbatim lowercased, never forced into a group. */
+export type JobBadge = "running" | "waiting" | "done" | "failed" | "unknown";
+
+/**
+ * Maps a snapshot node's raw state onto the panel's four states (plan D2):
+ * running/queued → running (排队也是在跑), paused → waiting (等用户输入),
+ * complete → done, failed/partial/stopped/rejected → failed (partial gets
+ * its own copy later). Anything else — unknown values, or a missing /
+ * non-string state (wire runtime violation; the .d.ts constrains only the
+ * type side) — maps to "unknown".
+ */
+export function mapJobState(state: unknown): JobBadge {
+  if (typeof state !== "string") return "unknown";
+  switch (state.trim().toLowerCase()) {
+    case "running":
+    case "queued":
+      return "running";
+    case "paused":
+      return "waiting";
+    case "complete":
+      return "done";
+    case "failed":
+    case "partial":
+    case "stopped":
+    case "rejected":
+      return "failed";
+    default:
+      return "unknown";
+  }
+}
+
+/** One rendered step of a chain (label + state); runs come before their children. */
+export interface JobStep {
+  label: string;
+  badge: JobBadge;
+  /** Lowercased raw state; set only when badge === "unknown" and the wire carried a non-empty string. */
+  rawState?: string;
+}
+
+export interface JobChain {
+  steps: JobStep[];
+  /** The extension reported omitted children, or the walk hit caps.maxDepth. */
+  truncated: boolean;
+}
+
+/**
+ * Rebuilds the chain step sequence from the snapshot's runs[]/children[] tree
+ * (depth-first, runs before their children — plan D2: `✓ scout → ● worker →
+ * ○ reviewer`). Recursion caps at `caps.maxDepth` (runs are depth 0, their
+ * children depth 1, …; a missing/negative maxDepth means no cap), and
+ * `omitted.children` also flags truncation — the extension may have dropped
+ * children before the wire ever saw them.
+ */
+export function jobStepChain(snapshot: AsyncStatusSnapshot | null | undefined): JobChain {
+  if (!snapshot) return { steps: [], truncated: false };
+  const cap = snapshot.caps?.maxDepth;
+  const maxDepth = typeof cap === "number" && cap >= 0 ? cap : Number.POSITIVE_INFINITY;
+  const steps: JobStep[] = [];
+  let cut = false;
+  const walk = (nodes: AsyncStatusSnapshotNode[], depth: number) => {
+    for (const node of nodes) {
+      const badge = mapJobState(node.state);
+      steps.push({
+        label: node.label || node.id,
+        badge,
+        ...(badge === "unknown" && typeof node.state === "string" && node.state.trim() !== ""
+          ? { rawState: node.state.trim().toLowerCase() }
+          : {}),
+      });
+      if (node.children && node.children.length > 0) {
+        if (depth + 1 > maxDepth) {
+          cut = true;
+          continue;
+        }
+        walk(node.children, depth + 1);
+      }
+    }
+  };
+  walk(snapshot.runs, 0);
+  return { steps, truncated: cut || Boolean(snapshot.omitted?.children) };
+}
+
+// -- Channel D: transcript rebuild (FR-011) -----------------------------------
+//
+// Channel A (the `setWidget(subagent-async)` snapshot) only carries the jobs
+// that are live WHILE the extension is connected. After a reload — or when the
+// panel attaches to a session whose snapshot frames were emitted before the
+// bridge existed — channel A has nothing, and the panel would show an empty
+// jobs section for work that demonstrably ran.
+//
+// pi-subagents documents the rebuild path (extension-api.md:157): the session
+// file already holds the records — the `subagent` tool result's
+// `details.results[]` for foreground runs, and the `subagent-notify` message's
+// `details.runs[]` for background runs (extension-api.md:666).
+
+/** A sub-agent run recovered from the transcript (channel D). */
+export interface SubagentRun {
+  /** The run's id when known; "" otherwise. */
+  runId: string;
+  /** The agent's name — `agent` on notify rows, `agent`/`name` on results. */
+  agent: string;
+  /** Raw status string: completed | failed | paused | stopped (notify rows). */
+  status: string;
+  /** "background" (notify) | "foreground" (tool result). */
+  origin: "background" | "foreground";
+}
+
+const SUBAGENT_NOTIFY_CUSTOM_TYPE = "subagent-notify";
+
+/**
+ * Rebuilds the sub-agent runs from a raw transcript.
+ *
+ * Both records are read defensively — the transcript is user data and pi's
+ * shape can change with the extension's version:
+ * - a custom message with `customType === "subagent-notify"` carries
+ *   `details.runs[]`, one entry per finished run, each with `agent` + `status`
+ *   and optionally `runId` / `childRuns[]` (extension-api.md:666-672);
+ * - a `toolResult` for the `subagent` tool carries `details.results[]` for
+ *   foreground runs (extension-api.md:157).
+ *
+ * Rows are deduped by run id (a foreground result and the notify that later
+ * describes the same run are the same work) and ordered by first appearance.
+ */
+export function subagentRunsFromMessages(messages: unknown[]): SubagentRun[] {
+  const rows: SubagentRun[] = [];
+  const seen = new Set<string>();
+  const push = (run: SubagentRun) => {
+    const key = run.runId || `${run.origin}:${run.agent}:${run.status}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    rows.push(run);
+  };
+
+  for (const m of messages) {
+    const rec = asRecord(m);
+    if (!rec) continue;
+
+    // Background: the completion notice.
+    const customType = rec["customType"];
+    if (customType === SUBAGENT_NOTIFY_CUSTOM_TYPE) {
+      const details = asRecord(rec["details"]);
+      const runs = details?.["runs"];
+      if (!Array.isArray(runs)) continue;
+      for (const raw of runs) {
+        const run = asRecord(raw);
+        if (!run) continue;
+        const agent = typeof run["agent"] === "string" ? run["agent"] : "";
+        const status = typeof run["status"] === "string" ? run["status"] : "";
+        if (!agent && !status) continue;
+        push({
+          runId: typeof run["runId"] === "string" ? run["runId"] : "",
+          agent,
+          status,
+          origin: "background",
+        });
+        // A workflow's children are runs too — the user asked for sub-agents
+        // to be listed individually, not folded into their parent.
+        const childRuns = run["childRuns"];
+        if (Array.isArray(childRuns)) {
+          for (const rawChild of childRuns) {
+            const child = asRecord(rawChild);
+            if (!child) continue;
+            const childAgent = typeof child["agent"] === "string" ? child["agent"] : "";
+            const childStatus = typeof child["status"] === "string" ? child["status"] : "";
+            if (!childAgent && !childStatus) continue;
+            push({
+              runId: typeof child["runId"] === "string" ? child["runId"] : "",
+              agent: childAgent,
+              status: childStatus,
+              origin: "background",
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    // Foreground: the `subagent` tool's result.
+    if (rec["role"] !== "toolResult") continue;
+    if (String(rec["toolName"] ?? "") !== "subagent") continue;
+    const details = asRecord(rec["details"]);
+    const results = details?.["results"];
+    if (!Array.isArray(results)) continue;
+    for (const raw of results) {
+      const res = asRecord(raw);
+      if (!res) continue;
+      const agent = typeof res["agent"] === "string" ? res["agent"] : "";
+      const status = typeof res["status"] === "string" ? res["status"] : "";
+      if (!agent && !status) continue;
+      push({
+        runId: typeof res["runId"] === "string" ? res["runId"] : "",
+        agent,
+        status,
+        origin: "foreground",
+      });
+    }
+  }
+  return rows;
+}
+
+/**
+ * The LIVE path of channel D: the same two records arrive as events while the
+ * session runs — a `message_end` whose message has `role:"custom"` and
+ * `customType:"subagent-notify"` (background), and a `tool_execution_end` for
+ * the `subagent` tool (foreground).
+ *
+ * Returns the runs the event carries (possibly none). The caller merges them
+ * into the store's list — the live path must not depend on a replay.
+ */
+export function subagentRunsFromEvent(event: AnyRecord): SubagentRun[] {
+  const type = String(event["type"] ?? "");
+
+  if (type === "message_end") {
+    const message = asRecord(event["message"]);
+    if (!message) return [];
+    if (message["role"] !== "custom") return [];
+    if (message["customType"] !== SUBAGENT_NOTIFY_CUSTOM_TYPE) return [];
+    return subagentRunsFromMessages([message]);
+  }
+
+  if (type === "tool_execution_end") {
+    if (String(event["toolName"] ?? "") !== "subagent") return [];
+    const details = asRecord(event["details"]);
+    const results = details?.["results"];
+    if (!Array.isArray(results)) return [];
+    return subagentRunsFromMessages([
+      { role: "toolResult", toolName: "subagent", details: { results } },
+    ]);
+  }
+
+  return [];
+}
+
+// -- D4: todo snapshot (FR-012) ------------------------------------------------
+//
+// No todo extension is installed on this machine, so there is no authoritative
+// schema to read (plan D4) — this parser is a MOCK-ONLY tolerance layer: tool
+// names match anything containing "todo" (case-insensitive) and every field
+// has fallbacks. Shapes grow when the real machine meets one; the assertions
+// in statusPanel.test.ts use mock shapes on purpose.
+
+export type TodoStatus = "pending" | "active" | "done" | "cancelled";
+
+export interface TodoSnapshotItem {
+  text: string;
+  status: TodoStatus;
+}
+
+/**
+ * Latest-wins snapshot of the todo-type tool calls in the transcript: the
+ * last completed (done===true) toolcall block whose toolName contains "todo"
+ * provides the WHOLE snapshot — earlier ones are replaced, never merged.
+ * Streaming and unparseable blocks are skipped, so the previous snapshot
+ * survives them. null = no snapshot (FR-012: the section hides).
+ */
+export function todoSnapshotFromItems(items: ChatItem[]): TodoSnapshotItem[] | null {
+  let snapshot: TodoSnapshotItem[] | null = null;
+  for (const item of items) {
+    for (const block of item.blocks) {
+      if (block.kind !== "toolcall" || !block.done) continue;
+      if (!block.toolName.toLowerCase().includes("todo")) continue;
+      let args: AnyRecord | undefined;
+      try {
+        args = asRecord(JSON.parse(block.argsJson));
+      } catch {
+        continue; // unparseable — the previous snapshot survives
+      }
+      if (!args) continue;
+      const rawList = ["items", "todos", "list"]
+        .map((key) => args[key])
+        .find((value) => Array.isArray(value));
+      if (!rawList) continue;
+      snapshot = (rawList as unknown[]).map(todoEntry).filter((e): e is TodoSnapshotItem => e !== null);
+    }
+  }
+  return snapshot;
+}
+
+function todoEntry(raw: unknown): TodoSnapshotItem | null {
+  const rec = asRecord(raw);
+  if (!rec) return null;
+  const text = [rec["text"], rec["content"], rec["label"], rec["title"]].find(
+    (value): value is string => typeof value === "string",
+  );
+  if (text === undefined) return null;
+  return { text, status: normalizeTodoStatus([rec["state"], rec["status"], rec["done"]]) };
+}
+
+/**
+ * One entry's status: the first candidate that resolves wins. Strings run
+ * through the alias table (mock-only — grows as real shapes arrive);
+ * booleans map done/false→pending (plan D4). Unrecognized strings fall
+ * through, and the entry defaults to pending rather than crashing.
+ */
+function normalizeTodoStatus(candidates: unknown[]): TodoStatus {
+  for (const value of candidates) {
+    if (typeof value === "boolean") return value ? "done" : "pending";
+    if (typeof value !== "string") continue;
+    const s = value.trim().toLowerCase().replace(/[\s-]+/g, "_");
+    if (s === "pending" || s === "todo" || s === "not_started") return "pending";
+    if (s === "in_progress" || s === "active" || s === "running" || s === "current") return "active";
+    if (s === "completed" || s === "complete" || s === "done" || s === "finished") return "done";
+    if (s === "cancelled" || s === "canceled") return "cancelled";
+  }
+  return "pending";
+}
+
+// -- D5: write-tool outputs (FR-006 / FR-007) ----------------------------------
+//
+// pi core tools (1.6.1 dist/core/tools/index.d.ts:23): read|bash|powershell|
+// edit|write|grep|find|ls. The write pair is write + edit — read/grep/find/ls
+// are read-only, and bash/powershell are deliberately excluded (spec
+// boundary: "bash 里改文件看不到" — this list never claims to be git status).
+// Future write-class extensions append here.
+// argsJson schemas (write.d.ts / edit.d.ts): both carry `path`; the
+// Claude-style file_path/filePath remain parse-time fallbacks only.
+
+export const WRITE_TOOLS = ["write", "edit"] as const;
+
+export type WriteTool = (typeof WRITE_TOOLS)[number];
+
+export interface OutputEdit {
+  path: string;
+  /** Change kinds the path collected, in first-seen order (双类型并存 → 两徽标). */
+  kinds: WriteTool[];
+  /** How many write/edit calls touched the path. */
+  count: number;
+  /** Item id of the newest call — the panel's sort/dedup key (plan D5). */
+  lastItemId: number;
+}
+
+/**
+ * Derives the write-operation list from the transcript: every completed
+ * toolcall block whose tool is in WRITE_TOOLS, its path parsed out of
+ * argsJson, deduped by path (first-appearance order). A pure function of
+ * `items` — runNewSession clears items and switchSession rebuilds them, so
+ * per-session isolation holds by construction (FR-007); the panel calls this
+ * through useMemo.
+ */
+export function outputEditsFromItems(items: ChatItem[]): OutputEdit[] {
+  const byPath = new Map<string, OutputEdit>();
+  for (const item of items) {
+    for (const block of item.blocks) {
+      if (block.kind !== "toolcall" || !block.done) continue;
+      const toolName = block.toolName.toLowerCase();
+      if (!(WRITE_TOOLS as readonly string[]).includes(toolName)) continue;
+      let args: AnyRecord | undefined;
+      try {
+        args = asRecord(JSON.parse(block.argsJson));
+      } catch {
+        continue;
+      }
+      if (!args) continue;
+      const path = [args["path"], args["file_path"], args["filePath"]].find(
+        (value): value is string => typeof value === "string" && value.length > 0,
+      );
+      if (path === undefined) continue;
+      const tool = toolName as WriteTool;
+      const existing = byPath.get(path);
+      if (existing) {
+        byPath.set(path, {
+          path,
+          kinds: existing.kinds.includes(tool) ? existing.kinds : [...existing.kinds, tool],
+          count: existing.count + 1,
+          lastItemId: Math.max(existing.lastItemId, item.id),
+        });
+      } else {
+        byPath.set(path, { path, kinds: [tool], count: 1, lastItemId: item.id });
+      }
+    }
+  }
+  return [...byPath.values()];
+}
+
+// -- D8: skills used in this session ----------------------------------------
+//
+// pi core has NO skill tool — dist/core/tools/index.d.ts:23 lists exactly
+// nine (read|bash|powershell|edit|write|grep|find|ls). A skill therefore
+// leaves a trace in the transcript in exactly two shapes:
+//
+//   1. an explicit `/skill:<name>` command — pi expands it into a user
+//      message carrying a `<skill name="…" location="…">` block (the very
+//      form parseSkillBlock reads; see lib/skillDisplay.ts);
+//   2. a model-initiated load — the agent reads the skill's SKILL.md with
+//      the `read` tool (pi's docs/skills.md: "the model reads SKILL.md and
+//      follows its instructions").
+//
+// Both count as "used" (user's call): the panel answers "what did this
+// session lean on", not "who asked for what".
+
+/** Where a skill usage trace came from. */
+export type SkillUsageSource = "slash" | "file";
+
+export interface SkillUsage {
+  /** Skill name — the `/skill:<name>` name, or the SKILL.md directory name. */
+  name: string;
+  /** Which traces produced this row (both can apply to one skill). */
+  sources: SkillUsageSource[];
+  /** How many traces in total. */
+  count: number;
+}
+
+/**
+ * Skill name from a SKILL.md path: the file's parent directory. pi discovers
+ * skills as directories containing SKILL.md (docs/skills.md), so the directory
+ * name IS the skill name. A SKILL.md sitting at the root of a path (no parent
+ * segment) yields "" and is skipped.
+ */
+function skillNameFromPath(path: string): string {
+  const normalized = path.replace(/\\/g, "/");
+  const segments = normalized.split("/").filter((s) => s.length > 0);
+  if (segments.length < 2) return "";
+  const last = segments[segments.length - 1];
+  if (last !== "SKILL.md") return "";
+  return segments[segments.length - 2];
+}
+
+/**
+ * The skill usages of one session, in first-seen order.
+ *
+ * A pure function of `items` — runNewSession clears items and switchSession
+ * rebuilds them, so per-session isolation holds by construction (same
+ * argument as outputEditsFromItems).
+ */
+export function skillsUsedFromItems(items: ChatItem[]): SkillUsage[] {
+  const byName = new Map<string, SkillUsage>();
+  const bump = (name: string, source: SkillUsageSource) => {
+    if (!name) return;
+    const existing = byName.get(name);
+    if (existing) {
+      if (!existing.sources.includes(source)) existing.sources.push(source);
+      existing.count += 1;
+      return;
+    }
+    byName.set(name, { name, sources: [source], count: 1 });
+  };
+
+  for (const item of items) {
+    // 1. `/skill:<name>` — pi expanded it into a user text block. The regex
+    // in parseSkillBlock is anchored to the WHOLE message, so the block's text
+    // must be tested on its own.
+    if (item.role === "user") {
+      for (const block of item.blocks) {
+        if (block.kind !== "text" || !block.done) continue;
+        const parsed = parseSkillBlock(block.text);
+        if (parsed) bump(parsed.name, "slash");
+      }
+    }
+    // 2. the agent read the skill's SKILL.md.
+    for (const block of item.blocks) {
+      if (block.kind !== "toolcall" || !block.done) continue;
+      if (block.toolName.toLowerCase() !== "read") continue;
+      let args: AnyRecord | undefined;
+      try {
+        args = asRecord(JSON.parse(block.argsJson));
+      } catch {
+        continue;
+      }
+      if (!args) continue;
+      const path = [args["path"], args["file_path"], args["filePath"]].find(
+        (value): value is string => typeof value === "string" && value.length > 0,
+      );
+      if (path === undefined) continue;
+      bump(skillNameFromPath(path), "file");
+    }
+  }
+  return [...byName.values()];
+}
+
+// -- D9: MCP servers used in this session ------------------------------------
+//
+// pi registers MCP tools as `mcp__<server>__<tool>`
+// (dist/extensions/mcp/index.js: "Tools are registered as
+// `mcp__<server>__<tool>`"). Extension-provided tools carry NO such prefix
+// (verified against 310 local session files: pi_browser / fetch_content /
+// memory_read / todo_list … all bare names), so the prefix is a reliable
+// discriminator.
+//
+// Scope: DIRECT calls only. Under pi's default `"exposure": "codemode"` the
+// model reaches MCP tools through codemode scripts, so the transcript records
+// a `codemode` call, not an `mcp__*` one — parsing those scripts for tool
+// names is out of scope (and the user's call: direct calls only).
+
+export interface McpServerUsage {
+  /** Server segment of `mcp__<server>__<tool>`. */
+  server: string;
+  /** The server's tools this session called, in first-seen order. */
+  tools: string[];
+  /** How many MCP tool calls this session made against the server. */
+  count: number;
+}
+
+/** Splits `mcp__<server>__<tool>` — returns null when the name does not fit. */
+function parseMcpToolName(toolName: string): { server: string; tool: string } | null {
+  if (!toolName.startsWith("mcp__")) return null;
+  const rest = toolName.slice("mcp__".length);
+  const sep = rest.indexOf("__");
+  if (sep <= 0) return null;
+  const server = rest.slice(0, sep);
+  const tool = rest.slice(sep + 2);
+  if (!server || !tool) return null;
+  return { server, tool };
+}
+
+/**
+ * The MCP servers this session actually called, in first-seen order.
+ * A pure function of `items` — per-session isolation by construction.
+ */
+export function mcpServersUsedFromItems(items: ChatItem[]): McpServerUsage[] {
+  const byServer = new Map<string, McpServerUsage>();
+  for (const item of items) {
+    for (const block of item.blocks) {
+      if (block.kind !== "toolcall" || !block.done) continue;
+      const parsed = parseMcpToolName(block.toolName);
+      if (!parsed) continue;
+      const existing = byServer.get(parsed.server);
+      if (existing) {
+        if (!existing.tools.includes(parsed.tool)) existing.tools.push(parsed.tool);
+        existing.count += 1;
+        continue;
+      }
+      byServer.set(parsed.server, { server: parsed.server, tools: [parsed.tool], count: 1 });
+    }
+  }
+  return [...byServer.values()];
 }
 
 // ---------------------------------------------------------------------------

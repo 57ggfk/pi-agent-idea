@@ -96,6 +96,38 @@ class PiSkillsTest {
     }
 
     @Test
+    fun `a skill directory stops the walk -- pi never loads skills nested inside it`() {
+        // pi 1.7.0 实测（假 HOME + RPC get_commands）：目录一旦含 SKILL.md 就是
+        // 一个技能，**不再递归它的子目录**。插件原来用 walkTopDown，把这些
+        // pi 永远不会加载的嵌套技能也列了出来。
+        // 夹具按 pi 的真实结构摆：skills/alpha/SKILL.md 与 skills/alpha/nested/SKILL.md
+        val agent = tempDir()
+        writeSkill(File(agent, "skills"), "alpha")
+        writeSkill(File(agent, "skills/alpha"), "nested")
+
+        val listing = listing(agent, tempDir())
+
+        assertEquals(
+            listOf("alpha"),
+            names(listing, "user-pi"),
+            "nested skills inside a skill dir must not be listed",
+        )
+    }
+
+    @Test
+    fun `grouping dirs without a SKILL md are still searched`() {
+        // 反例：没有 SKILL.md 的目录只是分组目录，pi 会继续往里找；
+        // 但找到技能目录就停（nested 不再下探）。
+        val agent = tempDir()
+        writeSkill(File(agent, "skills/group"), "beta")
+        writeSkill(File(agent, "skills/group/beta"), "nested")
+
+        val listing = listing(agent, tempDir())
+
+        assertEquals(listOf("beta"), names(listing, "user-pi"))
+    }
+
+    @Test
     fun `package skills resolve from the npm prefix and carry the package source`() {
         val agent = tempDir()
         val pkg = File(agent, "npm/node_modules/openwiki/integrations/openwiki")
