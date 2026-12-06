@@ -1,2 +1,0 @@
-工具卡的三个细节修好：展开时下面的内容往下挤、卡片不再自己往上跳（列表不再跳到底）；点输出框（含文字下面的空白）不再折叠卡片；路径右侧的空白不再等于「打开文件」——只有路径文字才打开文件。
-Three tool-card details fixed: expanding pushes the content below down instead of jumping to the bottom, clicking inside the output box (including the blank under the text) no longer folds the card, and the blank next to the file path no longer opens the file — only the path text does.

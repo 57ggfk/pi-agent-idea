@@ -1,5 +1,101 @@
 # Changelog
 
+## 0.5.11 — 2026-12-06
+
+**新增**
+- 插话消息会标出「排队中」还是「已生效」，一眼看出它有没有被 agent 收下
+- 聊天页新增「状态」弹层，一眼看清运行状态、后台任务、处理清单、待处理与产出
+- 斜杠菜单新增 7 条内置命令（`/model` `/thinking` `/new` `/compact` `/clone` `/resume` `/settings`），选中即在本插件内执行，不再当作文本发给模型
+- 加号菜单里的「添加文件/图片」用 IDE 原生选择器，可以选任意文件：图片作为附件，其它文件作为路径引用交给 agent
+- 输入框左下角的回形针换成加号：一个菜单里列出能加进这条消息的所有内容——添加文件/图片、引用项目文件、引用 Skill、执行命令
+- 状态面板新增「技能」与「MCP」两个分区，列出本会话用过的技能与调用过的 MCP 服务器
+- 管理页在「技能」之后新增「提示词」tab，可新建/编辑/删除 pi 的提示词模板（user: ~/.pi/agent/prompts，project: <project>/.pi/prompts），覆盖写入前自动备份 .md.bak，保存或删除后提示重载生效。
+- 文件 / 目录链接支持右键菜单：可在系统文件管理器中定位文件、打开目录、在 IDE 中打开或复制路径，目录路径也会被识别成链接
+- 加号菜单改为两层：技能与命令各成子菜单（带搜索框，空格拆分关键字、AND 匹配名称与路径），悬浮条目显示全名称、路径（项目级相对路径 / 用户级 ~ 短路径 / 否则全路径）与来源信息
+
+**变更**
+- 状态栏会同时显示正在运行的 pi 版本和磁盘上已安装的版本，外部更新后提示需重启才生效
+- 诊断页的环境识别区改为每项一行，长路径不再被拦腰截断
+- 关闭 Pi 实例前一律先弹确认框，空闲实例不再被静默关掉
+- 从 @ 补全里选中的文件引用统一带两个尾随空格，与拖拽、粘贴产生的引用 token 逐字相同
+- 状态面板的各分区改为可折叠的手风琴，点标题展开或收起
+- 「状态」按钮从聊天页顶部移到「大纲」旁边，两个查看类按钮排在一起
+- 状态面板「产出」只显示文件名，悬浮显示完整路径（工作空间内为相对路径，项目外为绝对路径）
+- 工具卡的折叠收进整张卡片：点卡片任意空白处即可展开/收起，±增删行数挪到工具名旁，右侧那个没有文字的折叠按钮去掉；只有点文件路径文字才打开文件，点「对比」才打开 IDE 对比。write/edit 成功时那句成功文案不再渲染，失败时的错误原因照旧保留。
+- 工具卡的三个细节修好：展开时下面的内容往下挤、卡片不再自己往上跳（列表不再跳到底）；点输出框（含文字下面的空白）不再折叠卡片；路径右侧的空白不再等于「打开文件」——只有路径文字才打开文件。
+- 文件/目录链接的右键菜单改用 IDE 原生菜单（与浏览器链接同一套外观，复制路径走 IDE 剪贴板）
+
+**修复**
+- 「更新 pi」按钮在 npm 全局安装下不再失败，改为把 pi 更新到它实际所在的目录
+- IDE 右键菜单的动作现在会送到当前正在查看的 Pi 实例，不再一律进入第一个实例
+- 从队列取回一条插话时，会话里那条插话会一并撤回，不再出现重复的两条
+- agent 改完文件后编辑器不再闪一下、抢走正在输入的消息
+- 诊断页读取 pi 版本不再启动子进程，打开面板立刻就能看到版本
+- 保存自定义 provider 后思考选项立刻可用，不必重开管理面板
+- 折叠成占位文字的大段粘贴现在跟随界面语言显示
+- 外接技能源写进 pi 配置时用 ~/ 短路径，不再把用户主目录写死在配置里
+- `/clone` 现在复制整个会话（此前会丢掉最后一条问题之后的内容），空会话时会直接提示「先发一条消息」
+- 挑选或粘贴了非图片文件时不再被拒之门外——它会变成一个指向磁盘原文件的引用，agent 既能读也能改
+- 关闭 Pi 标签先弹确认，点「否」不再空白闪烁；拖动标签不再误弹关闭确认
+- 状态面板产出行的悬浮路径提示现在能正常显示
+- 状态面板产出行的悬浮路径提示不再被面板遮挡
+- 技能面板写清 pi 真正的技能目录：用户级分组显示真实的 ~/.pi/agent/skills，并说明 pi 只从 4 处读技能
+- 技能面板不再列出 pi 永远不会加载的嵌套技能——技能目录里的子目录不再被当成技能
+- write / edit 工具卡的 diff 预览可以折叠了：edit 默认折叠、write 默认展开，折叠条上直接给出增删行数；顺带修好真机 edit 根本不显示 diff（pi 的 `edits` 形状没被认出来）和卡片里再套一层滚动这两个毛病。
+- 文件链接与目录链接的右键菜单在项目根下的单个文件名（如 `hello.py`）上也能正常弹出
+- 文件/目录链接换成原生菜单后，中键点击不再把内部路径交给系统浏览器，路径按钮与 @路径 标签的样式保持不变
+- 复制出的路径不再混用正斜杠与反斜杠（项目根为正斜杠时曾拼出 `C:/proj\a.txt`）
+- 链接右键菜单：点完菜单项（含复制路径）菜单立即关闭，失败才留着显示原因；页面左键仅在 IDE 能打开时才触发
+- 新建会话等确认弹窗不再撑满整个工具窗，改为居中且有最大宽度
+- 提示词面板现在会说明命令名为什么被拒（不能用大写/空格、过长、没起名），不再只把「创建」按钮变灰
+
+**Added**
+- Steer messages are now tagged as queued or injected, so you can tell at a glance whether the agent has taken them
+- The chat page gains a Status panel showing run state, background jobs, a task checklist, pending requests and produced files
+- The slash menu now lists 7 built-in commands (`/model` `/thinking` `/new` `/compact` `/clone` `/resume` `/settings`) that run right in the plugin instead of being sent to the model as text
+- The "+" menu's "Add file or image" opens the IDE's own file chooser and takes any file — images are attached, anything else is handed to the agent as a path reference
+- The paperclip button is now a plus button: one menu lists everything you can add to a message — a file or image, a project file, a skill, or a command
+- Status panel gains Skills and MCP sections listing the skills this session used and the MCP servers it called
+- The Manage page gains a Prompts tab after Skills for creating/editing/deleting pi prompt templates (user: ~/.pi/agent/prompts, project: <project>/.pi/prompts), backs up .md.bak before overwrites, and hints a reload after save/delete.
+- File and directory links now have a context menu: show a file in the system file manager, open a directory, open in the IDE or copy the path, and directory paths are recognized as links too
+- The plus menu becomes two-layer: skills and commands each get their own submenu with a search field (space-separated AND keywords over name and path), and hovering an entry shows its full name, path (project-relative / user-shortened / full) and source
+
+**Changed**
+- The status bar now shows both the running pi version and the one installed on disk, flagging that a restart is needed after an external update
+- The diagnostics environment card is now one item per line, and long paths are no longer broken mid-string
+- Closing a Pi instance now always asks for confirmation, so an idle instance is no longer closed silently
+- A file reference chosen from the @ completion now carries the same two-space trailing as the ones a drag or a paste creates
+- The Status panel sections are now collapsible — click a heading to expand or collapse it
+- The Status button moved next to Outline in the chat header, grouping the two view buttons together
+- The status panel output list shows only the file name, with the full path on hover (relative inside the workspace, absolute outside)
+- Tool card folding now lives on the whole card: clicking any blank area toggles it, the ±added/removed counts sit next to the tool name, and the icon-only fold button on the right is gone; only the file path opens the file and only "Diff" opens the IDE diff. The success line is no longer rendered for write/edit, while error output stays.
+- Three tool-card details fixed: expanding pushes the content below down instead of jumping to the bottom, clicking inside the output box (including the blank under the text) no longer folds the card, and the blank next to the file path no longer opens the file — only the path text does.
+- The context menu on file/directory links is now the IDE's native menu (same look as browser links; Copy path uses the IDE clipboard)
+
+**Fixed**
+- The "Update pi" button no longer fails on npm global installs — it now updates pi in the directory where it actually lives
+- IDE context-menu actions now go to the Pi instance you are looking at instead of always landing in the first one
+- Taking a steer back from the queue now withdraws its transcript entry too, so the message no longer shows up twice
+- After the agent edits files the editor no longer flashes and steals focus from what you are typing
+- Reading the pi version in the diagnostics page no longer spawns a subprocess — the version shows up right away
+- After saving a custom provider the thinking options are available right away, with no need to reopen the manage panel
+- Large pastes folded into a placeholder now follow the interface language
+- External skill sources are now written to pi's config in the ~/ short form instead of spelling out the home directory
+- `/clone` now copies the whole session (it used to drop everything after the last question), and an empty session gets a clear notice instead of an error
+- Picking or pasting a file that is not an image is no longer refused — it becomes a reference to the file on disk, which the agent can read and edit
+- Closing a Pi tab asks first and no longer flashes blank on “No”; dragging a tab no longer triggers the close prompt
+- Hovering a status panel output row now actually shows the path tooltip
+- Status panel output path tooltips are no longer hidden behind the panel
+- The skills panel now names pi's real skill directories: the user-level group shows ~/.pi/agent/skills, and the panel explains the 4 places pi loads skills from
+- The skills panel no longer lists nested skills that pi never loads — subdirectories inside a skill directory are not treated as skills
+- The write / edit tool card diff is foldable now: edit starts folded, write starts unfolded, and the bar states the added / removed line counts; it also fixes real edit calls showing no diff at all (pi's `edits` shape went unrecognized) and the second scroll layer inside the card.
+- The context menu for file and directory links now also opens on a bare file name in the project root, such as `hello.py`
+- After the switch to the native menu, a middle click no longer hands the internal path to the system browser, and the path button and @path chip keep their styling
+- Copied paths no longer mix forward and back slashes (a forward-slash project root used to yield `C:/proj\a.txt`)
+- Link context menu: the menu closes as soon as an item runs (copy path included) and only stays open on failure; a left click triggers only when the IDE can open the path
+- Confirmation dialogs such as New Session no longer stretch across the whole tool window; they are centered with a maximum width
+- The prompts panel now explains why a command name was refused (uppercase or spaces, too long, no name) instead of only greying out the Create button
+
 ## 0.5.10 — 2026-11-25
 
 **新增**

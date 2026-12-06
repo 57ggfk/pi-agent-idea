@@ -1,2 +1,0 @@
-工具卡的折叠收进整张卡片：点卡片任意空白处即可展开/收起，±增删行数挪到工具名旁，右侧那个没有文字的折叠按钮去掉；只有点文件路径文字才打开文件，点「对比」才打开 IDE 对比。write/edit 成功时那句成功文案不再渲染，失败时的错误原因照旧保留。
-Tool card folding now lives on the whole card: clicking any blank area toggles it, the ±added/removed counts sit next to the tool name, and the icon-only fold button on the right is gone; only the file path opens the file and only "Diff" opens the IDE diff. The success line is no longer rendered for write/edit, while error output stays.
