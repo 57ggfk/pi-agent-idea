@@ -168,6 +168,12 @@ export const zh: Dict = {
   "plus.item.skill.desc": "调用一个已启用的技能，把它的说明作为上下文交给 agent",
   "plus.item.command.label": "执行命令",
   "plus.item.command.desc": "运行 pi 的内置命令或扩展命令",
+  "plus.search.placeholder": "输入关键字，空格分隔",
+  "plus.search.noMatch": "没有匹配的条目",
+  "plus.state.noSkills": "暂无可用技能",
+  "plusHover.path": "路径",
+  "plusHover.source": "来源",
+  "plusHover.scope": "层级",
 
   // -- send button & queue modes ---------------------------------------------
   "send.label": "发送",

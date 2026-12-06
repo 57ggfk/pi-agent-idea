@@ -6421,6 +6421,92 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A submenu of the "+" menu: the search field on top, the list below. Fixed
+   position — written inline at open time, measured against the tool window
+   (PlusSubmenu.tsx), exactly like its parent popover. */
+.plus-submenu {
+  position: fixed;
+  z-index: 60;
+  max-height: 60vh;
+  overflow: auto;
+  padding: var(--sp-1) 0;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop);
+}
+
+.plus-submenu-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--sp-2) var(--sp-3);
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  outline: none;
+}
+
+.plus-submenu-list {
+  /* The rows reuse the entry styles above; the container only separates the
+     list from the field. */
+  padding-top: var(--sp-1);
+}
+
+/* The hover card: full name, path, source, scope. Fixed like the submenu —
+   positioned by measured-clamp geometry (HoverInfoCard.tsx). */
+.hover-info-card {
+  position: fixed;
+  z-index: 70;
+  max-width: 320px;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-pop);
+  pointer-events: none;
+}
+
+.hover-info-card-title {
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.3;
+}
+
+.hover-info-card-row {
+  display: flex;
+  gap: var(--sp-2);
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+}
+
+.hover-info-card-key {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+}
+
+.hover-info-card-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+
+/* A path is the one row that must never wrap mid-segment into a wall of
+   dashes — anywhere still cuts long paths, but JCEF shows them fully. */
+.hover-info-card-path {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.hover-info-card-desc {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
 
 
 /* ---------------------------------------------------------------------------

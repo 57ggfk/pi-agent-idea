@@ -713,6 +713,9 @@ interface PiStore {
   skillsStatus: "idle" | "loading" | "ready" | "failed";
   /** Why the last skill load failed — the menu shows it as a detail line. */
   skillsError?: string;
+  /** The project base the server reported — the plus menu shortens project
+  skill paths against it (FR-5). */
+  skillsProjectBasePath?: string;
   /**
    * Reads the skill list. Called when the "+" menu opens and never before:
    * a project can carry hundreds of skills, and preloading them would slow
@@ -1789,6 +1792,7 @@ export const usePiStore = create<PiStore>((set, get) => {
     files: [],
     skills: [],
     skillsStatus: "idle",
+    skillsProjectBasePath: undefined,
     sessions: [],
     manualTitle: false,
     autoTitled: false,
@@ -3227,7 +3231,14 @@ export const usePiStore = create<PiStore>((set, get) => {
           set({ skillsStatus: "failed", skillsError: skillErrorText(result.error) });
           return;
         }
-        set({ skills: result.skills ?? [], skillsStatus: "ready", skillsError: undefined });
+        set({
+          skills: result.skills ?? [],
+          skillsStatus: "ready",
+          skillsError: undefined,
+          // The base the server used — the menu recomputes project-relative
+          // paths against it when displayPath is missing (FR-5).
+          skillsProjectBasePath: result.projectBasePath,
+        });
       } catch (e) {
         set({ skillsStatus: "failed", skillsError: skillErrorText(e) });
       }
