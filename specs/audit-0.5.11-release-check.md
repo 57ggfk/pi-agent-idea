@@ -211,6 +211,7 @@ PR #21 当时 `state=OPEN`、`mergeable=MERGEABLE`、`mergeStateStatus=CLEAN`—
 - CI 两轮：首轮 ubuntu build 红（`Issue13SkillsSourcePathTest` 硬编码 Windows 路径、12-03 合入后首次在 Linux CI 跑；生产函数 `settingsPathFor` 无缺陷）→ 平台中立修复（`067c76c`）→ 二轮全绿（run `47648449424`，conclusion=success：build ×3 / web 29m1s / changelog）
 - **PR #21 已合 main**：merge commit `07a5f28`（2026-12-06T21:30:47Z）
 - **tag `v0.5.11`**（指向 `07a5f28`）已推送；GitHub Release「Pi Agent 0.5.11」已发布（notes 从 CHANGELOG 的 `## 0.5.11` 段切，中英各 41 条，标 Latest）
-- **publishPlugin**：首轮发布进程被运行时中断、未落地（Marketplace 仍停在 0.5.10，已核实）→ 重跑 **BUILD SUCCESSFUL**（`publish exit=0`，`:publishPlugin` 执行完毕）。
+- **修复 main push workflow 失败**：合入触发的 run `47704354543` 中 build (windows) 只红一条——`PiCliRunnerTest > crlf` 的 PowerShell 冷启动在挤满的 runner 上超 20s（CI 测试报告取证：不是产品缺陷，同树两轮 PR 都过）。修复（PR #22 合入 `ef5197d`）：超时 20s → 60s 给冷启动留余量，注释留 CI 取证；重跑 run `47709635019` 五 check 全 pass，main push run `47713042058` 终态 **success**（build ×3 / web / changelog 全绿）。
+- **publishPlugin**：首轮发布进程被运行时中断、未落地（Marketplace 仍停在 0.5.10，已核实）→ 重跑 **BUILD SUCCESSFUL**（`publish exit=0`），0.5.11 已提交上架审核。
 - **上架状态**：Marketplace 插件 `dev.pi.agent`(35758) 的 updates 接口仍只到 0.5.10（2026-12-07 06:15 核实）——插件已提交发布，等待 Marketplace 审核通过后才会出现在商店（AGENTS.md 发版第 4 条的「等 Marketplace 审核通过」）。审核通过后商店 What's New 即从 CHANGELOG 的 `## 0.5.11` 段切出。
 
