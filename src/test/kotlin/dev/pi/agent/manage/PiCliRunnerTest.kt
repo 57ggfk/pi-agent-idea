@@ -115,7 +115,12 @@ class PiCliRunnerTest {
                 // was PowerShell receiving Out.Write(a`r`nb`rc`n) quoteless).
                 listOf("powershell", "-NoProfile", "-Command", "[Console]::Out.Write('a'+[char]13+[char]10+'b'+[char]13+'c'+[char]10)"),
             ),
-            timeoutSeconds = 20,
+            // A PowerShell cold start on a contended windows-latest runner took
+            // over 20s in the 2026-12-06 main push run ("timed out after 20s"),
+            // flaking this test while the same tree passed both PR runs. The test
+            // asserts line-ending normalization, not startup speed, so give the
+            // cold start a margin instead of letting runner load decide the result.
+            timeoutSeconds = 60,
         )
         assertTrue(result.success, "stderr: ${result.stderr}")
         assertEquals("a\nb\nc\n", result.stdout)
