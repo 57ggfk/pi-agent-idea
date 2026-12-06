@@ -175,6 +175,39 @@ export const PromptsList = ({
   );
 };
 
+/**
+ * The i18n key of each refusal reason — written out so the key stays a
+ * literal the type checker can verify (a template literal would lose that).
+ */
+const NAME_ERROR_KEYS = {
+  empty: "prompts.nameError.empty",
+  tooLong: "prompts.nameError.tooLong",
+  illegal: "prompts.nameError.illegal",
+} as const satisfies Record<PromptNameError, string>;
+
+/**
+ * The reason a proposed command name cannot be used, rendered under the name
+ * field.
+ *
+ * Without it the create button just goes grey and the user is left guessing —
+ * the panel has to say **why** a name is refused (empty / too long / illegal
+ * characters).
+ */
+export const PromptNameHint = ({
+  error,
+  t,
+}: {
+  error: PromptNameError | null;
+  t: TFunction;
+}): ReactElement | null => {
+  if (!error) return null;
+  return (
+    <p id="prompts-name-error" data-testid="prompts-name-error" className="prompt-name-error">
+      {t(NAME_ERROR_KEYS[error])}
+    </p>
+  );
+};
+
 export const PromptsPanel = ({
   api,
   bridge,
@@ -223,9 +256,14 @@ export const PromptsPanel = ({
   }, [refresh]);
 
   const templates = list.templates ?? [];
-  const draftNameError: PromptNameError | null = draftName.trim()
-    ? validatePromptName(draftName.trim())
-    : null;
+  // The name is validated on every keystroke, but the hint only shows once
+  // there is something to complain about: a name that is not yet typed, in an
+  // untouched form, is not an error worth shouting about. Once the body has
+  // text, an empty name IS the reason the create button stays grey.
+  const trimmedName = draftName.trim();
+  const draftNameError: PromptNameError | null = validatePromptName(trimmedName);
+  const showNameError =
+    draftNameError !== null && (trimmedName !== "" || draftText.trim() !== "");
   const canCreate = draftNameError === null && draftText.trim().length > 0;
 
   const markMutated = () => {
@@ -373,9 +411,12 @@ export const PromptsPanel = ({
             className="select"
             data-testid="prompts-name"
             aria-label={t("prompts.name")}
+            aria-invalid={showNameError || undefined}
+            aria-describedby={showNameError ? "prompts-name-error" : undefined}
             value={draftName}
             onChange={(e) => setDraftName(e.target.value)}
           />
+          <PromptNameHint error={showNameError ? draftNameError : null} t={t} />
           <select
             className="select"
             data-testid="prompts-scope"

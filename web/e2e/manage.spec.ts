@@ -38,6 +38,23 @@ test.describe("manage view (MockBridge)", () => {
     await expect(page.getByTestId("outcome-banner")).toContainText("✓");
   });
 
+  test("the prompts panel explains why a command name is refused", async ({ page }) => {
+    await page.getByTestId("manage-tab-prompts").click();
+    await expect(page.getByTestId("prompts-row").first()).toBeVisible();
+
+    await page.getByTestId("prompts-new").click();
+    // An illegal name says so instead of just greying the create button.
+    await page.getByTestId("prompts-name").fill("Code Review");
+    await expect(page.getByTestId("prompts-name-error")).toBeVisible();
+    await expect(page.getByTestId("prompts-create-confirm")).toBeDisabled();
+
+    // A legal name clears the hint and the button comes back.
+    await page.getByTestId("prompts-name").fill("code-review");
+    await expect(page.getByTestId("prompts-name-error")).toHaveCount(0);
+    await page.getByTestId("prompts-draft").fill("Review the diff.");
+    await expect(page.getByTestId("prompts-create-confirm")).toBeEnabled();
+  });
+
   test("packages panel shows install line and accepts sources", async ({ page }) => {
     await page.getByTestId("manage-tab-packages").click();
     await expect(page.getByTestId("package-row")).toHaveCount(1);
