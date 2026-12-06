@@ -371,6 +371,24 @@ test("the top-level menu does not swallow the tool window", async ({ page }) => 
   expect(ratio).toBeLessThanOrEqual(0.62);
 });
 
+test("keyboard arrows keep the highlight inside the visible area", async ({ page }) => {
+  await page.goto("/?commands=40");
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openCommandSubmenu(page);
+  // Walk far past the visible rows — without scroll-follow the highlight
+  // leaves the viewport and the arrows appear dead.
+  for (let i = 0; i < 30; i++) await page.keyboard.press("ArrowDown");
+  const geo = await page.evaluate(() => {
+    const menu = document.querySelector('[data-testid="plus-submenu"]')!.getBoundingClientRect();
+    const row = document.querySelector('[data-highlighted="true"][data-testid="plus-submenu-item"]')!;
+    const r = row.getBoundingClientRect();
+    return { rowTop: r.top, rowBottom: r.bottom, menuTop: menu.top, menuBottom: menu.bottom, id: row.getAttribute("data-id") };
+  });
+  expect(geo.id).toBeTruthy();
+  expect(geo.rowTop).toBeGreaterThanOrEqual(geo.menuTop - 2);
+  expect(geo.rowBottom).toBeLessThanOrEqual(geo.menuBottom + 2);
+});
 test("a long submenu scrolls and keeps every entry reachable", async ({ page }) => {
   await page.goto("/?commands=40");
   const input = page.getByTestId("composer-input");

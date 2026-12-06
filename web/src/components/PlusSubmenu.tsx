@@ -70,6 +70,16 @@ export default function PlusSubmenu({
     searchRef.current?.focus();
   }, []);
 
+  // The keyboard walks the list; keep the highlighted row on screen — a
+  // highlight that scrolls out of view reads as "the arrows do nothing"
+  // (US2). scrollIntoView moves the nearest scrollable ancestor, which
+  // is this popover itself.
+  useEffect(() => {
+    if (highlight < 0 || items.length === 0) return;
+    const row = document.getElementById(plusMenuItemDomId(highlight, "plus-submenu"));
+    row?.scrollIntoView({ block: "nearest" });
+  }, [highlight, items.length]);
+
 
   /**
    * Anchored to the RIGHT of the trigger row (clamped into the tool,
