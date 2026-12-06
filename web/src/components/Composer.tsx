@@ -27,16 +27,23 @@ import SendButton from "./SendButton";
 import ThinkingPicker from "./ThinkingPicker";
 import OptionsPopover from "./OptionsPopover";
 import MenuNotice, { composerNoticeCopy, plusNoticeCopy, type MenuState } from "./MenuNotice";
-import PlusMenu, { type PlusMenuNotice } from "./PlusMenu";
+import PlusMenu from "./PlusMenu";
 import {
-  buildPlusMenuSections,
-  flattenPlusMenuItems,
+  buildAllCommandItems,
+  buildSkillItems,
+  buildTopLevelEntries,
+  commandHoverInfo,
   judgeImageFile,
+  matchesSearchKeywords,
   plusMenuItemDomId,
-  PLUS_MENU_SECTION_COMMAND,
-  PLUS_MENU_SECTION_SKILL,
+  skillHoverInfo,
+  splitSearchKeywords,
+  type PlusHoverInfo,
   type PlusMenuItem,
+  type PlusMenuText,
 } from "../lib/plusMenu";
+import PlusSubmenu from "./PlusSubmenu";
+import HoverInfoCard from "./HoverInfoCard";
 import { tip } from "./Tooltip";
 import Icon from "./Icon";
 import { piPathHref } from "../lib/linkPaths";
@@ -48,12 +55,26 @@ import { piPathHref } from "../lib/linkPaths";
  * exclusive by construction: the layer decides who is painted and who
  * answers the keyboard (FR-10).
  */
-type MenuLayer = "none" | "plus" | "at" | "slash";
+type MenuLayer =
+  | "none"
+  | "plus"
+  /** A submenu of the plus menu owns the screen (FR-10). */
+  | "plus-skill"
+  | "plus-command"
+  | "at"
+  | "slash";
 
 interface PendingImage {
   data: string; // base64 without data: prefix
   mimeType: string;
   name: string;
+}
+
+/** The three states of a plus-menu submenu list (FR-12a/FR-12b). */
+interface PlusMenuNotice {
+  state: "loading" | "failed" | "empty";
+  error?: string;
+  onRetry?: () => void;
 }
 
 /** One slash-menu row: a pi-side command (sent as text, expanded core-side) or a plugin-executed built-in. */
@@ -896,69 +917,78 @@ export default function Composer() {
   // pi's TUI-layer built-ins (lib/builtinCommands.ts) lead the menu, like the
   // pi TUI itself does. They execute on plugin surfaces and never reach the
   // prompt path — sending "/model" verbatim would feed it to the LLM.
-  /**
-   * The "+" menu's content.
-   *
-   * The menu shows what can be added to this message: the two actions, the
-   * skills pi has loaded, and the commands pi knows. The skill list is fetched
-   * when the menu opens — it can be long, and nobody needs it before.
-   */
-  const plusSections = useMemo(
-    () =>
-      buildPlusMenuSections(
-        { skills, commands },
-        {
-          add: { label: t("plus.section.add"), description: "" },
-          attach: { label: t("plus.item.attach.label"), description: t("plus.item.attach.desc") },
-          fileRef: { label: t("plus.item.fileRef.label"), description: t("plus.item.fileRef.desc") },
-          skill: { label: t("plus.item.skill.label"), description: t("plus.item.skill.desc") },
-          command: { label: t("plus.item.command.label"), description: t("plus.item.command.desc") },
-          builtin: Object.fromEntries(
-            BUILTIN_COMMANDS.map((c) => [c.descKey, t(c.descKey)]),
-          ) as Record<SlashBuiltinDescKey, string>,
-        },
-      ),
-    [skills, commands, t],
+  /** Localized copy for the plus menu — one object, rebuilt with the locale. */
+  const plusText = useMemo<PlusMenuText>(
+    () => ({
+      attach: { label: t("plus.item.attach.label"), description: t("plus.item.attach.desc") },
+      fileRef: { label: t("plus.item.fileRef.label"), description: t("plus.item.fileRef.desc") },
+      skill: { label: t("plus.item.skill.label"), description: t("plus.item.skill.desc") },
+      command: { label: t("plus.item.command.label"), description: t("plus.item.command.desc") },
+      builtin: Object.fromEntries(
+        BUILTIN_COMMANDS.map((c) => [c.descKey, t(c.descKey)]),
+      ) as Record<SlashBuiltinDescKey, string>,
+    }),
+    [t],
   );
 
-  /**
-   * The three states of the two dynamic sections.
-   *
-   * The skill list and the command list can each be loading, broken or empty,
-   * and the three must be told apart (FR-13a / FR-13b). An empty skill list
-   * is not an error and not a notice: the section simply is not there
-   * (FR-11) — the logic layer already leaves it out.
-   */
-  const plusNotices = useMemo(() => {
-    const notices: Record<string, PlusMenuNotice> = {};
-    if (skillsStatus === "loading") {
-      notices[PLUS_MENU_SECTION_SKILL] = { state: "loading" };
-    } else if (skillsStatus === "failed") {
-      notices[PLUS_MENU_SECTION_SKILL] = {
-        state: "failed",
-        error: skillsError,
-        onRetry: () => void loadSkills(),
-      };
-    }
-    if (commandsSource.status === "loading") {
-      notices[PLUS_MENU_SECTION_COMMAND] = { state: "loading" };
-    } else if (commandsSource.status === "failed") {
-      notices[PLUS_MENU_SECTION_COMMAND] = {
-        state: "failed",
-        error: commandsSource.error,
-        onRetry: () => void retrySource("commands"),
-      };
-    } else {
-      const commandSection = plusSections.find((s) => s.titleKey === PLUS_MENU_SECTION_COMMAND);
-      if (commandSection && commandSection.items.length === 0) {
-        notices[PLUS_MENU_SECTION_COMMAND] = { state: "empty" };
-      }
-    }
-    return notices;
-  }, [skillsStatus, skillsError, commandsSource.status, commandsSource.error, plusSections, loadSkills, retrySource]);
+  /** The four top-level entries — the skills and commands live behind the
+   *  two triggers, so the top level stays short (FR-1). */
+  const plusEntries = useMemo(() => buildTopLevelEntries(plusText), [plusText]);
 
-  /** Every "+" menu entry, flattened — the keyboard walks this list. */
-  const plusHighlightItems = useMemo(() => flattenPlusMenuItems(plusSections), [plusSections]);
+  /** The project base the server reported — the path rule (FR-5) shortens
+   *  project skills against it. */
+  const skillsProjectBasePath = usePiStore((s) => s.skillsProjectBasePath);
+
+  /** The two searchable lists (project-relative paths included, FR-5). */
+  const skillItems = useMemo(
+    () => buildSkillItems(skills, plusText, skillsProjectBasePath),
+    [skills, plusText, skillsProjectBasePath],
+  );
+  const commandItems = useMemo(
+    () => buildAllCommandItems(commands, plusText),
+    [commands, plusText],
+  );
+
+  /** Which submenu is open — none, skills, or commands (FR-2). */
+  const [plusSubmenu, setPlusSubmenu] = useState<"none" | "skill" | "command">("none");
+  /** The submenu search field text. */
+  const [plusSearch, setPlusSearch] = useState("");
+  /** The highlighted entry inside the open submenu, -1 when none. */
+  const [plusSubmenuHighlight, setPlusSubmenuHighlight] = useState(-1);
+
+  /** The submenu entries, filtered by the search — AND over name and path
+   *  (FR-2/FR-4). */
+  const plusSubmenuItems = useMemo(
+    () =>
+      (plusSubmenu === "skill" ? skillItems : commandItems).filter((item) =>
+        matchesSearchKeywords(item, splitSearchKeywords(plusSearch)),
+      ),
+    [plusSubmenu, skillItems, commandItems, plusSearch],
+  );
+
+  /** The notice of the open skill submenu — loading / failed / empty (FR-12a). */
+  const plusSubmenuNotice = useMemo<PlusMenuNotice | undefined>(() => {
+    if (plusSubmenu !== "skill") return undefined;
+    if (skillsStatus === "loading") return { state: "loading" };
+    if (skillsStatus === "failed") {
+      return { state: "failed", error: skillsError, onRetry: () => void loadSkills() };
+    }
+    return skills.length === 0 ? { state: "empty" } : undefined;
+  }, [plusSubmenu, skillsStatus, skillsError, skills.length, loadSkills]);
+
+  /** One for the command submenu — built-ins keep it non-empty, so "empty"
+   *  is the pi list being truly empty (FR-12b). */
+  const plusCommandNotice = useMemo<PlusMenuNotice | undefined>(() => {
+    if (commandsSource.status === "loading") return { state: "loading" };
+    if (commandsSource.status === "failed") {
+      return { state: "failed", error: commandsSource.error, onRetry: () => void retrySource("commands") };
+    }
+    return commandItems.length === 0 ? { state: "empty" } : undefined;
+  }, [commandsSource.status, commandsSource.error, commandItems.length, retrySource]);
+
+
+  /** Every top-level entry — the keyboard walks this list. */
+  const plusHighlightItems = plusEntries;
 
   const builtinEntries: SlashEntry[] = useMemo(
     () =>
@@ -991,12 +1021,60 @@ export default function Composer() {
    * slash menu — so "/@foo" shows exactly one menu, not two.
    */
   const activeMenu: MenuLayer = plusOpen
-    ? "plus"
+    ? plusSubmenu === "skill"
+      ? "plus-skill"
+      : plusSubmenu === "command"
+        ? "plus-command"
+        : "plus"
     : atCandidate
       ? "at"
       : slashCandidate
         ? "slash"
         : "none";
+
+  /** The plus menu family owns the screen — the submenu counts. */
+  const plusActive = activeMenu === "plus" || activeMenu === "plus-skill" || activeMenu === "plus-command";
+  const menuPopupId =
+    activeMenu === "plus" ? "plus-menu" : plusActive ? "plus-submenu" : undefined;
+  const menuSelectedId = (() => {
+    if (activeMenu === "plus") {
+      return plusHighlightItems[plusHighlight] ? plusMenuItemDomId(plusHighlight) : undefined;
+    }
+    if (plusActive) {
+      const item = plusSubmenuItems[Math.min(plusSubmenuHighlight, plusSubmenuItems.length - 1)];
+      return item ? plusMenuItemDomId(plusSubmenuHighlight, "plus-submenu") : undefined;
+    }
+    return undefined;
+  })();
+
+  /** The hover card content — driven by the highlighted submenu entry, so the
+   *  keyboard reviews an entry the pointer never touched (FR-6). */
+  const hoverInfo = useMemo<PlusHoverInfo | null>(() => {
+    if (!plusActive) return null;
+    const item = plusSubmenuItems[Math.min(plusSubmenuHighlight, plusSubmenuItems.length - 1)];
+    if (!item) return null;
+    if (item.kind === "skill") {
+      const skill = skills.find((s) => s.name === item.id);
+      return skill ? skillHoverInfo(skill, skillsProjectBasePath) : null;
+    }
+    // The card speaks from the entry itself: pi-side commands carry their own
+    // source; built-ins are not in the pi list, so the entry carries
+    // "builtin" in place of a path and keeps its assembled description.
+    const source = item.searchPath === "builtin" ? "builtin" : undefined;
+    const cmd: Pick<CommandInfo, "name" | "description" | "source"> = {
+      name: item.id,
+      description: item.description,
+      source: "",
+    };
+    return commandHoverInfo(cmd, source);
+  }, [plusActive, plusSubmenuItems, plusSubmenuHighlight, skills, commands, skillsProjectBasePath]);
+
+  /** The row the card anchors to — the highlighted submenu entry. */
+  const hoverAnchorSelector = useMemo(() => {
+    if (!plusActive) return "";
+    const i = Math.min(plusSubmenuHighlight, plusSubmenuItems.length - 1);
+    return i >= 0 ? `#plus-submenu-item-${i}` : "";
+  }, [plusActive, plusSubmenuItems.length, plusSubmenuHighlight]);
 
   // "No matching files" is only the truth once the list has actually loaded.
   // Before, an empty menu meant one of four things and looked identical in all
@@ -1102,6 +1180,9 @@ export default function Composer() {
   const openPlusMenu = () => {
     setPlusOpen(true);
     setPlusHighlight(0);
+    setPlusSubmenu("none");
+    setPlusSearch("");
+    setPlusSubmenuHighlight(-1);
     void loadSkills();
   };
 
@@ -1137,6 +1218,50 @@ export default function Composer() {
     }
     // A command: pi's built-ins run on the plugin's own surfaces, the rest
     // are inserted as text — the same split the slash menu makes.
+    const builtin = BUILTIN_COMMANDS.find((c) => c.name === item.id);
+    if (builtin) {
+      applyText("");
+      setSlashDismissed(false);
+      runBuiltinCommand(builtin.action);
+      return;
+    }
+    applyText(`/${item.id} `);
+    taRef.current?.focus();
+  };
+
+  /**
+   * Opens a submenu of the "+" menu — the skills or the commands (FR-2).
+   * The search field clears so the first query starts from nothing.
+   */
+  const openPlusSubmenu = (kind: "skill" | "command") => {
+    setPlusSubmenu(kind);
+    setPlusSearch("");
+    setPlusSubmenuHighlight(0);
+  };
+
+  /** Closes the submenu and hands the caret back to the textarea. The focus moves
+   *  synchronously — a deferred focus would leave the next Escape aimed at the
+   *  search field that just unmounted (the flake this guards). */
+  const closePlusSubmenu = () => {
+    setPlusSubmenu("none");
+    setPlusSearch("");
+    setPlusSubmenuHighlight(-1);
+    taRef.current?.focus();
+  };
+
+  /**
+   * Runs an entry of an open submenu — the same channels the typed paths use
+   * (spec US4), so the menu path and the typed path never diverge.
+   */
+  const runPlusSubmenuItem = (item: PlusMenuItem) => {
+    setPlusOpen(false);
+    setPlusSubmenu("none");
+    setPlusSearch("");
+    setPlusSubmenuHighlight(-1);
+    if (item.kind === "skill") {
+      insertSkill(item.label);
+      return;
+    }
     const builtin = BUILTIN_COMMANDS.find((c) => c.name === item.id);
     if (builtin) {
       applyText("");
@@ -1775,14 +1900,10 @@ export default function Composer() {
           // aria-owns makes the popup a logical child of the textarea: without
           // it the activedescendant would point across the DOM tree, which
           // assistive technology is not required to follow.
-          aria-owns={activeMenu === "plus" ? "plus-menu" : undefined}
-          aria-controls={activeMenu === "plus" ? "plus-menu" : undefined}
-          aria-expanded={activeMenu === "plus"}
-          aria-activedescendant={
-            activeMenu === "plus" && plusHighlightItems[plusHighlight]
-              ? plusMenuItemDomId(plusHighlight)
-              : undefined
-          }
+          aria-owns={menuPopupId}
+          aria-controls={menuPopupId}
+          aria-expanded={plusActive}
+          aria-activedescendant={plusActive ? menuSelectedId : undefined}
           onScroll={syncMirrorScroll}
           onChange={(e) => {
             setText(e.target.value);
@@ -1879,6 +2000,32 @@ export default function Composer() {
             // document-level listener would see the same Enter (the textarea
             // handler preventDefaults it but does not stopPropagation) and
             // would run the item AND send the message (FR-8).
+            if (activeMenu === "plus-skill" || activeMenu === "plus-command") {
+              // The search field owns the caret while a submenu is open; the
+              // arrows review the list inside it (FR-8).
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const n = plusSubmenuItems.length;
+                if (n > 0) {
+                  setPlusSubmenuHighlight((i) =>
+                    Math.min(Math.max(i + (e.key === "ArrowDown" ? 1 : -1), 0), n - 1),
+                  );
+                }
+                return;
+              }
+              if (e.key === "Enter") {
+                e.preventDefault();
+                const item = plusSubmenuItems[Math.min(plusSubmenuHighlight, plusSubmenuItems.length - 1)];
+                if (item) runPlusSubmenuItem(item);
+                return;
+              }
+              if (e.key === "Escape") {
+                // Close the submenu first — the plus menu keeps its highlight.
+                e.preventDefault();
+                closePlusSubmenu();
+                return;
+              }
+            }
             if (activeMenu === "plus") {
               const items = plusHighlightItems;
               if (items.length > 0) {
@@ -2009,15 +2156,42 @@ export default function Composer() {
                 else {
                   setPlusOpen(false);
                   setPlusHighlight(0);
+                  // The submenu belongs to the open menu — closing the menu
+                  // closes it with one closer (FR-2).
+                  setPlusSubmenu("none");
+                  setPlusSearch("");
+                  setPlusSubmenuHighlight(-1);
                 }
               }}
-              sections={plusSections}
-              notices={plusNotices}
+              items={plusEntries}
               highlight={plusHighlight}
               onHighlightChange={setPlusHighlight}
               onSelect={runPlusItem}
-              noticeCopy={plusNoticeCopy(t, t("plus.state.noCommands"))}
-            />
+              onOpenSubmenu={openPlusSubmenu}
+            >
+              {/* The open submenu — its own popover with a search field (FR-2). */}
+              {plusOpen && plusSubmenu !== "none" ? (
+                <PlusSubmenu
+                  kind={plusSubmenu}
+                  title={t(plusSubmenu === "skill" ? "plus.section.skill" : "plus.section.command")}
+                  items={plusSubmenuItems}
+                  query={plusSearch}
+                  onQueryChange={setPlusSearch}
+                  highlight={plusSubmenuHighlight}
+                  onHighlightChange={setPlusSubmenuHighlight}
+                  onSelect={runPlusSubmenuItem}
+                  onClose={() => closePlusSubmenu()}
+                  notice={plusSubmenu === "skill" ? plusSubmenuNotice : plusCommandNotice}
+                  noticeCopy={plusNoticeCopy(
+                    t,
+                    t(plusSubmenu === "skill" ? "plus.state.noSkills" : "plus.state.noCommands"),
+                  )}
+                  noMatchText={t("plus.search.noMatch")}
+                />
+              ) : null}
+            </PlusMenu>
+            {/* The hover card of the highlighted submenu entry (FR-6). */}
+            <HoverInfoCard info={hoverInfo} anchorSelector={hoverAnchorSelector} />
             <span className="divider" aria-hidden="true" />
             <ModelPicker />
             <ThinkingPicker />

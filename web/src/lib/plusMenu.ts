@@ -1,15 +1,17 @@
 /**
- * Pure logic behind the composer's "+" (plus) menu.
+ * Pure logic behind the composer's "+" (plus) menu — the two-layer version.
  *
- * The menu mixes four kinds of entries — attach an image, reference a project
- * file, invoke a skill, run a command — into one grouped list. The renderer
- * comes later; every decision that list needs (which entries exist, how they
- * are grouped, which copy survives the description budget, whether a file may
- * be attached as an image) is made here.
+ * The top level is four entries: two direct actions (attach a file or
+ * image, reference a project file) and two submenu triggers (skills,
+ * commands). Each submenu is its own popover with a search field. The
+ * renderer comes later; every decision the menus need — which entries
+ * exist, how a query splits into keywords, which path form a skill shows,
+ * what the hover card carries — is made here, in plain functions over
+ * plain data, so the whole layer stays unit-testable in Node.
  *
  * The module is deliberately free of React, i18n and store access: the
- * localized copy arrives as plain input, so the whole layer stays unit
- * testable in Node and the caller keeps control of the wording.
+ * localized copy arrives as plain input, so the caller keeps control of
+ * the wording.
  */
 
 import { BUILTIN_COMMANDS, type SlashBuiltinDescKey } from "./builtinCommands";
@@ -17,7 +19,17 @@ import type { CommandInfo } from "../store/types";
 import type { SkillInfo } from "../manage";
 import type { IconName } from "../components/Icon";
 
-export type PlusMenuKind = "attach" | "file-ref" | "skill" | "command";
+export type PlusMenuKind =
+  | "attach"
+  | "file-ref"
+  /** The top-level entry that opens the skill submenu. */
+  | "skill-submenu"
+  /** The top-level entry that opens the command submenu. */
+  | "command-submenu"
+  /** An entry inside the skill submenu. */
+  | "skill"
+  /** An entry inside the command submenu. */
+  | "command";
 
 export interface PlusMenuItem {
   kind: PlusMenuKind;
@@ -31,40 +43,230 @@ export interface PlusMenuItem {
   icon: IconName;
   /** Search keywords (lowercase). */
   keywords: string;
+  /**
+   * The path form this entry searches and shows in the hover card (FR-4/FR-5):
+   * project-relative for project skills, ~-shortened for user skills, full
+   * otherwise. Commands carry their source instead — they are not files.
+   */
+  searchPath?: string;
 }
 
-/** The i18n key of a section heading (FR-11). */
-export type PlusMenuSectionKey =
-  | "plus.section.add"
-  | "plus.section.skill"
-  | "plus.section.command";
-
-export interface PlusMenuSection {
-  /** i18n key of the section heading (FR-11). */
-  titleKey: PlusMenuSectionKey;
-  items: PlusMenuItem[];
-  /**
-   * One line saying what the group is for — the heading alone ("Skills")
-   * does not say that picking one hands its instructions to the agent.
-   */
+/** What the hover card shows for one entry (FR-7). */
+export interface PlusHoverInfo {
+  kind: "skill" | "command";
+  /** The full name — the card never truncates it. */
+  title: string;
+  /** Only skills carry a path; commands show their source instead (Q4). */
+  path?: string;
+  /** Where the entry comes from: user-pi / project-agents / extension / … */
+  source?: string;
+  /** user | project — skills only. */
+  scope?: string;
+  /** The command's own description, shown in full on the card. */
   description?: string;
-  /**
-   * The accessible name of the group. A screen reader announces the group
-   * ("Reference skill"), not just its heading ("Skills").
-   */
-  ariaLabel?: string;
 }
 
-/** Section heading keys — the menu shows three groups, in this order. */
-export const PLUS_MENU_SECTION_ADD: PlusMenuSectionKey = "plus.section.add";
-export const PLUS_MENU_SECTION_SKILL: PlusMenuSectionKey = "plus.section.skill";
-export const PLUS_MENU_SECTION_COMMAND: PlusMenuSectionKey = "plus.section.command";
+/** The i18n keys of the two submenu titles (the top-level entries reuse them). */
+export const PLUS_SUBMENU_SKILL_TITLE_KEY = "plus.section.skill";
+export const PLUS_SUBMENU_COMMAND_TITLE_KEY = "plus.section.command";
 
 /**
- * How many characters a description may use (FR-13). The menu shows one
- * description line per entry; without a budget a single verbose skill
- * description would push the rest of the list out of view.
+ * All localized copy the assembly needs. Labels of user-owned entries (skill
+ * names, command names, their descriptions) are taken verbatim from the data;
+ * these texts only cover the static actions and the fallbacks.
  */
+export interface PlusMenuText {
+  attach: PlusMenuLabel;
+  fileRef: PlusMenuLabel;
+  skill: PlusMenuLabel;
+  command: PlusMenuLabel;
+  builtin: Readonly<Record<SlashBuiltinDescKey, string>>;
+}
+
+/** A label plus its one-line purpose description. */
+export interface PlusMenuLabel {
+  label: string;
+  description: string;
+}
+
+/**
+ * The top level: the four entries the "+" button opens, in order.
+ *
+ * The skills and commands live behind the two triggers — the top level must
+ * stay short enough to read at a glance (FR-1).
+ */
+export function buildTopLevelEntries(text: PlusMenuText): PlusMenuItem[] {
+  return [attachItem(text), fileRefItem(text), skillSubmenuItem(text), commandSubmenuItem(text)];
+}
+
+/**
+ * The skill submenu's entries.
+ *
+ * A skill that pi disabled or that duplicates an earlier one is dropped — pi
+ * keeps the first of the two, so listing both would offer an entry that does
+ * nothing. `searchPath` is budgeted here once (FR-4/FR-5), not by the search.
+ */
+export function buildSkillItems(
+  skills: readonly SkillInfo[],
+  text: PlusMenuText,
+  projectBasePath?: string,
+): PlusMenuItem[] {
+  return skills
+    .filter((s) => s.enabled !== false && s.duplicate !== true)
+    .map((s) => ({
+      kind: "skill" as const,
+      id: s.name,
+      label: s.name || text.skill.label,
+      description: truncateDescription(s.description?.trim() || text.skill.description),
+      icon: "sparkles" as const,
+      searchPath: skillPathDisplay(s, projectBasePath),
+      keywords: buildKeywords(s.name, s.description, text.skill.label),
+    }));
+}
+
+/**
+ * The command submenu's entries: pi's built-ins lead, then its own commands.
+ *
+ * Skill-sourced entries are filtered out: pi's `get_commands` also reports
+ * every skill as `skill:<name>`, and listing it here would show the same skill
+ * twice with the very same inserted text (FR-6, unchanged). Nothing is capped —
+ * the submenu scrolls (FR-13).
+ */
+export function buildAllCommandItems(
+  commands: readonly CommandInfo[],
+  text: PlusMenuText,
+): PlusMenuItem[] {
+  return [...buildBuiltinCommandItems(text), ...buildCommandItems(commands, text)];
+}
+
+/**
+ * Splits a search query into keywords: whitespace runs, lower-cased, empties
+ * dropped. An empty result matches everything — that is the state of a field
+ * nobody has typed into yet (FR-3).
+ */
+export function splitSearchKeywords(query: string): string[] {
+  return query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/u)
+    .filter((kw) => kw.length > 0);
+}
+
+/**
+ * Matches an entry against the query's keywords — AND semantics: every keyword
+ * must hit the label or the path (FR-2/FR-4). The description is deliberately
+ * NOT searched: skill descriptions are prose, and words in them cause hits the
+ * user never meant (user decision 2026-12-05).
+ */
+export function matchesSearchKeywords(
+  item: Pick<PlusMenuItem, "label" | "searchPath">,
+  keywords: readonly string[],
+): boolean {
+  if (keywords.length === 0) return true;
+  const label = item.label.toLowerCase();
+  const path = (item.searchPath ?? "").toLowerCase();
+  return keywords.every((kw) => label.includes(kw) || path.includes(kw));
+}
+
+/**
+ * The path form a skill shows — and searches by (FR-5):
+ *
+ * - project scope → project-relative (the server's `displayPath` already is
+ *   that form; it is recomputed here when the server omitted it or did not
+ *   know the base);
+ * - user scope → the ~-shortened form when the server sent one, else the full
+ *   path (the front end cannot shorten without the home it never sees);
+ * - anything else → the full path, honestly.
+ *
+ * The rule is one function so the card and the search can never drift apart.
+ */
+export function skillPathDisplay(
+  skill: Pick<SkillInfo, "path" | "scope" | "displayPath">,
+  projectBasePath?: string,
+): string {
+  const full = (skill.path ?? "").replace(/\\/g, "/");
+  const display = skill.displayPath?.trim();
+  if (skill.scope === "project") {
+    if (display && projectBasePath) return display;
+    const base = (projectBasePath ?? "").replace(/\\/g, "/").replace(/\/+$/u, "").toLowerCase();
+    if (base && full.toLowerCase().startsWith(base + "/")) {
+      return full.slice(base.length + 1);
+    }
+    return full;
+  }
+  if (skill.scope === "user") {
+    return display || full;
+  }
+  return full;
+}
+
+/**
+ * The hover card for one skill (FR-7): the name, the path under the user
+ * rule, where it comes from, and what it does — the card carries the
+ * description too, since the row only shows the truncated budget of it.
+ */
+export function skillHoverInfo(
+  skill: SkillInfo,
+  projectBasePath?: string,
+): PlusHoverInfo {
+  return {
+    kind: "skill",
+    title: skill.name,
+    path: skillPathDisplay(skill, projectBasePath),
+    source: skill.source,
+    scope: skill.scope,
+    description: skill.description?.trim() || undefined,
+  };
+}
+
+/**
+ * The hover card for one command (FR-7). Commands have no path field — pi's
+ * `CommandInfo` carries name/description/source only — so the source takes the
+ * path's row (user decision 2026-12-05). Built-ins arrive without a source
+ * of their own; the caller hands over "builtin".
+ */
+export function commandHoverInfo(
+  cmd: Pick<CommandInfo, "name" | "description" | "source">,
+  sourceOverride?: string,
+): PlusHoverInfo {
+  return {
+    kind: "command",
+    title: cmd.name,
+    source: sourceOverride ?? cmd.source,
+    description: cmd.description?.trim() || undefined,
+  };
+}
+
+/**
+ * Cuts a description down to the budget. The cut prefers a word boundary and
+ * never splits a surrogate pair — a lone surrogate renders as a replacement
+ * glyph, which looks like a broken string in the menu.
+ */
+export function truncateDescription(
+  text: string,
+  budget: number = PLUS_MENU_DESCRIPTION_BUDGET,
+): string {
+  const ellipsis = "…";
+  if (text.length <= budget) return text;
+  if (budget <= ellipsis.length) return ellipsis.slice(0, Math.max(0, budget));
+
+  const room = budget - ellipsis.length;
+  let cut = text.slice(0, room);
+  // A description cut mid-word reads like a bug, so back off to the last
+  // space — but only when one is close enough to the budget to be worth it.
+  const lastSpace = cut.lastIndexOf(" ");
+  if (lastSpace >= 0 && lastSpace >= room - WORD_BOUNDARY_WINDOW) {
+    cut = cut.slice(0, lastSpace);
+  }
+  cut = cut.replace(/\s+$/, "");
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  return cut + ellipsis;
+}
+
+/** How far from the budget a word boundary may sit and still be preferred. */
+const WORD_BOUNDARY_WINDOW = 24;
+
+/** How many characters a description may use (FR-13). */
 export const PLUS_MENU_DESCRIPTION_BUDGET = 80;
 
 /** i18n key of the "this file cannot be attached as an image" notice (FR-4). */
@@ -85,97 +287,45 @@ export const PLUS_MENU_IMAGE_EXTENSIONS: readonly string[] = [
   ".svg",
 ];
 
-/** A label plus its one-line purpose description. */
-export interface PlusMenuLabel {
-  /** Primary label. */
-  label: string;
-  /** Purpose description. */
-  description: string;
+/** The slice of a browser `File` the image judgement needs. */
+export interface PlusMenuFileLike {
+  type?: string;
+  name?: string;
+}
+
+/** The outcome of the image judgement. */
+export interface PlusMenuFileJudgement {
+  isImage: boolean;
+  reasonKey?: string;
 }
 
 /**
- * All localized copy the assembly needs. Labels of user-owned entries (skill
- * names, command names, their descriptions) are taken verbatim from the data;
- * these texts only cover the static actions and the fallbacks.
+ * Decides whether a file may be attached as an image. pi's protocol carries
+ * image blocks only, so anything else has to be refused with a visible reason
+ * instead of being dropped silently (FR-4).
  */
-export interface PlusMenuText {
-  /** Copy for the "add" group — its accessible name. */
-  add: PlusMenuLabel;
-  /** Copy for the static "add file or image" action. */
-  attach: PlusMenuLabel;
-  /** Copy for the static "reference project file" action. */
-  fileRef: PlusMenuLabel;
-  /** Generic copy for skill entries — a skill's own name and description win. */
-  skill: PlusMenuLabel;
-  /** Generic copy for pi command entries. */
-  command: PlusMenuLabel;
-  /** Localized descriptions of pi's built-in slash commands, keyed by descKey. */
-  builtin: Readonly<Record<SlashBuiltinDescKey, string>>;
-}
-
-/** The data the menu is assembled from — a snapshot, never a live store. */
-export interface PlusMenuSource {
-  /** Skills as returned by `manage.skillsList`. */
-  skills?: readonly SkillInfo[];
-  /** Commands as returned by pi's `get_commands`. */
-  commands?: readonly CommandInfo[];
-}
-
-/**
- * Assembles the menu: one section of actions, one of skills (only when there
- * are any), one of commands.
- *
- * The command section always holds the built-in slash commands, so it is
- * never empty; the skill section disappears entirely when no skill qualifies
- * — an empty group reads as a broken menu (FR-11).
- */
-export function buildPlusMenuSections(
-  source: PlusMenuSource,
-  text: PlusMenuText,
-): PlusMenuSection[] {
-  const sections: PlusMenuSection[] = [
-    {
-      titleKey: PLUS_MENU_SECTION_ADD,
-      // No description of its own: the group holds two actions and each of
-      // them carries its own line. A group line that repeats one of its
-      // entries reads like a mistake (and the entries are the same words).
-      description: text.add.description,
-      // The group's own name, not one of its children's: the group holds the
-      // file/image entry AND the file reference, so naming it after either
-      // of them would announce the group as one of its own entries.
-      ariaLabel: text.add.label,
-      items: [attachItem(text), fileRefItem(text)],
-    },
-  ];
-
-  const skills = buildSkillItems(source.skills ?? [], text);
-  if (skills.length > 0) {
-    sections.push({
-      titleKey: PLUS_MENU_SECTION_SKILL,
-      description: text.skill.description,
-      ariaLabel: text.skill.label,
-      items: skills,
-    });
+export function judgeImageFile(file: PlusMenuFileLike): PlusMenuFileJudgement {
+  const mime = (file.type ?? "").trim().toLowerCase();
+  if (mime.startsWith("image/")) return { isImage: true };
+  if (mime === "" && PLUS_MENU_IMAGE_EXTENSIONS.includes(extensionOf(file.name ?? ""))) {
+    return { isImage: true };
   }
-
-  sections.push({
-    titleKey: PLUS_MENU_SECTION_COMMAND,
-    description: text.command.description,
-    ariaLabel: text.command.label,
-    items: [...buildBuiltinCommandItems(text), ...buildCommandItems(source.commands ?? [], text)],
-  });
-
-  return sections;
+  return { isImage: false, reasonKey: PLUS_MENU_UNSUPPORTED_TYPE_KEY };
 }
 
+/** The lowercase extension of a name, including the dot ("" when there is none). */
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot < 0) return "";
+  return name.slice(dot).toLowerCase();
+}
 
-/**
- * The static "add file or image" entry.
- *
- * One entry for both kinds, the way MiniMax Code does it: the user picks
- * whatever they have, and the file decides what happens to it — an image
- * becomes an attachment, anything else becomes a file reference.
- */
+/** DOM id of the nth entry of a plus-menu list (top level or submenu). */
+export function plusMenuItemDomId(index: number, prefix: string = "plus-menu"): string {
+  return `${prefix}-item-${index}`;
+}
+
+/** The static "add file or image" entry. */
 function attachItem(text: PlusMenuText): PlusMenuItem {
   return {
     kind: "attach",
@@ -214,32 +364,36 @@ function fileRefItem(text: PlusMenuText): PlusMenuItem {
   };
 }
 
-/**
- * One entry per usable skill. A skill that pi disabled or that duplicates an
- * earlier one is dropped — pi keeps the first of the two, so listing both
- * would offer the user an entry that does nothing.
- */
-function buildSkillItems(skills: readonly SkillInfo[], text: PlusMenuText): PlusMenuItem[] {
-  return skills
-    .filter((s) => s.enabled !== false && s.duplicate !== true)
-    .map((s) => ({
-      kind: "skill" as const,
-      id: s.name,
-      label: s.name || text.skill.label,
-      description: truncateDescription(s.description?.trim() || text.skill.description),
-      icon: "sparkles" as const,
-      keywords: buildKeywords(s.name, s.description, text.skill.label),
-    }));
+/** The top-level entry that opens the skill submenu. */
+function skillSubmenuItem(text: PlusMenuText): PlusMenuItem {
+  return {
+    kind: "skill-submenu",
+    id: "skills",
+    label: text.skill.label,
+    description: truncateDescription(text.skill.description),
+    icon: "sparkles",
+    keywords: buildKeywords("skill", "skills", text.skill.label, text.skill.description),
+  };
+}
+
+/** The top-level entry that opens the command submenu. */
+function commandSubmenuItem(text: PlusMenuText): PlusMenuItem {
+  return {
+    kind: "command-submenu",
+    id: "commands",
+    label: text.command.label,
+    description: truncateDescription(text.command.description),
+    icon: "terminal",
+    keywords: buildKeywords("command", "commands", text.command.label, text.command.description),
+  };
 }
 
 /**
  * pi's built-in slash commands. They execute on plugin surfaces instead of
- * being sent as text, so they lead the command section.
+ * being sent as text, so they lead the command submenu.
  */
 function buildBuiltinCommandItems(text: PlusMenuText): PlusMenuItem[] {
   return BUILTIN_COMMANDS.map((c) => {
-    // The fallback is deliberate: an untyped caller may hand over a
-    // partial map, and a missing description must not blank the entry.
     const description = text.builtin[c.descKey] ?? text.command.description;
     return {
       kind: "command" as const,
@@ -248,137 +402,27 @@ function buildBuiltinCommandItems(text: PlusMenuText): PlusMenuItem[] {
       description: truncateDescription(description),
       icon: "terminal" as const,
       keywords: buildKeywords(c.name, description, text.command.label),
+      // The card shows "builtin" as the source in place of a path (Q4).
+      searchPath: "builtin",
     };
   });
 }
 
 /**
- * pi's own commands. Skill-sourced entries are filtered out: pi's
- * `get_commands` also reports every skill as `skill:<name>`, and listing it
- * here would show the same skill twice with the very same inserted text
- * (FR-6).
+ * pi's own commands, minus the skill-sourced ones (see buildAllCommandItems).
  */
 function buildCommandItems(commands: readonly CommandInfo[], text: PlusMenuText): PlusMenuItem[] {
   return commands
     .filter((c) => c.source !== "skill")
-    .map((c) => {
-      const description = c.description?.trim() || text.command.description;
-      return {
-        kind: "command" as const,
-        id: c.name,
-        label: c.name,
-        description: truncateDescription(description),
-        icon: "terminal" as const,
-        keywords: buildKeywords(c.name, description, text.command.label),
-      };
-    });
-}
-
-/**
- * Flattens the sections into one list, in the order the menu shows them.
- *
- * The composer drives the highlight and `aria-activedescendant` over this
- * list, so the order has to be the order the entries are rendered in.
- */
-export function flattenPlusMenuItems(
-  sections: readonly PlusMenuSection[],
-): PlusMenuItem[] {
-  return sections.flatMap((section) => section.items);
-}
-
-/**
- * DOM id of the nth entry of the flattened list.
- *
- * The id lives here because two places need it and they must not drift: the
- * renderer puts it on the row, the composer puts it into
- * `aria-activedescendant`.
- */
-export function plusMenuItemDomId(index: number): string {
-  return `plus-menu-item-${index}`;
-}
-
-/**
- * Cuts a description down to the budget. The cut prefers a word boundary and
- * never splits a surrogate pair — a lone surrogate renders as a replacement
- * glyph, which looks like a broken string in the menu.
- */
-export function truncateDescription(
-  text: string,
-  budget: number = PLUS_MENU_DESCRIPTION_BUDGET,
-): string {
-  const ellipsis = "…";
-  if (text.length <= budget) return text;
-  if (budget <= ellipsis.length) return ellipsis.slice(0, Math.max(0, budget));
-
-  const room = budget - ellipsis.length;
-  let cut = text.slice(0, room);
-  // A description cut mid-word reads like a bug, so back off to the last
-  // space — but only when one is close enough to the budget to be worth it.
-  const lastSpace = cut.lastIndexOf(" ");
-  if (lastSpace >= 0 && lastSpace >= room - WORD_BOUNDARY_WINDOW) {
-    cut = cut.slice(0, lastSpace);
-  }
-  cut = cut.replace(/\s+$/, "");
-  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
-  return cut + ellipsis;
-}
-
-/** How far from the budget a word boundary may sit and still be preferred. */
-const WORD_BOUNDARY_WINDOW = 24;
-
-/** The slice of a browser `File` the image judgement needs. */
-export interface PlusMenuFileLike {
-  /** MIME type — empty when the browser could not tell. */
-  type?: string;
-  /** File name; its extension is the fallback when the MIME type is empty. */
-  name?: string;
-}
-
-/** The outcome of the image judgement. */
-export interface PlusMenuFileJudgement {
-  /** True when the file may be attached as an image. */
-  isImage: boolean;
-  /** i18n key of the human-facing reason — only set when it is not an image. */
-  reasonKey?: string;
-}
-
-/**
- * Decides whether a file may be attached as an image. pi's protocol carries
- * image blocks only, so anything else has to be refused with a visible reason
- * instead of being dropped silently (FR-4).
- *
- * The MIME type the browser reports wins; when it is empty the extension
- * decides.
- */
-export function judgeImageFile(file: PlusMenuFileLike): PlusMenuFileJudgement {
-  const mime = (file.type ?? "").trim().toLowerCase();
-  if (mime.startsWith("image/")) return { isImage: true };
-  if (mime === "" && PLUS_MENU_IMAGE_EXTENSIONS.includes(extensionOf(file.name ?? ""))) {
-    return { isImage: true };
-  }
-  return { isImage: false, reasonKey: PLUS_MENU_UNSUPPORTED_TYPE_KEY };
-}
-
-/** The lowercase extension of a name, including the dot ("" when there is none). */
-function extensionOf(name: string): string {
-  const dot = name.lastIndexOf(".");
-  if (dot < 0) return "";
-  return name.slice(dot).toLowerCase();
-}
-
-/**
- * Matches a menu entry against a query. An empty query matches everything —
- * that is the state of a menu that has not been searched yet.
- */
-export function matchesPlusMenuQuery(
-  item: Pick<PlusMenuItem, "label" | "keywords">,
-  query: string,
-): boolean {
-  const needle = query.trim().toLowerCase();
-  if (needle === "") return true;
-  return (
-    item.label.toLowerCase().includes(needle) || item.keywords.toLowerCase().includes(needle)
-  );
+    .map((c) => ({
+      kind: "command" as const,
+      id: c.name,
+      label: c.name,
+      description: truncateDescription(c.description?.trim() || text.command.description),
+      icon: "terminal" as const,
+      keywords: buildKeywords(c.name, c.description, text.command.label),
+      searchPath: c.source,
+    }));
 }
 
 /** Joins the searchable parts of an entry into one lowercase keyword string. */

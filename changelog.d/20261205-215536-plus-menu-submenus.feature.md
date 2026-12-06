@@ -1,0 +1,2 @@
+加号菜单改为两层：技能与命令各成子菜单（带搜索框，空格拆分关键字、AND 匹配名称与路径），悬浮条目显示全名称、路径（项目级相对路径 / 用户级 ~ 短路径 / 否则全路径）与来源信息
+The plus menu becomes two-layer: skills and commands each get their own submenu with a search field (space-separated AND keywords over name and path), and hovering an entry shows its full name, path (project-relative / user-shortened / full) and source

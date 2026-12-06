@@ -1,26 +1,18 @@
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { useT } from "../i18n/useT";
-import { tip } from "./Tooltip";
 import Icon from "./Icon";
-import MenuNotice, { type MenuNoticeCopy } from "./MenuNotice";
-import {
-  flattenPlusMenuItems,
-  plusMenuItemDomId,
-  type PlusMenuItem,
-  type PlusMenuSection,
-} from "../lib/plusMenu";
+import { plusMenuItemDomId, type PlusMenuItem } from "../lib/plusMenu";
 
 /**
- * The composer's "+" menu.
+ * The composer plus menu — the top level only.
  *
- * One popover collects the four things a user can add to a message — an image,
- * a project file, a skill, a command — so they no longer have to be
- * remembered as typing prefixes (@, /, /skill:).
+ * Four entries: the two direct actions (add a file or image, reference a
+ * project file) and the two submenu triggers (skills, commands). The two
+ * lists live behind the triggers in their own popovers (PlusSubmenu), so
+ * this layer stays short enough to read at a glance.
  *
- * The component owns no keyboard handling and no open state: the composer owns
- * both (FR-8 / FR-10). The keyboard lives in the textarea's keydown handler,
- * because a document-level listener would also see the Enter that runs a menu
- * item and would send the message on top of it.
+ * The component owns no keyboard handling and no open state: the composer
+ * owns both (FR-8 / FR-10).
  */
 
 /**
@@ -32,62 +24,39 @@ import {
  */
 const MENU_MAX_HEIGHT_SHARE = 0.62;
 
-/** The three states a section can be in besides "has entries". */
-export interface PlusMenuNotice {
-  state: "loading" | "failed" | "empty";
-  /** The failure reason — shown, never swallowed. */
-  error?: string;
-  onRetry?: () => void;
-}
-
 export interface PlusMenuProps {
   /** Whether the menu is open — the composer owns the single source of truth. */
   open: boolean;
   onOpenChange(open: boolean): void;
-  /** The sections to render, in order. */
-  sections: PlusMenuSection[];
-  /** The three-state notice per section, keyed by the section's titleKey. */
-  notices?: Partial<Record<string, PlusMenuNotice>>;
-  /** Index of the highlighted item in the flattened item list. */
+  /** The four top-level entries, in order. */
+  items: PlusMenuItem[];
+  /** Index of the highlighted item. */
   highlight: number;
   onHighlightChange(index: number): void;
   onSelect(item: PlusMenuItem): void;
-  /** The notice copy — the component knows no dictionary of its own. */
-  noticeCopy: MenuNoticeCopy;
+  /** The user asked for the skill / command submenu. */
+  onOpenSubmenu(kind: "skill" | "command"): void;
+  /** The open submenu — rendered INSIDE the root so a click outside the
+   *  whole plus menu closes it in ONE place (FR-2). */
+  children?: ReactNode;
 }
 
 export default function PlusMenu({
   open,
   onOpenChange,
-  sections,
-  notices,
+  items,
   highlight,
   onHighlightChange,
   onSelect,
-  noticeCopy,
+  onOpenSubmenu,
+  children,
 }: PlusMenuProps) {
   const { t } = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // The flattened list is what the keyboard walks: ArrowDown has to cross a
-  // section border, so the highlight is an index into every item.
-  const items = flattenPlusMenuItems(sections);
-  // The index of each item in that flat list — the item object itself is not a
-  // safe key here, because two sections may carry the same id.
-  const indexOf = new Map<PlusMenuItem, number>();
-  items.forEach((item, i) => indexOf.set(item, i));
-
-  // The notices whose section is not on screen: a list that is still loading
-  // has no entries, so its section has no heading either — its line goes to
-  // the bottom of the menu instead (FR-13a).
-  const orphanNotices = Object.entries(notices ?? {}).filter(
-    (entry): entry is [string, PlusMenuNotice] =>
-      !sections.some((section) => section.titleKey === entry[0]),
-  );
-
   // A click outside closes the menu. The trigger sits inside the root, so
-  // clicking it does not close it here — the button's own click toggles.
+  // clicking it does not close it here — the button click toggles.
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => {
@@ -101,9 +70,8 @@ export default function PlusMenu({
    * Places the menu inside the tool window.
    *
    * The menu is measured against the window, never against a guessed width:
-   * the tool window clips whatever hangs outside it, so a menu painted past
-   * the edge is a menu nobody can use (docs/UI_ISSUES.md). The anchor is the
-   * top edge of the composer box — anchoring to the trigger button would park
+   * the tool window clips whatever hangs outside it. The anchor is the top
+   * edge of the composer box — anchoring to the trigger button would park
    * the menu on top of the textarea.
    */
   useLayoutEffect(() => {
@@ -116,8 +84,6 @@ export default function PlusMenu({
       const host = document.querySelector(".app");
       const bounds = (host ?? document.documentElement).getBoundingClientRect();
       const margin = 8;
-      // No lower bound: a floor of 160px would overflow a window narrower
-      // than 176px, which is exactly the case that used to break.
       const width = Math.max(0, Math.min(300, bounds.width - margin * 2));
       const minLeft = bounds.left + margin - anchor.left;
       const maxLeft = bounds.right - margin - width - anchor.left;
@@ -130,26 +96,15 @@ export default function PlusMenu({
       const topEdge = Math.min(innerTop, anchor.top) - 6;
       menu.style.bottom = String(Math.round(anchor.bottom - topEdge)) + "px";
       const headroom = topEdge - bounds.top - margin;
-      // The list can be long (a real pi install brings dozens of extension
-      // commands), and a panel that fills the whole window reads as "the tool
-      // window turned into a menu". It may take at most this share of the
-      // height; the rest of the list is reached by scrolling inside it.
       const cap = Math.round(window.innerHeight * MENU_MAX_HEIGHT_SHARE);
-      menu.style.maxHeight =
-        String(Math.max(0, Math.min(Math.round(headroom), cap))) + "px";
+      menu.style.maxHeight = String(Math.max(0, Math.min(Math.round(headroom), cap))) + "px";
     };
     place();
     window.addEventListener("resize", place);
-    // The composer box is the anchor, and it MOVES: the textarea autosizes
-    // while the user types, which lifts the box's top edge and used to leave
-    // the menu lying on top of the textarea (FR-9).
     const composer = document.querySelector(".composer-inner") ?? document.querySelector(".composer-box");
     const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
     if (composer) ro?.observe(composer);
     if (rootRef.current) ro?.observe(rootRef.current);
-    // A box can also move without resizing (the transcript above it grows),
-    // and a ResizeObserver stays silent then. The anchor's position is
-    // therefore watched frame by frame — but only while it actually moves.
     let frame = 0;
     let lastTop = Number.NaN;
     const track = () => {
@@ -169,7 +124,7 @@ export default function PlusMenu({
       cancelAnimationFrame(frame);
       ro?.disconnect();
     };
-  }, [open, sections]);
+  }, [open, items]);
 
   return (
     <div className="plus-menu-root" ref={rootRef}>
@@ -181,10 +136,6 @@ export default function PlusMenu({
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-controls={open ? "plus-menu" : undefined}
-        {...tip(t("plus.button.aria"))}
-        // mousedown prevents the default focus move, so the textarea keeps the
-        // caret while the menu opens; the toggle stays on click, where the
-        // keyboard reaches it too.
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => onOpenChange(!open)}
       >
@@ -199,88 +150,44 @@ export default function PlusMenu({
           aria-label={t("plus.button.aria")}
           ref={menuRef}
         >
-          {sections.map((section) => {
-            const notice = notices?.[section.titleKey];
-            // A loading section shows the notice alone: a heading with
-            // nothing under it reads like a broken group (FR-13a).
-            const loading = notice?.state === "loading";
+          {items.map((item, index) => {
+            const submenu = item.kind === "skill-submenu" || item.kind === "command-submenu";
             return (
               <div
-                className="plus-menu-section"
-                key={section.titleKey}
-                role="group"
-                aria-label={section.ariaLabel}
-                data-section={section.titleKey}
+                key={item.kind + "-" + item.id}
+                id={plusMenuItemDomId(index)}
+                className="plus-menu-item"
+                role="option"
+                data-testid="plus-menu-item"
+                data-kind={item.kind}
+                data-id={item.id}
+                data-highlighted={index === highlight ? "true" : undefined}
+                data-submenu={submenu ? item.kind : undefined}
+                aria-selected={index === highlight}
+                onMouseDown={(e) => {
+                  // mousedown, not click: the textarea must not lose
+                  // focus before the entry runs.
+                  e.preventDefault();
+                  if (submenu) {
+                    onOpenSubmenu(item.kind === "skill-submenu" ? "skill" : "command");
+                  } else {
+                    onSelect(item);
+                  }
+                }}
+                onMouseEnter={() => onHighlightChange(index)}
               >
-                {loading ? null : (
-                  <div
-                    className="plus-menu-section-title"
-                    data-testid="plus-menu-section-title"
-                    data-section={section.titleKey}
-                  >
-                    {t(section.titleKey)}
-                  </div>
-                )}
-                {loading || !section.description ? null : (
-                  <div className="plus-menu-section-desc">{section.description}</div>
-                )}
-                {notice ? (
-                  <MenuNotice
-                    state={notice.state}
-                    testId={"plus-menu-" + section.titleKey}
-                    copy={noticeCopy}
-                    error={notice.error}
-                    onRetry={() => notice.onRetry?.()}
-                  />
-                ) : (
-                  section.items.map((item) => {
-                    const index = indexOf.get(item) ?? 0;
-                    return (
-                      <div
-                        key={item.kind + "-" + item.id}
-                        id={plusMenuItemDomId(index)}
-                        className="plus-menu-item"
-                        role="option"
-                        data-testid="plus-menu-item"
-                        data-kind={item.kind}
-                        data-id={item.id}
-                        data-highlighted={index === highlight ? "true" : undefined}
-                        aria-selected={index === highlight}
-                        onMouseDown={(e) => {
-                          // mousedown, not click: the textarea must not lose
-                          // focus before the item runs.
-                          e.preventDefault();
-                          onSelect(item);
-                        }}
-                        onMouseEnter={() => onHighlightChange(index)}
-                      >
-                        <Icon name={item.icon} className="plus-menu-item-icon" />
-                        <span className="plus-menu-item-label">{item.label}</span>
-                        <span className="plus-menu-item-desc">{item.description}</span>
-                      </div>
-                    );
-                  })
-                )}
+                <Icon name={item.icon} className="plus-menu-item-icon" />
+                <span className="plus-menu-item-label">{item.label}</span>
+                <span className="plus-menu-item-desc">{item.description}</span>
               </div>
             );
           })}
-          {/*
-           * A notice for a section that is not on screen — the skill list is
-           * still loading, so the section has no entries yet and no heading
-           * either. Its line belongs at the bottom of the menu (FR-13a).
-           */}
-          {orphanNotices.map(([key, notice]) => (
-            <MenuNotice
-              key={key}
-              state={notice.state}
-              testId={"plus-menu-" + key}
-              copy={noticeCopy}
-              error={notice.error}
-              onRetry={() => notice.onRetry?.()}
-            />
-          ))}
         </div>
       ) : null}
+      {/* The open submenu lives here: a click outside the root closes the
+          whole plus menu in one place, and a click inside the submenu is
+          a click inside the root (FR-2). */}
+      {children}
     </div>
   );
 }

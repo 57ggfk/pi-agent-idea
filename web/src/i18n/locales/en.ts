@@ -167,6 +167,12 @@ export const en = {
   "plus.item.skill.desc": "Invoke an enabled skill and pass its instructions to the agent",
   "plus.item.command.label": "Run command",
   "plus.item.command.desc": "Run a pi built-in or extension command",
+  "plus.search.placeholder": "Type keywords, separated by spaces",
+  "plus.search.noMatch": "No matching entries",
+  "plus.state.noSkills": "No skills available yet",
+  "plusHover.path": "Path",
+  "plusHover.source": "Source",
+  "plusHover.scope": "Scope",
 
   // -- send button & queue modes ---------------------------------------------
   "send.label": "Send",
