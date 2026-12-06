@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PromptsList, PromptsReloadBar } from "./PromptsPanel";
+import { PromptNameHint, PromptsList, PromptsReloadBar } from "./PromptsPanel";
 import { i18n, initI18n } from "../../i18n";
 
 /**
@@ -134,5 +134,30 @@ describe("PromptsReloadBar", () => {
     );
     expect(html).toContain('data-testid="prompts-reload-btn"');
     expect(html).toContain("disabled");
+  });
+});
+
+describe("PromptNameHint", () => {
+  it("explains an illegal name instead of silently disabling the button", () => {
+    const html = renderToStaticMarkup(<PromptNameHint error="illegal" t={t} />);
+    expect(html).toContain('data-testid="prompts-name-error"');
+    expect(html).toContain("lowercase letters, digits and hyphens");
+  });
+
+  it("explains an empty name", () => {
+    const html = renderToStaticMarkup(<PromptNameHint error="empty" t={t} />);
+    expect(html).toContain('data-testid="prompts-name-error"');
+    expect(html).toContain("Give the command a name");
+  });
+
+  it("explains a name that is too long", () => {
+    const html = renderToStaticMarkup(<PromptNameHint error="tooLong" t={t} />);
+    expect(html).toContain('data-testid="prompts-name-error"');
+    expect(html).toContain("64 characters");
+  });
+
+  it("renders nothing when the name is fine", () => {
+    const html = renderToStaticMarkup(<PromptNameHint error={null} t={t} />);
+    expect(html).toBe("");
   });
 });

@@ -237,9 +237,9 @@ mock e2e 覆盖不到的前端缺陷——**同一个根因**：`classifyLink` �
   `npx playwright test link-context-menu ui-hardening tool-card-fold` **20 全绿**；
   `./gradlew test` 全绿。`ui-hardening` 的「真 button」断言按新形态改写
   （`<a href>` 同样可 Tab 聚焦 + Enter 触发，键盘可达性未退化）。
-- [ ] **T15g** 真机验收（**未做**）：菜单外观、置灰项、真实动作（选中文件 / 开目录 /
-  复制）只能在 PyCharm 真机确认——原生菜单不在 DOM 里，CDP 看不到。
-  需装新包后人工确认。
+- [x] **T15g** 真机验收（**已做，2026-12-06 用户手动确认通过**）：菜单外观、置灰项、
+  真实动作（选中文件 / 开目录 / 复制）在真 IDE 里人工点过一遍，全部正常。
+  （原生菜单不在 DOM 里，CDP 看不到，只能真机确认——2026-12-06 由用户手动完成。）
 - [x] **T15i** 复核改造引入的三处回归（改成 `<a href>` 之后的连带影响），按 TDD 修：
   1. **`pi-path:` 在 popup 通道未被拦截**（真实缺陷）：`onBeforePopup` 只判了
      localhost，中键 / Ctrl+点击会把 `pi-path:…` 交给 `BrowserUtil.browse` →

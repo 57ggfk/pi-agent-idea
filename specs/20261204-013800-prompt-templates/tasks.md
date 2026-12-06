@@ -51,6 +51,23 @@
 
 ## T8 门禁与收尾
 
+
+## T9 命令名校验的可见反馈（2026-12-06 发布前体检发现）
+
+体检发现：`PromptsPanel.tsx` 算出了 `draftNameError` 却**从未渲染**它，
+「创建」按钮只是变灰，用户不知道是名字非法、过长还是没起名。
+
+- [x] **T9a** 新增 `PromptNameHint` 组件，在名字字段下方渲染原因；
+  输入框同步带 `aria-invalid` / `aria-describedby`（指向提示的 `id`）。
+- [x] **T9b** 文案三键（en + zh 各一）：`prompts.nameError.empty` / `.tooLong` /
+  `.illegal`；用字面量映射表 `NAME_ERROR_KEYS` 保证 key 受类型检查。
+- [x] **T9c** 顺带修掉相邻的静默失败：原来名字为空时被算成「无错误」，按钮灰掉
+  却不给理由；现在正文有内容而名字为空时提示「还没给命令起名字」。
+- [x] **T9d** 样式 `.prompt-name-error`（`web/src/styles.css`）。
+- [x] **T9e** 门禁：单测 `PromptsPanel.test.tsx` +4 例（先红后绿）；
+  e2e `manage.spec.ts` +1 例；`npm run typecheck` exit 0；`npm test` 870 全绿；
+  `npx playwright test` 全绿。
+- [x] **T9f** 碎片 `changelog.d/20261206-180000-prompts-name-hint.fixed.md`（两行）。
 - [x] **T8** `cd web && npm run typecheck && npm test`；
   `gradlew test`（或至少 :test 跑 Kotlin 新测试）；相关 e2e；
   全绿后提交（conventional commits，引用 issue `(#N)`）
