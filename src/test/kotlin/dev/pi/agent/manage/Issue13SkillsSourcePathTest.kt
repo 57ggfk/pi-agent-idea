@@ -24,19 +24,33 @@ import kotlin.test.assertTrue
  */
 class Issue13SkillsSourcePathTest {
 
-    private val home = File("C:/Users/me")
+    // The four pure-string tests below build their home from a temp dir instead (platform neutral).
 
     private fun tempDir(): File =
         java.nio.file.Files.createTempDirectory("pi-13-test").toFile()
 
+    // These four used to hardcode "C:/Users/me" and rely on Windows File
+    // semantics (File("C:/Users/me").absolutePath == "C:/Users/me"). On Linux that
+    // File is relative and absolutized against the CWD, so the home prefix
+    // never matched and all four failed there. Built from a temp dir, the
+    // same behaviour is asserted on every platform; the backslash-input
+    // case keeps its Windows coverage because absolutePath is native there.
+    private val home = File("C:/Users/me")
+
+    private fun tempHome(): File =
+        java.nio.file.Files.createTempDirectory("pi-13-test").toFile()
+
     @Test
     fun `a path under the home is written in the short form`() {
-        assertEquals("~/.claude/skills", settingsPathFor("C:/Users/me/.claude/skills", home))
+        val home = tempHome()
+        val dir = File(home, ".claude/skills").absolutePath.replace('\\', '/')
+        assertEquals("~/.claude/skills", settingsPathFor(dir, home))
     }
 
     @Test
     fun `the short form keeps the separators pi expects`() {
-        assertEquals("~/.claude/skills", settingsPathFor("C:\\Users\\me\\.claude\\skills", home))
+        val home = tempHome()
+        assertEquals("~/.claude/skills", settingsPathFor(File(home, ".claude/skills").absolutePath, home))
     }
 
     @Test
@@ -55,7 +69,8 @@ class Issue13SkillsSourcePathTest {
 
     @Test
     fun `the home itself is written as a bare tilde`() {
-        assertEquals("~", settingsPathFor("C:/Users/me", home))
+        val home = tempHome()
+        assertEquals("~", settingsPathFor(home.absolutePath, home))
     }
 
     @Test
@@ -65,7 +80,8 @@ class Issue13SkillsSourcePathTest {
 
     @Test
     fun `the short form round-trips back to the absolute path`() {
-        val absolute = "C:/Users/me/.claude/skills"
+        val home = tempHome()
+        val absolute = File(home, ".claude/skills").absolutePath.replace('\\', '/')
         val short = settingsPathFor(absolute, home)
         assertTrue(short.startsWith("~/"))
         assertEquals(absolute, File(home, short.removePrefix("~/")).path.replace('\\', '/'))
