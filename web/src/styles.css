@@ -2833,6 +2833,25 @@ button {
   white-space: pre-wrap;
 }
 
+/* 20261207-234500 write/edit 头部与 bash 等高（用户口径「edit write 条要和 bash
+   一样紧凑」，实测差异来源 1）。头部里的「对比」按钮吃的是通用 .btn 的
+   height:28px —— 28 > 图标 20，头部内容被撑到 28px、头高 38px（bash 30px，
+   +8px）。收到与图标同高 20px、字号行高对齐 .tool-meta，头部内容高度就重新
+   由图标（两种卡共有）决定，写/编辑与 bash 都是 30px。 */
+.tool-card-head .tool-diff-btn {
+  height: 20px;
+  padding: 0 6px;
+  font-size: var(--fs-xs);
+  line-height: 1;
+}
+
+/* 折叠态的 .tool-diff 是个空壳（DiffLines 折叠时返回 null），只剩 border-top
+   那 1px —— 实测差异来源 2：edit 卡 41px 里有 1px 是它，且卡底会画出一条下面
+   没有内容的分隔线。展开（有子节点）时才画这条线，折叠态高度归零。 */
+.tool-diff:empty {
+  border-top: 0;
+}
+
 /* Composer - prototype style */
 .composer {
   flex: 0 0 auto;

@@ -159,3 +159,85 @@ test("compact head (merging tool-call-box-compact): count still flush right, pat
   // 3) 长路径照旧 ellipsis，计数不被挤走。
   expect(g!.argsEllipsing, "紧凑头部下长路径没有省略").toBe(true);
 });
+
+test("write/edit card heads are exactly as compact as the bash head", async ({ page }) => {
+  // 20261207-234500 用户口径「edit write 条要和 bash 一样紧凑」。
+  // 实测差异来源（1280 与 760 视口同值）：头部「对比」按钮吃通用 .btn 的
+  // height:28px → 头部内容 28px、头高 38px（bash 30px，+8px）；折叠态 .tool-diff
+  // 只剩 border-top 1px → 整卡 41px（bash 32px，+1px）。文件路径不换行（单行
+  // 17.59px）、±计数 16px 都不是来源。
+  // ?panel=1 一轮里 bash / write / edit 同框，直接互相对照。
+  await page.goto("/?panel=1");
+  await sendRound(page, "compact parity probe");
+
+  const bashCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "bash" }) }).first();
+  const editCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) }).first();
+  const writeCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "write" }) }).first();
+  await expect(bashCard).toBeVisible({ timeout: 30_000 });
+  await expect(editCard).toBeVisible({ timeout: 30_000 });
+  // write 在第二条 assistant 消息里，比默认那轮晚到。
+  await expect(writeCard).toBeVisible({ timeout: 30_000 });
+
+  const g = await page.evaluate(() => {
+    const pick = (name: string) =>
+      [...document.querySelectorAll(".tool-card")].find(
+        (c) => (c.querySelector(".tool-name")?.textContent ?? "").trim() === name,
+      );
+    const measure = (card: Element | undefined) => {
+      if (!card) return null;
+      const head = card.querySelector(".tool-card-head") as HTMLElement;
+      const meta = head.querySelector(".tool-meta") as HTMLElement;
+      const diff = card.querySelector(".tool-diff") as HTMLElement | null;
+      return {
+        headH: +head.getBoundingClientRect().height.toFixed(2),
+        cardH: +card.getBoundingClientRect().height.toFixed(2),
+        metaH: +meta.getBoundingClientRect().height.toFixed(2),
+        iconH: +((head.querySelector(".tool-icon") as HTMLElement)?.getBoundingClientRect().height ?? 0).toFixed(2),
+        diffH: diff ? +diff.getBoundingClientRect().height.toFixed(2) : null,
+        diffLines: card.querySelectorAll(".diff-line").length,
+        statIsMetaLast: meta.lastElementChild?.classList.contains("tool-diff-stat") ?? false,
+      };
+    };
+    return { bash: measure(pick("bash")), edit: measure(pick("edit")), write: measure(pick("write")) };
+  });
+
+  expect(g.bash, "找不到 bash 卡").not.toBeNull();
+  expect(g.edit, "找不到 edit 卡").not.toBeNull();
+  expect(g.write, "找不到 write 卡").not.toBeNull();
+
+  // FR-1 头部等高：write/edit 的头与 bash 同高（30px），容差 1px。
+  expect(Math.abs(g.edit!.headH - g.bash!.headH), "edit 头 " + g.edit!.headH + "px vs bash 头 " + g.bash!.headH + "px").toBeLessThanOrEqual(1);
+  expect(Math.abs(g.write!.headH - g.bash!.headH), "write 头 " + g.write!.headH + "px vs bash 头 " + g.bash!.headH + "px").toBeLessThanOrEqual(1);
+  // 头部内容不得超过图标高（图标是两种卡共有的定高元素）。
+  expect(g.edit!.metaH, "edit 的 meta 高于图标").toBeLessThanOrEqual(g.edit!.iconH + 0.5);
+  expect(g.write!.metaH, "write 的 meta 高于图标").toBeLessThanOrEqual(g.write!.iconH + 0.5);
+
+  // FR-2 整卡等高（折叠态）：edit 卡与 bash 卡同高 —— 锁住那条空 border-top 1px。
+  expect(Math.abs(g.edit!.cardH - g.bash!.cardH), "edit 整卡 " + g.edit!.cardH + "px vs bash 整卡 " + g.bash!.cardH + "px").toBeLessThanOrEqual(1);
+
+  // FR-3 write 卡整卡更高只允许来自**默认展开的 diff 正文**（既有设计：新文件的
+  // 内容就是要看的东西），扣掉正文后与 bash 卡等高。
+  expect(g.write!.diffLines, "write 卡没有默认展开的 diff 正文").toBeGreaterThan(0);
+  expect(Math.abs(g.write!.cardH - (g.write!.diffH ?? 0) - g.bash!.cardH), "write 卡扣除正文后仍与 bash 不等").toBeLessThanOrEqual(2);
+
+  // FR-4 ±计数仍是 meta 末位、贴头部最右（紧凑头部下不回归）。
+  const headGeom = await editHeadGeom(page);
+  expect(headGeom, "找不到 edit 卡").not.toBeNull();
+  expect(headGeom!.statIsMetaLast, "±计数不是 meta 的最后子元素").toBe(true);
+  expect(Math.abs(headGeom!.rightGap), "±计数未贴右内边距").toBeLessThanOrEqual(2);
+  expect(headGeom!.beyond, "有元素排在计数右侧").toBe(false);
+
+  // FR-5 点 ±计数不折叠：edit 折叠态保持折叠，write 展开态保持展开。
+  const editHead = editCard.locator(".tool-card-head");
+  await expect(editHead).toHaveAttribute("aria-expanded", "false");
+  await editCard.locator(".tool-diff-stat").click();
+  await expect(editHead).toHaveAttribute("aria-expanded", "false");
+
+  const writeHead = writeCard.locator(".tool-card-head");
+  await expect(writeHead).toHaveAttribute("aria-expanded", "true");
+  await writeCard.locator(".tool-diff-stat").click();
+  await expect(writeHead).toHaveAttribute("aria-expanded", "true");
+  // 两次点击都没把文件打开（度量区语义不变）。
+  expect(await page.evaluate(() => sessionStorage.getItem("pi-mock-open-file"))).toBeNull();
+});
+

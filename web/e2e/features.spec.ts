@@ -79,7 +79,10 @@ test("edit tool call renders a foldable diff preview", async ({ page }) => {
   await expect(editCard).toBeVisible({ timeout: 30_000 });
 
   const diff = editCard.locator(".tool-diff");
-  await expect(diff).toBeVisible();
+  // 20261207-234500 紧凑对齐：折叠态的 .tool-diff 是空壳，不再画那条 1px
+  // 分隔线（它让 edit 卡比 bash 高 1px），所以折叠态断言「wrapper 在」而不是
+  // 「可见」；展开态的可见性与内容在下方断言。
+  await expect(diff).toHaveCount(1);
   // B 档：±计数在**头部**（不是第二行的折叠条），头部就是折叠开关。
   const stat = editCard.locator(".tool-card-head .tool-diff-stat");
   await expect(stat).toContainText("+5");
