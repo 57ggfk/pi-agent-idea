@@ -118,6 +118,9 @@ export default function ToolCard({
     () => toolDiffFor(block.toolName, block.argsJson),
     [block.toolName, block.argsJson],
   );
+  // write / edit：头部位移改由 ±计数承担度量展示，时长（0.0s 近零信息量）
+  // 不再渲染；其它工具（bash 等）时长照旧。
+  const isWriteOrEdit = ["write", "edit"].includes(block.toolName.toLowerCase());
   const filePath = filePathOf(block.argsJson);
   const stateKey = diffKey(block.id, block.toolName, block.argsJson);
   const defaultExpanded = diff ? !defaultDiffFolded(block.toolName) : false;
@@ -149,7 +152,7 @@ export default function ToolCard({
       data-testid="tool-card"
       data-expandable={canExpand}
       onClick={(e) => {
-        // 只有**空白**区域是开关：按钮（路径 / 对比）、meta 里的时长、diff 正文
+        // 只有**空白**区域是开关：按钮（路径 / 对比）、meta 里的时长与 ±计数、diff 正文
         // 都不折叠 —— 那些地方要么有独立动作，要么是用来读和选中的。
         const target = e.target as HTMLElement;
         // 输出框与 diff 正文是**用来读和选中的**：点它们不折叠。输出框里
@@ -172,13 +175,6 @@ export default function ToolCard({
       >
         <span className="tool-icon">{toolIcon(block.toolName)}</span>
         <span className="tool-name">{block.toolName}</span>
-        {diff ? (
-          // ±计数紧贴工具名：它回答的是「这次调用改了什么」，属于名字那一侧。
-          <span className="tool-diff-stat">
-            <span className="diff-add">+{diff.added}</span>{" "}
-            <span className="diff-del">-{diff.removed}</span>
-          </span>
-        ) : null}
         {filePath ? (
           // A real <button>: a <span onClick> cannot be reached with the
           // keyboard, and the file path is the one thing in a tool card worth
@@ -221,8 +217,19 @@ export default function ToolCard({
           ) : null}
           {running ? <span className="spinner" /> : null}
           {isError ? <span className="tool-error-tag">{t("tool.error")}</span> : null}
-          {duration != null ? <span className="tool-duration">{(duration / 1000).toFixed(1)}s</span> : null}
-
+          {duration != null && !isWriteOrEdit ? (
+            <span className="tool-duration">{(duration / 1000).toFixed(1)}s</span>
+          ) : null}
+          {diff ? (
+            // ±计数移到最右侧（meta 末位）：meta 贴右 → 计数即右端可见元素，
+            // 与原时长同一锚点、同一间距（头部右内边距提供）。它在 tool-meta 内
+            // → 命中 onClick 折叠排除名单：点它不折叠、不开文件（度量区语义，
+            // 同原时长）。
+            <span className="tool-diff-stat">
+              <span className="diff-add">+{diff.added}</span>{" "}
+              <span className="diff-del">-{diff.removed}</span>
+            </span>
+          ) : null}
         </span>
       </div>
       {diff ? (

@@ -33,6 +33,7 @@ import {
   buildSkillItems,
   buildTopLevelEntries,
   commandHoverInfo,
+  hasPlusSubmenu,
   judgeImageFile,
   matchesSearchKeywords,
   plusMenuItemDomId,
@@ -2019,8 +2020,10 @@ export default function Composer() {
                 if (item) runPlusSubmenuItem(item);
                 return;
               }
-              if (e.key === "Escape") {
-                // Close the submenu first — the plus menu keeps its highlight.
+              if (e.key === "Escape" || e.key === "ArrowLeft") {
+                // Escape and ArrowLeft both leave the submenu — the plus
+                // menu keeps its highlight and the caret goes back to the
+                // input (closePlusSubmenu focuses it synchronously).
                 e.preventDefault();
                 closePlusSubmenu();
                 return;
@@ -2042,7 +2045,23 @@ export default function Composer() {
                 if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
                   e.preventDefault();
                   const item = items[Math.min(plusHighlight, items.length - 1)];
-                  if (item) runPlusItem(item);
+                  if (!item) return;
+                  // A submenu trigger opens its submenu instead of "running"
+                  // — runPlusItem has no branch for the trigger kinds and
+                  // used to swallow the Enter silently.
+                  if (hasPlusSubmenu(item.kind)) {
+                    openPlusSubmenu(item.kind === "skill-submenu" ? "skill" : "command");
+                    return;
+                  }
+                  runPlusItem(item);
+                  return;
+                }
+                if (e.key === "ArrowRight") {
+                  const item = items[Math.min(plusHighlight, items.length - 1)];
+                  if (item && hasPlusSubmenu(item.kind)) {
+                    e.preventDefault();
+                    openPlusSubmenu(item.kind === "skill-submenu" ? "skill" : "command");
+                  }
                   return;
                 }
               }

@@ -103,3 +103,53 @@ test("expanding a tool card pushes the content below down instead of jumping to 
     "展开时卡片自己往上跑了（列表跳底）",
   ).toBeLessThanOrEqual(1);
 });
+
+test("compact tool card geometry: real click still folds and output stays readable", async ({ page }) => {
+  await page.goto("/");
+  await sendRound(page, "compact probe");
+  const card = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "bash" }) }).first();
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  const head = card.locator(".tool-card-head");
+
+  // bash 无 diff，默认折叠：读真实渲染几何，不用 toBeVisible 敷衍。
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+  const folded = await card.evaluate((c: HTMLElement) => {
+    const h = c.querySelector(".tool-card-head") as HTMLElement;
+    const ic = c.querySelector(".tool-icon") as HTMLElement;
+    const hs = getComputedStyle(h);
+    const is = getComputedStyle(ic);
+    return {
+      height: c.getBoundingClientRect().height,
+      marginTop: getComputedStyle(c).marginTop,
+      padTop: hs.paddingTop,
+      padBottom: hs.paddingBottom,
+      gap: hs.gap,
+      iconW: is.width,
+      iconH: is.height,
+    };
+  });
+  expect(folded.height, "折叠态卡片应不高于 34px").toBeLessThanOrEqual(34);
+  expect(folded.marginTop).toBe("6px");
+  expect(folded.padTop).toBe("5px");
+  expect(folded.padBottom).toBe("5px");
+  expect(folded.gap).toBe("6px");
+  expect(folded.iconW).toBe("20px");
+  expect(folded.iconH).toBe("20px");
+
+  // 真点击展开：输出区出现且留白收窄。
+  await head.locator(".tool-name").click();
+  await expect(head).toHaveAttribute("aria-expanded", "true");
+  const out = card.locator(".tool-output");
+  await expect(out).toBeVisible();
+  const outGeo = await out.evaluate((o: HTMLElement) => {
+    const s = getComputedStyle(o);
+    return { padTop: s.paddingTop, padBottom: s.paddingBottom, maxH: s.maxHeight };
+  });
+  expect(outGeo.padTop).toBe("7px");
+  expect(outGeo.padBottom).toBe("7px");
+  expect(outGeo.maxH).toBe("200px");
+
+  // 行为不变：真点击输出框（含文字下方空白）仍不折叠。
+  await out.click();
+  await expect(head).toHaveAttribute("aria-expanded", "true");
+});
