@@ -76,3 +76,8 @@ test/e2e-project/*.html
 # out/ 是真机验收的探针产物（CDP 脚本、截图、results.json）：一次性证据，
 # 没有用例引用，不入库（与 test/e2e-project 产物同理）。
 out/
+
+# 根目录 webui/：vite 前端产物被误拷到仓库根的残留。正规构建只写 web/dist 与
+# build/webui-staging，插件运行时也只从 jar 内 classloader 读 webui/ 资源，不依赖它。
+# 根锚定，避免误伤 jar 内合法的相对 webui/ 概念。
+/webui/
