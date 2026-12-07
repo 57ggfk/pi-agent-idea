@@ -23,8 +23,14 @@
      queue column all read their width from here: when one of them kept its
      own width the panel grew three columns that disagreed about where the
      content starts and ends (real machine: the queue row was 400px wider
-     than the input box, overhanging 200px on each side). */
-  --content-max: 780px;
+     than the input box, overhanging 200px on each side).
+
+     Narrowing the chat's side whitespace means raising this shared ceiling
+     (specs/20261207-124340-chat-area-width): at the old 780px a 1280px tool
+     window left ~224px of margin on each side. 1040px keeps the column below
+     the readable-line-width ceiling on very wide panels while the four columns
+     still shrink with 100% on narrow panels, so nothing overflows. */
+  --content-max: 1040px;
   /* The shared inline inset of that column. */
   --col-gutter: 16px;
   /* The narrow-panel inset (the container query below swaps it in). */
@@ -716,7 +722,9 @@ button {
   font-size: 11px;
 }
 
-/* ±计数在头部（B 档）：紧贴工具名，不参与 flex 伸缩，路径先被省略。 */
+/* ±计数在头部（B 档）：位于 .tool-meta 末位、是头部最右端可见元素
+   （20261207-124311-edit-count-position 移位；原先紧贴工具名）。
+   不参与 flex 伸缩；其右边界 = 头部内容右边界 = 原时长的视觉间距（右内边距提供）。 */
 .tool-diff-stat {
   flex: 0 0 auto;
   color: var(--text-secondary);
@@ -740,7 +748,8 @@ button {
   max-width: 100%;
 }
 
-/* 路径不再撑满，「对比 / 时长」仍要贴右边。 */
+/* 路径不再撑满，「对比 / ±计数」仍要贴右边（write/edit 已不显示时长，
+   由 ±计数占据最右锚点）。 */
 .tool-card-head .tool-meta {
   margin-left: auto;
 }
@@ -2731,8 +2740,9 @@ button {
 }
 
 /* Tool card - prototype style */
+/* 20261207-124150 工具卡紧凑化：几何收敛在本节（713 起那套 diff 规则不参与）。 */
 .tool-card {
-  margin: 10px 0;
+  margin: 6px 0;
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--bg-subtle);
@@ -2748,9 +2758,9 @@ button {
 .tool-card-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   width: 100%;
-  padding: 7px 10px;
+  padding: 5px 10px;
   border: 0;
   background: transparent;
   color: var(--text);
@@ -2764,8 +2774,8 @@ button {
 }
 
 .tool-icon {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
   border-radius: var(--r-sm);
   display: grid;
   place-items: center;
@@ -2813,14 +2823,33 @@ button {
 
 .tool-output {
   margin: 0;
-  padding: 9px 12px;
+  padding: 7px 12px;
   border-top: 1px solid var(--border);
   overflow: auto;
-  max-height: 260px;
+  max-height: 200px;
   font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.6;
   white-space: pre-wrap;
+}
+
+/* 20261207-234500 write/edit 头部与 bash 等高（用户口径「edit write 条要和 bash
+   一样紧凑」，实测差异来源 1）。头部里的「对比」按钮吃的是通用 .btn 的
+   height:28px —— 28 > 图标 20，头部内容被撑到 28px、头高 38px（bash 30px，
+   +8px）。收到与图标同高 20px、字号行高对齐 .tool-meta，头部内容高度就重新
+   由图标（两种卡共有）决定，写/编辑与 bash 都是 30px。 */
+.tool-card-head .tool-diff-btn {
+  height: 20px;
+  padding: 0 6px;
+  font-size: var(--fs-xs);
+  line-height: 1;
+}
+
+/* 折叠态的 .tool-diff 是个空壳（DiffLines 折叠时返回 null），只剩 border-top
+   那 1px —— 实测差异来源 2：edit 卡 41px 里有 1px 是它，且卡底会画出一条下面
+   没有内容的分隔线。展开（有子节点）时才画这条线，折叠态高度归零。 */
+.tool-diff:empty {
+  border-top: 0;
 }
 
 /* Composer - prototype style */
@@ -6381,10 +6410,10 @@ button {
 /* An entry: icon, label, and the one-line purpose below it. */
 .plus-menu-item {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto 1fr auto;
   grid-template-areas:
-    "icon label"
-    "icon desc";
+    "icon label arrow"
+    "icon desc arrow";
   align-items: start;
   column-gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
@@ -6421,6 +6450,17 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The expand hint — a light chevron, secondary colour, row height untouched. */
+.plus-menu-item-arrow {
+  grid-area: arrow;
+  align-self: center;
+  color: var(--text-tertiary);
+}
+
+.plus-menu-item-arrow svg {
+  display: block;
+}
+
 /* A submenu of the "+" menu: the search field on top, the list below. Fixed
    position — written inline at open time, measured against the tool window
    (PlusSubmenu.tsx), exactly like its parent popover. */

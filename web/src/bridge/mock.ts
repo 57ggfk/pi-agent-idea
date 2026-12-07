@@ -369,6 +369,13 @@ export class MockBridge implements Bridge {
    * write / edit 成功时不渲染输出块，失败时输出是唯一的错误原因，必须留下：
    * 没有这个开关，「失败仍显示输出」这条断言在 e2e 里就永远绿不了。
    */
+  /**
+   * `?longPath=1` —— 把默认 edit 的目标路径换成「深目录 + 长文件名」，
+   * 验证头部少了时长之后路径仍走 ellipsis 省略、不把右侧 ±计数挤走
+   *（spec 20261207-124311-edit-count-position FR-5）。
+   */
+  private readonly longPathScenario =
+    typeof location !== "undefined" && new URLSearchParams(location.search).has("longPath");
   private readonly toolErrorScenario =
     typeof location !== "undefined" ? (query()?.get("toolError") ?? "") : "";
   /**
@@ -2880,7 +2887,9 @@ export class MockBridge implements Bridge {
     // 权威形状（pi dist/core/tools/edit.d.ts:5-11）：edit 是
     // `{path, edits:[{oldText,newText}]}`，不是 Claude 的 old_string/new_string。
     const editArgs = {
-      path: "src/main.tsx",
+      path: this.longPathScenario
+        ? "src/features/workspace/layouts/very-deep/nested/components/ExtremelyLongFileNameThatShouldEllipsize.tsx"
+        : "src/main.tsx",
       edits: [
         {
           oldText: 'createRoot(document.getElementById("root")!).render(\n  <App />\n);',

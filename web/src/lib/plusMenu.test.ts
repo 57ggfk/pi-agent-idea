@@ -16,6 +16,7 @@ import {
   PLUS_MENU_DESCRIPTION_BUDGET,
   PLUS_MENU_UNSUPPORTED_TYPE_KEY,
   buildAllCommandItems,
+  hasPlusSubmenu,
   buildSkillItems,
   buildTopLevelEntries,
   commandHoverInfo,
@@ -25,6 +26,7 @@ import {
   skillPathDisplay,
   splitSearchKeywords,
   truncateDescription,
+  type PlusMenuKind,
   type PlusMenuText,
 } from "./plusMenu";
 
@@ -380,5 +382,18 @@ describe("judgeImageFile", () => {
     const judgement = judgeImageFile({ type: "application/pdf", name: "a.pdf" });
     expect(judgement.isImage).toBe(false);
     expect(judgement.reasonKey).toBe(PLUS_MENU_UNSUPPORTED_TYPE_KEY);
+  });
+});
+
+describe("hasPlusSubmenu", () => {
+  it("marks the two submenu triggers", () => {
+    expect(hasPlusSubmenu("skill-submenu")).toBe(true);
+    expect(hasPlusSubmenu("command-submenu")).toBe(true);
+  });
+
+  it("leaves every other kind unmarked", () => {
+    for (const kind of ["attach", "file-ref", "skill", "command"] as PlusMenuKind[]) {
+      expect(hasPlusSubmenu(kind), kind).toBe(false);
+    }
   });
 });

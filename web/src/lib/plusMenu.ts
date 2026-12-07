@@ -100,6 +100,15 @@ export function buildTopLevelEntries(text: PlusMenuText): PlusMenuItem[] {
 }
 
 /**
+ * Whether an entry opens a submenu rather than running directly. Only the two
+ * top-level triggers (skills, commands) own a submenu — the arrow that says
+ * "this one expands" is rendered exactly for these kinds.
+ */
+export function hasPlusSubmenu(kind: PlusMenuKind): boolean {
+  return kind === "skill-submenu" || kind === "command-submenu";
+}
+
+/**
  * The skill submenu's entries.
  *
  * A skill that pi disabled or that duplicates an earlier one is dropped — pi

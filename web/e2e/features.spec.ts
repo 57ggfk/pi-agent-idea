@@ -79,7 +79,10 @@ test("edit tool call renders a foldable diff preview", async ({ page }) => {
   await expect(editCard).toBeVisible({ timeout: 30_000 });
 
   const diff = editCard.locator(".tool-diff");
-  await expect(diff).toBeVisible();
+  // 20261207-234500 紧凑对齐：折叠态的 .tool-diff 是空壳，不再画那条 1px
+  // 分隔线（它让 edit 卡比 bash 高 1px），所以折叠态断言「wrapper 在」而不是
+  // 「可见」；展开态的可见性与内容在下方断言。
+  await expect(diff).toHaveCount(1);
   // B 档：±计数在**头部**（不是第二行的折叠条），头部就是折叠开关。
   const stat = editCard.locator(".tool-card-head .tool-diff-stat");
   await expect(stat).toContainText("+5");
@@ -91,8 +94,9 @@ test("edit tool call renders a foldable diff preview", async ({ page }) => {
   await expect(diff.locator(".diff-line")).toHaveCount(0);
   // write / edit 成功时那句成功文案不渲染输出块。
   await expect(editCard.locator(".tool-output")).toHaveCount(0);
-  // 点「0.0s」这类**非空白**区域不折叠（只有空白才是开关）。
-  await editCard.locator(".tool-duration").click();
+  // 点 ±计数这类**非空白**区域不折叠（只有空白才是开关）——时长已移除
+  //（20261207-124311-edit-count-position），由最右端的计数接管该位置的点击语义。
+  await editCard.locator(".tool-diff-stat").click();
   await expect(head).toHaveAttribute("aria-expanded", "false");
 
   // 点卡片空白处（头部）即可展开 —— 开关是整张卡片。
