@@ -609,6 +609,104 @@ test("a good pick clears the complaint of the previous one", async ({ page }) =>
   await expect(hint).toHaveCount(0);
 });
 
+test("the arrow key opens a submenu and moves the focus into it", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  // The top level walks attach → file-ref → skill. Two downs put the
+  // highlight on the skill trigger.
+  await input.press("ArrowDown");
+  await input.press("ArrowDown");
+  await expect(page.locator('[data-highlighted="true"]')).toHaveAttribute("data-id", "skills");
+  await input.press("ArrowRight");
+  await expect(page.getByTestId(SUBMENU)).toBeVisible();
+  // The focus is in the submenu's first operable element — the search field.
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("plus-submenu-search");
+  // And the first entry of the list is highlighted.
+  const firstId = (await page.locator('[data-testid="plus-submenu-item"]').first().getAttribute("data-id"))!;
+  await expect(
+    page.locator('[data-testid="plus-submenu-item"][data-highlighted="true"]'),
+  ).toHaveAttribute("data-id", firstId);
+});
+
+test("Enter opens the submenu the same way", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  await input.press("ArrowDown");
+  await input.press("ArrowDown");
+  await expect(page.locator('[data-highlighted="true"]')).toHaveAttribute("data-id", "skills");
+  await input.press("Enter");
+  await expect(page.getByTestId(SUBMENU)).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("plus-submenu-search");
+});
+
+test("ArrowLeft leaves the submenu and gives the focus back to the parent entry", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  await input.press("ArrowDown");
+  await input.press("ArrowDown");
+  await input.press("ArrowRight");
+  await expect(page.getByTestId(SUBMENU)).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByTestId(SUBMENU)).toHaveCount(0);
+  // The plus menu is still open — only the submenu closed.
+  await expect(page.getByTestId(MENU)).toBeVisible();
+  // The focus went back to the composer input, and the parent entry keeps
+  // its highlight.
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("composer-input");
+  await expect(page.locator('[data-highlighted="true"]')).toHaveAttribute("data-id", "skills");
+});
+
+test("Escape closes the submenu first, the plus menu one layer up (locked behavior)", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  await input.press("ArrowDown");
+  await input.press("ArrowDown");
+  await input.press("Enter");
+  await expect(page.getByTestId(SUBMENU)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId(SUBMENU)).toHaveCount(0);
+  await expect(page.getByTestId(MENU)).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("composer-input");
+  await expect(page.locator('[data-highlighted="true"]')).toHaveAttribute("data-id", "skills");
+  // One more Escape closes the top layer only.
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId(MENU)).toHaveCount(0);
+});
+
+test("ArrowRight on a plain entry opens nothing", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  await expect(page.locator('[data-highlighted="true"]')).toHaveAttribute("data-id", "attach");
+  await input.press("ArrowRight");
+  await expect(page.getByTestId(SUBMENU)).toHaveCount(0);
+  await expect(page.getByTestId(MENU)).toBeVisible();
+});
+test("the expand hint marks exactly the two submenu triggers", async ({ page }) => {
+  const input = page.getByTestId("composer-input");
+  await input.click();
+  await openMenu(page);
+  // Both triggers carry an arrow with a non-empty box — visible, not just
+  // present in the DOM (constitution: geometry + behaviour).
+  for (const kind of ["skill-submenu", "command-submenu"]) {
+    const arrow = page.locator('[data-submenu="' + kind + '"]').locator('[data-testid="plus-menu-item-arrow"]');
+    await expect(arrow).toBeVisible();
+    const box = await arrow.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.width).toBeGreaterThan(0);
+    expect(box!.height).toBeGreaterThan(0);
+  }
+  // Plain entries show no arrow at all.
+  for (const id of ["attach", "file-ref"]) {
+    await expect(
+      page.locator('[data-id="' + id + '"]').locator('[data-testid="plus-menu-item-arrow"]'),
+    ).toHaveCount(0);
+  }
+});
 test("the popup is a listbox whose options the textarea points at", async ({ page }) => {
   const input = page.getByTestId("composer-input");
   await input.click();

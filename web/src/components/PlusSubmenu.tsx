@@ -142,8 +142,15 @@ export default function PlusSubmenu({
             e.preventDefault();
             const item = items[Math.min(highlight, items.length - 1)];
             if (item) onSelect(item);
-          } else if (e.key === "Escape") {
-            // Close the submenu only — the plus menu keeps its highlight.
+          } else if (e.key === "Escape" || e.key === "ArrowLeft") {
+            // Leave the submenu only — the plus menu keeps its highlight and
+            // the caret goes back to the input. Escape and ArrowLeft mean the
+            // same thing here (the arrows are the submenu's own vocabulary:
+            // Right enters from the parent, Left leaves it).
+            //
+            // This handler lives on the search field because it owns the caret
+            // while the submenu is open — the composer's textarea handler
+            // never sees these keystrokes (siblings, not ancestors).
             e.preventDefault();
             onClose();
           }

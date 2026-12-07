@@ -3,6 +3,7 @@ import { SWITCH_LONG_MS, isSwitchLong, usePiStore } from "../store/store";
 import { actionsForItem, type ChatItem, type ContentBlock, type MessageAction } from "../store/types";
 import { hitsFromItems } from "../lib/search";
 import { displaySkillText } from "../lib/skillDisplay";
+import { assistantGroupStarts } from "../lib/messageMerge";
 import { imageSrc } from "../lib/imagePreview";
 import { sameActionIds } from "../lib/messageActions";
 import { BOTTOM_EPS, initialPin, nextPin, type PinState } from "../lib/pin";
@@ -74,10 +75,13 @@ function ItemViewImpl({
   item,
   actions,
   activeHitBlockIndex,
+  assistantStart,
 }: {
   item: ChatItem;
   actions: MessageAction[];
   activeHitBlockIndex: number | null;
+  /** 022: true when this assistant item starts a merged group (shows the header). */
+  assistantStart: boolean;
 }) {
   const toolbar = <MessageActions item={item} actions={actions} />;
   const { t } = useT();
@@ -116,10 +120,12 @@ function ItemViewImpl({
               : t("chat.steerTag")}
         </div>
       ) : null}
-      <div className="item-header">
-        <span className="avatar" aria-hidden="true">π</span>
-        <span className="who">Pi</span>
-      </div>
+      {item.role === "assistant" && assistantStart ? (
+        <div className="item-header" data-testid="item-header-assistant">
+          <span className="avatar" aria-hidden="true">π</span>
+          <span className="who">Pi</span>
+        </div>
+      ) : null}
       <div className="item-body">
         {displayBlocks(item).map((b, i) => (
           <BlockView key={i} block={b} forceOpenOutput={activeHitBlockIndex === i} itemId={item.id} blockIndex={i} />
@@ -143,6 +149,7 @@ const ItemView = memo(
   (a, b) =>
     a.item === b.item &&
     a.activeHitBlockIndex === b.activeHitBlockIndex &&
+    a.assistantStart === b.assistantStart &&
     sameActionIds(a.actions, b.actions),
 );
 
@@ -231,6 +238,9 @@ export default function MessageList() {
     }
   });
   if (pendingRoundEnd >= 0) roundEnd[pendingRoundEnd] = true;
+  // 022: same-round merge — consecutive assistant messages show the PI header
+  // once. Derived here (no state change), passed down to suppress repeats.
+  const starts = assistantGroupStarts(items);
   const ctx = { sessionBusy: isStreaming, editing: editing != null };
 
   useEffect(() => {
@@ -364,6 +374,7 @@ export default function MessageList() {
           <ItemView
             key={item.id}
             item={item}
+            assistantStart={starts[i] ?? false}
             activeHitBlockIndex={activeHit && activeHit.itemId === item.id ? activeHit.blockIndex : null}
             actions={actionsForItem(item, {
               ...ctx,

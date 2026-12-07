@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 import { useT } from "../i18n/useT";
 import Icon from "./Icon";
-import { plusMenuItemDomId, type PlusMenuItem } from "../lib/plusMenu";
+import { hasPlusSubmenu, plusMenuItemDomId, type PlusMenuItem } from "../lib/plusMenu";
 
 /**
  * The composer plus menu — the top level only.
@@ -179,6 +179,14 @@ export default function PlusMenu({
                 <Icon name={item.icon} className="plus-menu-item-icon" />
                 <span className="plus-menu-item-label">{item.label}</span>
                 <span className="plus-menu-item-desc">{item.description}</span>
+                {/* The expand hint: only submenu triggers carry it, so a plain
+                    entry never shows an arrow it cannot honour. The span owns
+                    the test id — Icon renders the glyph only. */}
+                {hasPlusSubmenu(item.kind) ? (
+                  <span className="plus-menu-item-arrow" data-testid="plus-menu-item-arrow" aria-hidden="true">
+                    <Icon name="chev-right" />
+                  </span>
+                ) : null}
               </div>
             );
           })}

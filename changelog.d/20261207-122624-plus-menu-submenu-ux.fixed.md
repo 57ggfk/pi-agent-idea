@@ -1,0 +1,2 @@
+加号菜单子菜单支持键盘往返：上级菜单按回车或右方向键展开子菜单并把焦点移入；子菜单内按左方向键或 Esc 退出并把焦点还给上级菜单原项
+Plus menu submenus are now keyboard-reachable: Enter or ArrowRight opens a submenu and moves focus into it; ArrowLeft or Escape closes it and returns focus to the parent entry
