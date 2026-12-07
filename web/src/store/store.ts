@@ -2073,9 +2073,57 @@ export const usePiStore = create<PiStore>((set, get) => {
         // standalone mock provides env as well; ignore failures
       }
 
-      // Every source read goes through loadSource so its outcome is visible in
-      // the diagnostics panel instead of dying in a console.warn.
+      // Non-pi reads first: the approval policy (bundled pi-approve extension)
+      // and preferences pi does not expose via get_state both live on the IDE
+      // side (a policy file / PiUserPrefs) and never touch the pi process, so
+      // they cannot trigger a cold start. Theme and language ride on them and
+      // the first paint needs both, so they settle before ready flips.
       const b = bridge;
+      await Promise.all([
+        get().loadSource("policy", async () => {
+          const policy = await b.request<{ mode?: string }>("approval.getPolicy");
+          if (policy.mode === "yolo" || policy.mode === "ask") set({ approvalMode: policy.mode });
+        }),
+        get().loadSource("prefs", async () => {
+          const prefs = await b.request<{ autoRetry?: boolean; theme?: unknown; language?: unknown }>("config.getPrefs");
+          if (typeof prefs.autoRetry === "boolean") set({ autoRetry: prefs.autoRetry });
+          // IDE-side preference wins over the dev localStorage fallback.
+          if (isThemePreference(prefs.theme)) applyThemePreference(prefs.theme, false);
+          if (typeof prefs.language === "string" && prefs.language !== "system" && !isRegistered(prefs.language)) {
+            // D1: an unregistered leftover code is corrected back to "system".
+            void b.request("config.setPrefs", { language: "system" }).catch(() => undefined);
+          }
+          // IDE pref wins; the localStorage copy covers standalone/mock runs.
+          const stored =
+            typeof prefs.language === "string" && (prefs.language === "system" || isRegistered(prefs.language))
+              ? prefs.language
+              : readLocalLanguagePreference();
+          if (stored) set({ languagePref: stored });
+        }),
+      ]);
+
+      // 008: resolve the language BEFORE the first paint — the base bundle is
+      // synchronous, so worst case this is a no-op (FR-017).
+      try {
+        const language = await initI18n(get().languagePref, get().envLocale);
+        set({ language });
+      } catch (e) {
+        // i18n must never block startup; a broken dictionary surfaces via the
+        // ⟦key⟧ marker instead of a blank tool window — but never silently.
+        console.warn("[i18n] init failed; staying on the fallback language", e);
+      }
+
+      // plugin-lazy-load: ready flips HERE, before any pi-dependent read. From
+      // this point the panel renders (tabs / composer / status bar) and no
+      // longer waits for pi's cold start. pi's process state and version arrive
+      // later on the `pi-state` event (piStatus notStarted → starting → running);
+      // issuing the reads below is what lazily starts pi on the Kotlin side,
+      // exactly as an on-demand client() call would.
+      set({ ready: true });
+
+      // pi-dependent reads: each is an RPC the Kotlin side answers by lazily
+      // starting the pi process. They run AFTER ready on purpose — the first
+      // paint must not block on pi. The data still lands here (FR-4).
       await Promise.all([
         rpc<{ model?: ModelInfo; thinkingLevel?: string; isStreaming?: boolean; sessionName?: string; sessionId?: string; autoCompactionEnabled?: boolean }>(
           b,
@@ -2098,42 +2146,9 @@ export const usePiStore = create<PiStore>((set, get) => {
           const r = await rpc<{ levels: string[] }>(b, { type: "get_available_thinking_levels" });
           set({ thinkingLevels: r.levels ?? [] });
         }),
-        // Approval policy (bundled pi-approve extension) and preferences pi does
-        // not expose via get_state.
-        get().loadSource("policy", async () => {
-          const policy = await b.request<{ mode?: string }>("approval.getPolicy");
-          if (policy.mode === "yolo" || policy.mode === "ask") set({ approvalMode: policy.mode });
-        }),
-        get().loadSource("prefs", async () => {
-          const prefs = await b.request<{ autoRetry?: boolean; theme?: unknown; language?: unknown }>("config.getPrefs");
-          if (typeof prefs.autoRetry === "boolean") set({ autoRetry: prefs.autoRetry });
-          // IDE-side preference wins over the dev localStorage fallback.
-          if (isThemePreference(prefs.theme)) applyThemePreference(prefs.theme, false);
-          if (typeof prefs.language === "string" && prefs.language !== "system" && !isRegistered(prefs.language)) {
-            // D1: an unregistered leftover code is corrected back to "system".
-            void b.request("config.setPrefs", { language: "system" }).catch(() => undefined);
-          }
-          // IDE pref wins; the localStorage copy covers standalone/mock runs.
-          const stored =
-            typeof prefs.language === "string" && (prefs.language === "system" || isRegistered(prefs.language))
-              ? prefs.language
-              : readLocalLanguagePreference();
-          if (stored) set({ languagePref: stored });
-        }),
         get().refreshCommands(),
         get().refreshStats(),
       ]);
-
-      // 008: resolve the language BEFORE the first paint — the base bundle is
-      // synchronous, so worst case this is a no-op (FR-017).
-      try {
-        const language = await initI18n(get().languagePref, get().envLocale);
-        set({ language });
-      } catch (e) {
-        // i18n must never block startup; a broken dictionary surfaces via the
-        // ⟦key⟧ marker instead of a blank tool window — but never silently.
-        console.warn("[i18n] init failed; staying on the fallback language", e);
-      }
 
       // Replay the current session so a reopened tool window shows history.
       try {
@@ -2149,14 +2164,9 @@ export const usePiStore = create<PiStore>((set, get) => {
       // Restore the queue mirror (webview reload, spec 005 FR-001).
       void get().refreshQueue();
 
-      // Approval policy and preferences are loaded in the Promise.all above,
-      // through the source machine — a bridge that does not implement them is
-      // recorded as `unsupported`, not as a failure.
       // Re-apply the persisted auto-retry choice to the fresh pi process.
       const retry = get().autoRetry;
       if (retry != null) void get().setAutoRetry(retry);
-
-      set({ ready: true });
     },
 
     async send(text: string, mode: SendMode) {
