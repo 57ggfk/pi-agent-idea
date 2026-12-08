@@ -13,6 +13,8 @@ export const zh: Dict = {
   "common.copy": "复制",
   "markdown.openInIde": "在 IDE 打开",
   "markdown.copyAsImage": "复制为图片",
+  // 052: 渲染块（SVG / Mermaid / LaTeX）操作栏的「复制源码」入口。
+  "markdown.copySource": "复制源码",
   "markdown.wrap": "换行",
   // 049: 渲染/源码模式切换（aria-pressed=true 表示当前看的是源码）
   "markdown.source": "源码",

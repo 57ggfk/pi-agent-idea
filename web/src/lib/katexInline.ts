@@ -92,7 +92,39 @@ function extendedTokenizer(src: string): Tokens.Generic | undefined {
  * marked-katex-extension，但行内公式两侧不再要求「行首/空格」和「写死的
  * 标点清单」—— 只要 `$` 不挨着词字符就算公式（040 的两次修订）。
  * 块级公式（`$$\n…\n$$`）与上游行为一致。
+ *
+ * 渲染能力提示（052）：展示级（displayMode）输出额外挂一个 `data-latex-source`
+ * 属性记着这份 KaTeX 是从哪串 LaTeX 渲染出来的 —— 渲染块因此能直接提供
+ * 「复制源码」（LaTeX 原始公式串），不必回头解析消息文本。属性过 DOMPurify
+ * （data-* 默认放行，实测留存）；行内 `$…$` 不挂（它没有复制入口）。
  */
+
+/** 挂在 KaTeX 展示级输出根元素上的源码属性名。 */
+export const LATEX_SOURCE_ATTR = "data-latex-source";
+
+/** 属性值转义：LaTeX 里 `"`、`&`、`<` 都可能出现。 */
+function escapeAttrValue(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/**
+ * 给展示级 KaTeX 输出的根元素挂上 `data-latex-source`。
+ *
+ * 只处理**第一个**标签：KaTeX 的输出根就是 katex-display/katex 那个 span，
+ * 源码记在它身上即可。非展示级（行内 `$…$`）原样返回 —— 行内公式没有复制
+ * 入口，挂了也是死重。解析不出根标签（上游输出形状变了）同样原样返回：
+ * 降级为「没有源码」，绝不抛。
+ */
+export function markLatexSource(html: string, source: string, displayMode: boolean): string {
+  if (!displayMode || !source || !html) return html;
+  const root = /^<([a-z][a-z0-9]*)((?:\s+[^>]*)?)>/i.exec(html);
+  if (!root) return html;
+  const attrs = ` ${LATEX_SOURCE_ATTR}="${escapeAttrValue(source)}"`;
+  const selfClosed = root[2]?.endsWith("/");
+  if (selfClosed) return html.replace(root[0], `<${root[1]}${root[2].slice(0, -1)}${attrs}>`);
+  return html.replace(root[0], `<${root[1]}${root[2]}${attrs}>`);
+}
+
 export function markedKatexExtended(
   options: Parameters<typeof markedKatex>[0] = {},
 ): MarkedExtension {
@@ -106,6 +138,23 @@ export function markedKatexExtended(
   const target = inline as TokenizerExtension;
   target.start = extendedStart;
   target.tokenizer = extendedTokenizer;
+  // 052：渲染器同样包一层（inline 与 blockKatex 都覆盖）：展示级输出挂上
+  // 源码属性，行内公式保持上游原样。renderer 认 token.text / token.displayMode
+  //（见上游 createRenderer），签名不变。TokenizerExtension 类型上 renderer 是
+  // 可选字段，但上游实际挂了（createRenderer），这里读后强转。renderer 的正式
+  // 参数类型（Tokens.Generic）比我们需要用到的字段宽得多，这里只读两个字段，
+  // 按最窄签名声明再强转避免 tsc 报「不兼容」。
+  type RendererToken = { text?: string; displayMode?: boolean };
+  type RendererFn = (token: any) => string;
+  const withRenderer = target as TokenizerExtension & { renderer?: RendererFn };
+  const originalRenderer = withRenderer.renderer as RendererFn;
+  withRenderer.renderer = (token: RendererToken) => markLatexSource(originalRenderer(token), token.text ?? "", token.displayMode === true);
+  for (const other of ext.extensions ?? []) {
+    if (other === target) continue;
+    const otherWithRenderer = other as typeof other & { renderer?: RendererFn };
+    const otherOriginal = otherWithRenderer.renderer as RendererFn;
+    otherWithRenderer.renderer = (token: RendererToken) => markLatexSource(otherOriginal(token), token.text ?? "", token.displayMode === true);
+  }
   return ext;
 }
 
