@@ -14,6 +14,7 @@ import { classifyLink, inlineCodePath, piPathHref, stripLineSuffix } from "../li
 import { parseDelimited, type DelimitedTable } from "../lib/dsvTable";
 import { normalizeFootnoteDefs } from "../lib/footnotePreprocess";
 import { markedKatexExtended } from "../lib/katexInline";
+import { isLatexFenceLang, renderLatexDisplay } from "../lib/latexFence";
 import { renderMermaid, mermaidBuiltInTheme, type MermaidTheme } from "../lib/mermaidRender";
 
 marked.setOptions({ gfm: true, breaks: true });
@@ -307,7 +308,7 @@ function langOf(code: Element | null): string {
 }
 
 /** 049: 哪些语言的代码块默认渲染成图（因而需要「渲染 ⇄ 源码」切换）。 */
-const RENDERABLE_LANGS = new Set(["svg", "mermaid", "csv", "tsv"]);
+const RENDERABLE_LANGS = new Set(["svg", "mermaid", "csv", "tsv", "latex", "math"]);
 
 /**
  * 048: 代码块标题栏 —— 左侧语言类型、右侧操作按钮。
@@ -330,6 +331,8 @@ const LANG_LABELS: Record<string, string> = {
   kotlin: "Kotlin",
   markdown: "Markdown",
   mermaid: "Mermaid",
+  latex: "LaTeX",
+  math: "Math",
   python: "Python",
   rust: "Rust",
   shell: "Shell",
@@ -855,8 +858,8 @@ function addCopyButtons(
     const lang = langOf(codeEl);
     const stateKey = blockStateKey(lang, idx, codeEl?.textContent ?? "");
 
-    // ── 049 模式开关：只有「默认渲染成图」的块才有（svg / mermaid）。
-    //    普通代码块本来就是源码，没有可切的模式 ──
+    // ── 049 模式开关：只有「默认渲染成图」的块才有（svg / mermaid / csv / tsv /
+    //    latex / math）。普通代码块本来就是源码，没有可切的模式 ──
     if (RENDERABLE_LANGS.has(lang.toLowerCase())) {
       const modeBtn = document.createElement("button");
       modeBtn.type = "button";
@@ -964,6 +967,49 @@ function renderSvgFence(code: HTMLElement): boolean {
   syncGutter(pre);
   const actions = pre.closest(".block-shell")?.querySelector(".block-actions");
   addImageCopyEntry(actions, () => fig?.querySelector("svg") ?? null);
+  return true;
+}
+
+/**
+ * 040（补兑现）：``\latex / ```math 围栏渲染成展示级公式。
+ *
+ * 与 048 的 ```svg 围栏同构（同步渲染、失败降级回源码、挂复用的复制为图片入口）：
+ *   - KaTeX 渲染成功 → 插 .latex-figure（内含 katex-display），源码隐藏；
+ *   - 语法非法 / 空围栏 → 返回 false，由 049 的机制降级回源码（不给「复制为
+ *     图片」入口，与画不出东西的 SVG 同构，047 FR-007）。
+ *
+ * 净化仍走 DOMPurify 单一入口（039/040 FR-002）：围栏里的内容是纯 LaTeX 文本，
+ * KaTeX 输出是固定结构，转义由 KaTeX 自身完成，这里只把既有净化口径原样套上。
+ * ``\$…$`$ 这类块级公式块与本路径并存互不干扰（那条在 marked 解析期就出图）。
+ */
+function renderLatexFence(code: HTMLElement): boolean {
+  const pre = code.closest("pre");
+  if (!pre) return false;
+  const html = renderLatexDisplay(code.textContent ?? "");
+  if (!html) {
+    pre.querySelector(".latex-figure")?.remove();
+    code.style.display = "";
+    syncGutter(pre);
+    return false;
+  }
+  const clean = DOMPurify.sanitize(html);
+  if (!clean) {
+    pre.querySelector(".latex-figure")?.remove();
+    code.style.display = "";
+    syncGutter(pre);
+    return false;
+  }
+  let fig = pre.querySelector<HTMLDivElement>(".latex-figure");
+  if (!fig) {
+    fig = document.createElement("div");
+    fig.className = "latex-figure";
+    pre.insertBefore(fig, code);
+  }
+  fig.innerHTML = clean;
+  code.style.display = "none";
+  syncGutter(pre);
+  const actions = pre.closest(".block-shell")?.querySelector(".block-actions");
+  addImageCopyEntry(actions, () => fig?.querySelector(".katex-display") ?? fig);
   return true;
 }
 
@@ -1077,6 +1123,8 @@ function truncationNotes(parsed: DelimitedTable): string[] {
 function showSourceBlock(pre: HTMLElement, code: HTMLElement) {
   pre.querySelector(".mermaid-figure")?.remove();
   pre.querySelector(".svg-figure")?.remove();
+  // 040（补兑现）：围栏公式块同理（KaTeX 图形收起源码显示）
+  pre.querySelector(".latex-figure")?.remove();
   // 050: CSV/TSV 表格不在 pre 内（在 .block-shell 里），按 code 精确移除。
   csvTableWraps.get(code)?.remove();
   csvTableWraps.delete(code);
@@ -1201,7 +1249,7 @@ function setWrapEnabled(shell: HTMLElement | null, enabled: boolean) {
  * 049: 把一个块切到指定模式。
  *
  * `intent` 是**用户意图**（不是当前显示）：
- * - `render`：渲染成图（```svg / ```mermaid）；渲染不出来（降级）就落到源码，
+ * - `render`：渲染成图（```svg / ```mermaid / ```csv / ```tsv / ```latex / ```math）；渲染不出来（降级）就落到源码，
  *   但**不**改写意图 —— 流式中源码还没写完时渲染失败是常态，等源码合法了
  *   自然会出图。
  * - `source`：显示源码、收起图形、换行开关可用。
@@ -1228,7 +1276,9 @@ async function applyBlockViewMode(
         ? renderSvgFence(code)
         : tag === "csv" || tag === "tsv"
           ? renderDelimitedTable(code)
-          : await renderMermaidBlock(code, theme);
+          : isLatexFenceLang(tag)
+            ? renderLatexFence(code)
+            : await renderMermaidBlock(code, theme);
     // 用户在渲染途中切到了源码 → 渲染结果作废（renderMermaidBlock 自查）。
     if (code.dataset.viewMode !== "render") return false;
   }

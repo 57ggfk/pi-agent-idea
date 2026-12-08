@@ -1294,6 +1294,19 @@ button {
   height: auto;
 }
 
+/* 040（补兑现）：```latex / ```math 围栏渲染出的公式 —— 与 Mermaid/SVG 图形同构
+   （居中、尺寸受约束）；white-space 归 normal，避免 pre 的 pre 空白语义
+   带进 KaTeX 的行内结构。 */
+.markdown .latex-figure {
+  text-align: center;
+  overflow: hidden;
+  white-space: normal;
+}
+
+.markdown .latex-figure .katex-display {
+  margin: 0;
+}
+
 /* Manage view */
 .manage-view-full {
   flex: 1;
