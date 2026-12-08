@@ -445,6 +445,7 @@ export const zh: Dict = {
   "notice.compaction.reasonManual": "手动",
   "notice.compaction.reasonAuto": "自动",
   "notice.send.failed": "发送失败：{{msg}}",
+  "notice.send.piNotRunning": "pi 未在运行（{{status}}），消息未发送——请先在状态栏重启 pi。",
   "notice.rename.failed": "重命名失败：{{msg}}",
   "notice.export.failed": "导出失败：{{msg}}",
   "notice.setModel.failed": "切换模型失败：{{msg}}",

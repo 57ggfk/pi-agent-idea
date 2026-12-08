@@ -169,6 +169,24 @@ class PiProcessManager(private val project: Project) : Disposable {
         }
     }
 
+    /**
+     * 缺陷 2: 唯一 pi 安装被删除后，所有实例的进程/slot 状态一并失效。
+     *
+     * 与 [stopInstance] 的区别：slot 与状态监听器**保留**，状态显式置为
+     * [PiConnectionState.Exited]，这样监听器（wirePiEvents）会把「exited」
+     * 推给前端——UI 看到的是「实例没了」，而不是一个 stale Running（那会
+     * 让标题/发送继续“干活”）。进程被真正停掉，不再回应任何 RPC。
+     */
+    fun invalidateAll(reason: String) {
+        for (slot in slots.values) {
+            synchronized(slot) {
+                slot.clientRef.getAndSet(null)?.close()
+                shutdownProcessOf(slot, keepState = true)
+                setSlotState(slot, PiConnectionState.Exited(reason, null))
+            }
+        }
+    }
+
     fun addStateListener(instanceId: Int = 1, listener: (PiConnectionState) -> Unit) {
         val slot = slot(instanceId)
         slot.stateListeners.add(listener)

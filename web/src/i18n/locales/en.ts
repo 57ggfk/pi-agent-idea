@@ -453,6 +453,7 @@ export const en = {
   "notice.compaction.reasonManual": "manual",
   "notice.compaction.reasonAuto": "auto",
   "notice.send.failed": "Failed to send: {{msg}}",
+  "notice.send.piNotRunning": "pi is not running ({{status}}); the message was not sent — restart pi from the status bar.",
   "notice.rename.failed": "rename failed: {{msg}}",
   "notice.export.failed": "export failed: {{msg}}",
   "notice.setModel.failed": "set_model failed: {{msg}}",

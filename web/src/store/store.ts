@@ -1689,7 +1689,11 @@ export const usePiStore = create<PiStore>((set, get) => {
     // 012 T109: pi never names sessions on its own (T101 evidence) — the first
     // real user message becomes the title, written back via set_session_name.
     // Stage B then refines it once the first assistant reply is in.
-    if (type === "message_end") {
+    // 缺陷 2: 只有 pi 在跑才有资格命名。一个已退出（实例已删）的进程发出的
+    // message_end 是残留/重放，绝不能据此把标题写进会话——那会造成「已退出
+    // 却还能生成并保存标题」的矛盾。running 之外的任何状态（notStarted /
+    // starting / exited）都不产生标题动作。
+    if (type === "message_end" && get().piStatus === "running") {
       const message = event["message"] as Record<string, unknown> | undefined;
       if (message && message["role"] === "user") maybeAutoTitle();
       else if (message && message["role"] === "assistant") maybeLlmTitle();
@@ -1761,7 +1765,9 @@ export const usePiStore = create<PiStore>((set, get) => {
       }, 45_000)) as Record<string, unknown>;
       const title = sanitizeLlmTitle(String(r["title"] ?? ""));
       const isCurrent = get().sessionId === sid;
-      if (!title || (isCurrent && get().manualTitle)) return;
+      // 缺陷 2: 标题生成期间 pi 可能已退出（实例被删）——此时写回是给一个
+      // 已死的进程/已悬空的会话写标题，必须放弃（A 的启发式标题仍是兜底）。
+      if (!title || get().piStatus !== "running" || (isCurrent && get().manualTitle)) return;
       const row = get().sessions.find((x) => x.id === sid);
       if (row && !isCurrent) {
         // Renamed while we were generating (a row rename never switches
@@ -2120,6 +2126,14 @@ export const usePiStore = create<PiStore>((set, get) => {
             // (exited, or a new process starting) clears the mirror wholesale —
             // old entries would be residue of a dead process.
             ...(st.status !== "running" ? { extensionStatuses: [] } : {}),
+            // 缺陷 2: pi 退出（含实例被删）时，标题状态必须一并作废，否则
+            // 重启 pi 后的新会话会沿用旧标题——autoTitled/llmTitled/manualTitle
+            // 拦着不再命名，sessionName 又显示旧名。实例已不在，这条会话链路
+            // 就该整体重置（磁盘上的会话文件保留，可恢复；只是在内存里不再
+            // 假装它还是当前会话）。
+            ...(st.status === "exited"
+              ? { sessionName: undefined, manualTitle: false, autoTitled: false, llmTitled: false }
+              : {}),
           });
           if (st.status === "running") {
             refreshMeta();
@@ -2248,6 +2262,18 @@ export const usePiStore = create<PiStore>((set, get) => {
     async sendImages(text: string, images: Array<{ data: string; mimeType: string }>, mode: SendMode) {
       if (!bridge) return;
       if (!text.trim() && images.length === 0) return;
+      // 缺陷 2: pi 已退出（实例已删）时绝不把消息发给一个不存在的进程——
+      // 那正是「报已退出却还能干活」的矛盾源头。给用户一条明确的失败提示，
+      // 不再发 rpc、不产生任何会驱动标题生成的 message_end。
+      if (get().piStatus !== "running") {
+        const item = emptyItem("system", [
+          { kind: "text", text: t("notice.send.piNotRunning", { status: get().piStatus }), done: true },
+        ]);
+        item.done = true;
+        item.isError = true;
+        set({ items: [...get().items, item] });
+        return;
+      }
       const { isStreaming } = get();
       if (isStreaming) {
         // pi is busy (spec 005): the message joins the queue instead of
