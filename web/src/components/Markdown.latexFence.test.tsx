@@ -51,6 +51,14 @@ async function rendered(container: HTMLElement): Promise<void> {
 
 beforeAll(async () => {
   await initI18n("en", "en");
+  // jsdom 没实现 navigator.clipboard（copyText 会走 execCommand 回退，那里也
+  // 返回 false）。052 复制源码按钮的反馈走 copyText 的 ✓/✗ 分支，stub 一个
+  // 立即 resolve 的 writeText 让 ✓ 分支可达（只影响本文件，vitest 每文件隔离
+  // 模块注册表 + 独立 jsdom）。
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: async () => undefined },
+    configurable: true,
+  });
 });
 
 describe("围栏公式块渲染（```latex / ```math）", () => {
@@ -140,5 +148,45 @@ describe("复制为图片（047 复用）", () => {
     await waitFor(() => expect(container.querySelector(".latex-figure")).toBeNull());
     const actions = container.querySelector(".block-actions");
     expect(actions?.querySelector(".copy-image-btn")).toBeNull();
+  });
+});
+
+describe("复制源码（052）", () => {
+  it("fenced LaTeX block offers a copy-source entry alongside copy-as-image", async () => {
+    const { container } = mount(`\`\`\`latex\n${MATH_SRC}\n\`\`\``);
+    await rendered(container);
+    const actions = container.querySelector(".block-actions");
+    expect(actions?.querySelector(".copy-source-btn")).toBeTruthy();
+    expect(actions?.querySelector(".copy-image-btn")).toBeTruthy();
+    // 源码按钮在图片按钮**左边**（文本 → 渲染结果，顺序同消息）。
+    const children = Array.from(actions!.querySelectorAll(".copy-source-btn, .copy-image-btn"));
+    expect(children[0]?.classList.contains("copy-source-btn")).toBe(true);
+  });
+
+  it("clicking copy-source puts the original LaTeX into the clipboard", async () => {
+    const { container } = mount(`\`\`\`latex\nE = mc^2\n\`\`\``);
+    await rendered(container);
+    const btn = container.querySelector<HTMLButtonElement>(".copy-source-btn");
+    expect(btn).toBeTruthy();
+    btn!.click();
+    await waitFor(() => expect(btn!.textContent).toBe("✓"));
+  });
+
+  it("bare inline $$…$$ display block also gets the copy-source entry", async () => {
+    const { container } = mount(`$$\nE = mc^2\n$$`);
+    await waitFor(() => expect(container.querySelector(".katex-display")).toBeTruthy());
+    const frame = container.querySelector(".copyable-frame");
+    expect(frame).toBeTruthy();
+    expect(frame?.querySelector(".copy-source-btn")).toBeTruthy();
+    expect(frame?.querySelector(".copy-image-btn")).toBeTruthy();
+  });
+
+  it("copy-source disappears when the figure is removed (source mode)", async () => {
+    const { container } = mount(`\`\`\`latex\n${MATH_SRC}\n\`\`\``);
+    await rendered(container);
+    expect(container.querySelector(".copy-source-btn")).toBeTruthy();
+    container.querySelector<HTMLButtonElement>(".code-source-btn")!.click();
+    await waitFor(() => expect(container.querySelector(".latex-figure")).toBeNull());
+    expect(container.querySelector(".copy-source-btn")).toBeNull();
   });
 });

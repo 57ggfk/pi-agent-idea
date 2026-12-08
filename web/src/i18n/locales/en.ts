@@ -12,6 +12,8 @@ export const en = {
   "common.copy": "Copy",
   "markdown.openInIde": "Open in IDE",
   "markdown.copyAsImage": "Copy as image",
+  // 052: the render-block action-bar 「Copy source」 entry (SVG / Mermaid / LaTeX).
+  "markdown.copySource": "Copy source",
   "markdown.wrap": "Wrap",
   // 049: 渲染/源码模式切换（aria-pressed=true 表示当前看的是源码）
   "markdown.source": "Source",

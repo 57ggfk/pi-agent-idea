@@ -13,7 +13,7 @@ import { classifyLink, inlineCodePath, piPathHref, stripLineSuffix } from "../li
 
 import { parseDelimited, type DelimitedTable } from "../lib/dsvTable";
 import { normalizeFootnoteDefs } from "../lib/footnotePreprocess";
-import { markedKatexExtended } from "../lib/katexInline";
+import { markedKatexExtended, LATEX_SOURCE_ATTR } from "../lib/katexInline";
 import { isLatexFenceLang, renderLatexDisplay } from "../lib/latexFence";
 import { renderMermaid, mermaidBuiltInTheme, type MermaidTheme } from "../lib/mermaidRender";
 
@@ -491,6 +491,7 @@ function syncGutter(pre: HTMLElement) {
 function addImageCopyButtons(root: ParentNode) {
   const label = i18n.t("markdown.copyAsImage");
   const targets: Element[] = [];
+  const sources = new WeakMap<Element, () => string>();
   root.querySelectorAll(".markdown svg").forEach((el) => {
     if (el.closest(".copyable-frame") || el.closest("pre")) return;
     try {
@@ -501,11 +502,29 @@ function addImageCopyButtons(root: ParentNode) {
       // getBBox needs a rendered tree — wrap anyway and let the click report.
     }
     targets.push(el);
+    sources.set(el, () => (el instanceof SVGElement ? new XMLSerializer().serializeToString(el) : el.outerHTML));
   });
   root.querySelectorAll(".katex-display").forEach((el) => {
     if (!el.closest(".copyable-frame")) targets.push(el);
+    sources.set(el, () => readLatexSource(el));
   });
-  for (const el of targets) wrapWithImageCopy(el, label);
+  for (const el of targets) wrapWithImageCopy(el, label, sources.get(el));
+}
+
+/**
+ * 052: 读出一份展示级 KaTeX 的原始公式串。
+ *
+ * 优先读 KaTeX 根元素上的 `data-latex-source`（marked-katex 扩展渲染时挂上的，
+ * `lib/katexInline.ts`），它才是**原始 LaTeX 文本**；KaTeX 渲染后的 DOM 里
+ * MathML 分支的 `math` 元素自带一份 `annotation`（语义同源码），DOMPurify 会把
+ * 它剥掉（`data-latex-source` 过得去），这里作为兜底 —— 兜底也没有就给空串，
+ * 调用方不挂「复制源码」入口。永远不抛。
+ */
+function readLatexSource(el: Element): string {
+  const attr = el.getAttribute(LATEX_SOURCE_ATTR);
+  if (attr) return attr;
+  const annotation = el.querySelector("annotation");
+  return annotation?.textContent ?? "";
 }
 
 /**
@@ -514,14 +533,27 @@ function addImageCopyButtons(root: ParentNode) {
  * 入口是等图形渲染出来后才有的（图形没画出来就没有可复制的图），所以它天然
  * 是「后到」的——append 就会掉到操作栏最右边。改成 insertBefore(firstChild)
  * 才能让它稳定待在最左：图形后到、按钮先到，顺序不受到达时机影响。
+ *
+ * 052: 可选传入 `getSource` —— 拿到原始源码（SVG 标签文本 / LaTeX 公式串 /
+ * Mermaid DSL）时，「复制为图片」旁边再挂一个「复制源码」，直接把图形背后的
+ * 源码文本复制进剪贴板，不必切到源码模式。
  */
-function addImageCopyEntry(actions: Element | null | undefined, getTarget: () => Element | null) {
+function addImageCopyEntry(
+  actions: Element | null | undefined,
+  getTarget: () => Element | null,
+  getSource?: () => string,
+) {
   if (!actions) return;
   if (actions.querySelector(".copy-image-btn")) return;
-  actions.insertBefore(
-    makeImageCopyButton(i18n.t("markdown.copyAsImage"), getTarget),
-    actions.firstChild,
-  );
+  // 图片按钮先按既有口径插到最左（`actions.firstChild` 此时仍是原有的第一个
+  // 节点）；「复制源码」再插到图片按钮**之前**。反过来先插源码按钮会让
+  // `firstChild` 变成那个尚未接进 actions 的游离节点，jsdom/浏览器都会抛
+  // NotFoundError（052 实测），整个操作栏就挂不上了。
+  const btn = makeImageCopyButton(i18n.t("markdown.copyAsImage"), getTarget);
+  actions.insertBefore(btn, actions.firstChild);
+  if (getSource) {
+    actions.insertBefore(makeCopySourceButton(getSource), btn);
+  }
 }
 
 /** Builds the shared 「复制为图片」 button. `getTarget` reads the graphic at
@@ -563,6 +595,43 @@ function makeImageCopyButton(label: string, getTarget: () => Element | null) {
 }
 
 /**
+ * 052: 渲染块操作栏上的「复制源码」按钮。
+ *
+ * 与「复制为图片」是**互补**而非重复：图形入口（复制按钮 / 在 IDE 打开）给的
+ * 是**渲染前的源码**，这里给的是**图形背后的源码**（SVG 标签文本 / LaTeX 公式
+ * 串 / Mermaid DSL），用户不必切到源码模式就能拿到它。走既有 `copyText` 通道
+ * （JCEF 下 navigator.clipboard 会拒，`execCommand` 回退才是真路径）；失败闪 ✗
+ * 并恢复文案，与图片按钮的反馈同构（003）。
+ */
+function makeCopySourceButton(getSource: () => string) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "copy-source-btn block-action-btn";
+  btn.dataset.testid = "copy-source-btn";
+  const label = () => i18n.t("markdown.copySource");
+  btn.textContent = label();
+  const recover = () => {
+    setTimeout(() => {
+      btn.textContent = label();
+    }, COPY_FLASH_MS);
+  };
+  btn.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    void copyText(getSource()).then(
+      (ok) => {
+        btn.textContent = ok ? "✓" : "✗";
+        recover();
+      },
+      () => {
+        btn.textContent = "✗";
+        recover();
+      },
+    );
+  });
+  return btn;
+}
+
+/**
  * Wraps ONE rendered block with the hover copy-as-image button (047).
  *
  * The button lives in a `.block-actions` bar that sits **above the graphic and
@@ -571,7 +640,7 @@ function makeImageCopyButton(label: string, getTarget: () => Element | null) {
  * pointer can travel from the graphic up to the button without the button
  * disappearing on the way.
  */
-function wrapWithImageCopy(el: Element, label: string) {
+function wrapWithImageCopy(el: Element, label: string, getSource?: () => string) {
   if (el.closest(".copyable-frame")) return;
   const frame = document.createElement("span");
   frame.className = "copyable-frame";
@@ -579,7 +648,11 @@ function wrapWithImageCopy(el: Element, label: string) {
   frame.appendChild(el);
   const actions = document.createElement("span");
   actions.className = "block-actions";
-  actions.appendChild(makeImageCopyButton(label, () => el));
+  const btn = makeImageCopyButton(label, () => el);
+  if (getSource) {
+    actions.appendChild(makeCopySourceButton(getSource));
+  }
+  actions.appendChild(btn);
   frame.insertBefore(actions, el);
   // A narrow graphic (an inline icon) cannot host the bar above itself: the
   // bar is WIDER than the graphic, so it would hang over the text on the line
@@ -966,7 +1039,7 @@ function renderSvgFence(code: HTMLElement): boolean {
   code.style.display = "none";
   syncGutter(pre);
   const actions = pre.closest(".block-shell")?.querySelector(".block-actions");
-  addImageCopyEntry(actions, () => fig?.querySelector("svg") ?? null);
+  addImageCopyEntry(actions, () => fig?.querySelector("svg") ?? null, () => source);
   return true;
 }
 
@@ -1009,7 +1082,19 @@ function renderLatexFence(code: HTMLElement): boolean {
   code.style.display = "none";
   syncGutter(pre);
   const actions = pre.closest(".block-shell")?.querySelector(".block-actions");
-  addImageCopyEntry(actions, () => fig?.querySelector(".katex-display") ?? fig);
+  addImageCopyEntry(
+    actions,
+    () => fig?.querySelector(".katex-display") ?? fig,
+    // 052：复制 LaTeX 原始公式串。优先 KaTeX 根元素上的 `data-latex-source`
+    // （marked-katex 渲染时挂上），兜底 MathML annotation（渲染成功时存在）。
+    () => {
+      const katexEl = fig?.querySelector(".katex-display") ?? fig;
+      if (!katexEl) return "";
+      const attr = katexEl.getAttribute(LATEX_SOURCE_ATTR);
+      if (attr) return attr;
+      return katexEl.querySelector("annotation")?.textContent ?? "";
+    },
+  );
   return true;
 }
 
@@ -1135,6 +1220,8 @@ function showSourceBlock(pre: HTMLElement, code: HTMLElement) {
   // 渲染标记作废：切回渲染模式时必须重新渲染（否则会被「已渲染过」跳过）。
   delete code.dataset.mermaidDone;
   pre.closest(".block-shell")?.querySelector(".copy-image-btn")?.remove();
+  // 052: 「复制源码」与「复制为图片」同生共死（都是渲染成功才挂、切回源码都撤）。
+  pre.closest(".block-shell")?.querySelector(".copy-source-btn")?.remove();
   syncGutter(pre);
 }
 
@@ -1219,7 +1306,7 @@ async function renderMermaidBlock(code: HTMLElement, theme: MermaidTheme): Promi
   // 047: the figure landed after the effect ran — ride its pre's shared
   // action bar (degraded blocks never get a figure, hence no entry).
   const actions = pre.closest(".block-shell")?.querySelector(".block-actions");
-  addImageCopyEntry(actions, () => fig!.querySelector("svg"));
+  addImageCopyEntry(actions, () => fig!.querySelector("svg"), () => source);
   return true;
 }
 
