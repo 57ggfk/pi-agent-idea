@@ -89,6 +89,9 @@ describe("issue #8 — steer state in the transcript", () => {
     h.state.calls.length = 0;
     usePiStore.setState({
       items: [],
+      // 缺陷 2: steer 的 sendImages 守卫只放行 running。这些用例模拟「pi 在
+      // 跑」时插话，故显式置 running。
+      piStatus: "running",
       isStreaming: false,
       editing: null,
       pendingPrompt: null,

@@ -168,4 +168,58 @@ describe("pi-state: exit cause and stale-model notice", () => {
     expect(usePiStore.getState().model).toEqual({ id: "glm-4", provider: "zai" });
     h.bridge.request = origRequest;
   });
+
+  // -- defect 2: instance gone (pi exited) must be consistent across the whole
+  // chain — no title write, no send, no stale title on restart. --------------
+
+  const dispatchPi = (event: Record<string, unknown>) => h.state.piHandler?.("pi", event);
+
+  it("clears the title state when pi exits (no stale title on restart)", () => {
+    usePiStore.setState({
+      sessionName: "old title",
+      manualTitle: true,
+      autoTitled: true,
+      llmTitled: true,
+    });
+
+    emit({ status: "exited", message: "pi installation removed" });
+
+    const s = usePiStore.getState();
+    expect(s.piStatus).toBe("exited");
+    expect(s.sessionName).toBeUndefined();
+    expect(s.manualTitle).toBe(false);
+    expect(s.autoTitled).toBe(false);
+    expect(s.llmTitled).toBe(false);
+  });
+
+  it("does not title from a message_end when pi is not running", () => {
+    usePiStore.setState({ piStatus: "exited", sessionName: undefined, autoTitled: false, items: [] });
+    // A stale/replayed transcript ending in a user turn must not name anything.
+    dispatchPi({ type: "message_end", message: { role: "user", content: "stale question" } });
+    expect(usePiStore.getState().autoTitled).toBe(false);
+    expect(usePiStore.getState().sessionName).toBeUndefined();
+  });
+
+  it("does not title from a message_end before pi ever started (notStarted)", () => {
+    usePiStore.setState({ piStatus: "notStarted", sessionName: undefined, autoTitled: false, items: [] });
+    dispatchPi({ type: "message_end", message: { role: "user", content: "early" } });
+    expect(usePiStore.getState().autoTitled).toBe(false);
+  });
+
+  it("does not send a message when pi is not running (no rpc, visible failure)", async () => {
+    usePiStore.setState({ piStatus: "exited", items: [] });
+    await usePiStore.getState().send("hello", "auto");
+    const items = usePiStore.getState().items;
+    // The failure is visible (defect 2: "报已退出却还能干活" must not happen).
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.at(-1)?.isError).toBe(true);
+  });
+
+  it("titles normally when pi is running (guard does not break the live path)", () => {
+    usePiStore.setState({ piStatus: "running", sessionName: undefined, autoTitled: false, items: [] });
+    // A live user turn while running still reaches maybeAutoTitle; the RPC is
+    // best-effort here (mock returns {}), but the flag must flip.
+    dispatchPi({ type: "message_end", message: { role: "user", content: "live question" } });
+    expect(usePiStore.getState().autoTitled).toBe(true);
+  });
 });

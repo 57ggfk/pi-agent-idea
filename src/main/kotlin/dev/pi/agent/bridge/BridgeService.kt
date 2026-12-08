@@ -17,6 +17,7 @@ import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.UIUtil
 import dev.pi.agent.process.PiConnectionState
+import dev.pi.agent.process.PiLocator
 import dev.pi.agent.process.PiModelReload
 import dev.pi.agent.process.PiProcessManager
 import dev.pi.agent.rpc.PiRpcClient
@@ -196,7 +197,18 @@ class BridgeService(private val project: Project) : Disposable {
                 "manage.mcpLogout" -> dev.pi.agent.manage.PiManage.mcpLogout(params)
                 "manage.packagesList" -> dev.pi.agent.manage.PiManage.packagesList()
                 "manage.packageInstall" -> dev.pi.agent.manage.PiManage.packageInstall(params)
-                "manage.packageRemove" -> dev.pi.agent.manage.PiManage.packageRemove(params)
+                "manage.packageRemove" -> {
+                    val result = dev.pi.agent.manage.PiManage.packageRemove(params)
+                    // 缺陷 2: 删的是 pi 安装本身（唯一实例）时，运行中的进程
+                    // 与 slot 状态全部失效——否则 UI 会看到一个已不存在的
+                    // 实例仍在 Running（stale），标题/发送仍能“干活”，而
+                    // 实例其实已经没了。刷新定位后把「exited」推给前端，
+                    // 整条链路一致。
+                    if (PiLocator.locate(forceRefresh = true) == null) {
+                        PiProcessManager.getInstance(project).invalidateAll("pi installation removed")
+                    }
+                    result
+                }
                 // 033: version check and gallery search; the broken single-package
                 // `pi update <source>` RPC is gone (FR-004) — upgrades are
                 // version-pinned installs issued by the frontend.
