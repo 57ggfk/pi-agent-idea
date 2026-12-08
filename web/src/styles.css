@@ -6277,7 +6277,7 @@ button {
    running fine — so it wears the warning tone, not the error one. */
 .notice-banner {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
   padding: 6px 12px;
   background: var(--warning-soft);
@@ -6289,6 +6289,24 @@ button {
   flex: 1 1 auto;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* 051: the dismiss affordance — the notice is temporary, not a fixture. */
+.notice-banner-dismiss {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  background: none;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.notice-banner-dismiss:hover {
+  opacity: 1;
 }
 
 /* The reason wraps instead of being clipped: an exit banner that hides half
