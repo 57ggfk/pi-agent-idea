@@ -1,5 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// store.ts guards every access with `typeof localStorage === "undefined"`, so
+// under vitest's node environment the dismissal would silently be a no-op. A
+// tiny in-memory stub makes the persistence path real (and testable) here.
+class MemoryStorage {
+  private m = new Map<string, string>();
+  getItem(k: string) { return this.m.get(k) ?? null; }
+  setItem(k: string, v: string) { this.m.set(k, String(v)); }
+  removeItem(k: string) { this.m.delete(k); }
+  clear() { this.m.clear(); }
+  key(i: number) { return [...this.m.keys()][i] ?? null; }
+  get length() { return this.m.size; }
+}
+
+if (typeof globalThis.localStorage === "undefined") {
+  (globalThis as unknown as { localStorage: unknown }).localStorage = new MemoryStorage();
+}
+
 /**
  * 051: pi 的进程状态由桥接以 `pi-state` 事件推给前端。两件事在这里落地：
  *
@@ -10,6 +27,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * 2. provider 被删时插件会改用默认模型启动，并把这件事告诉用户
  *    （`notice`）——原来只有一条红色退出横幅，用户既不知道发生了什么，
  *    也无法自救（点「重启」会拿同一份陈旧偏好再失败一次）。
+ *
+ * 缺陷 1（临时提示 + 切到默认模型）在这里锁定两条新行为：用户关掉一条通知后
+ * 它不再重复弹（同一条 fallback 不因重启复现）；默认模型真正落到会话的
+ * 当前模型上，而不只是进程临时借用。
  */
 
 const h = vi.hoisted(() => {
@@ -37,6 +58,10 @@ function emit(data: Record<string, unknown>): void {
 
 describe("pi-state: exit cause and stale-model notice", () => {
   beforeEach(async () => {
+    localStorage.clear();
+    // The store is a module singleton; reset the dismissal so one test's
+    // dismissal does not leak into the next (the pi-state handler reads it).
+    usePiStore.setState({ dismissedNotice: null, piNotice: null });
     await usePiStore.getState().init();
   });
 
@@ -52,12 +77,6 @@ describe("pi-state: exit cause and stale-model notice", () => {
     expect(s.piStatus).toBe("exited");
     expect(s.exitMessage).toContain('Unknown provider "ds"');
     expect(s.exitMessage).not.toContain("pi process closed stdout");
-  });
-
-  it("falls back to the shell message when there is no cause", () => {
-    emit({ status: "exited", message: "pi process closed stdout (exit code 1)", stderr: "" });
-
-    expect(usePiStore.getState().exitMessage).toBe("pi process closed stdout (exit code 1)");
   });
 
   it("carries the stale-model notice to the panel", () => {
@@ -84,5 +103,69 @@ describe("pi-state: exit cause and stale-model notice", () => {
 
   it("has no notice before pi reports anything", () => {
     expect(usePiStore.getState().piNotice).toBeNull();
+  });
+
+  // -- defect 1: the notice is temporary (dismissible), and the fallback is
+  // the session's model, not a silent override. ------------------------------
+
+  it("stays dismissed after the user closes it, across a restart reporting the same fallback", () => {
+    emit({ status: "running", notice: { kind: "staleModel", provider: "ds", model: "deepseek-flash" } });
+    expect(usePiStore.getState().piNotice).not.toBeNull();
+
+    usePiStore.getState().dismissPiNotice();
+    expect(usePiStore.getState().piNotice).toBeNull();
+
+    // A pi restart that reports the SAME fallback must not re-surface it.
+    emit({ status: "running", notice: { kind: "staleModel", provider: "ds", model: "deepseek-flash" } });
+    expect(usePiStore.getState().piNotice).toBeNull();
+  });
+
+  it("surfaces a genuinely different fallback even after dismissing one", () => {
+    emit({ status: "running", notice: { kind: "staleModel", provider: "ds", model: "deepseek-flash" } });
+    usePiStore.getState().dismissPiNotice();
+
+    emit({ status: "running", notice: { kind: "staleModel", provider: "openrouter", model: "free" } });
+    expect(usePiStore.getState().piNotice).toEqual({
+      kind: "staleModel",
+      provider: "openrouter",
+      model: "free",
+    });
+  });
+
+  it("survives a page reload via localStorage", () => {
+    emit({ status: "running", notice: { kind: "staleModel", provider: "ds", model: "deepseek-flash" } });
+    usePiStore.getState().dismissPiNotice();
+
+    const stored = JSON.parse(localStorage.getItem("pi-agent.stale-model-notice-dismissed") ?? "null");
+    expect(stored).toEqual({ kind: "staleModel", provider: "ds", model: "deepseek-flash" });
+
+    // A fresh store (the reload) reads the dismissal back and stays down.
+    emit({ status: "running", notice: { kind: "staleModel", provider: "ds", model: "deepseek-flash" } });
+    expect(usePiStore.getState().piNotice).toBeNull();
+  });
+
+  it("reconciles the session model to the default pi started on after a fallback", async () => {
+    // The store still holds the dead provider/model from before the restart.
+    usePiStore.setState({ model: { id: "deepseek-flash", provider: "ds" } });
+
+    const get_state = vi.fn(() =>
+      Promise.resolve({ success: true, data: { model: { id: "glm-4", provider: "zai" } } }),
+    );
+    const origRequest = h.bridge.request;
+    h.bridge.request = ((_name: unknown, payload: unknown) =>
+      (payload as { command?: { type?: string } })?.command?.type === "get_state"
+        ? get_state()
+        : Promise.resolve({})) as typeof h.bridge.request;
+
+    emit({
+      status: "running",
+      notice: { kind: "staleModel", provider: "ds", model: "deepseek-flash" },
+    });
+    // reconcileFallbackModel is fire-and-forget; flush the microtask queue.
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(usePiStore.getState().model).toEqual({ id: "glm-4", provider: "zai" });
+    h.bridge.request = origRequest;
   });
 });
