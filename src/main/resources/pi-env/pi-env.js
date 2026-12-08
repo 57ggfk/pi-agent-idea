@@ -26,26 +26,30 @@
  * without this extension (FR-010, the settings switch writes enabled:false).
  *
  * 052 渲染能力声明：插件自带，与 IDE snapshot 无关。无论 snapshot 是否存在，
- * 每轮 before_agent_start 都会把下面这段追加到 system prompt，让模型知道聊天
- * 面板能渲染哪些块、以及渲染块上有哪些交互能力，从而自主决定输出形式
- * （```latex/```math 围栏还是 $…$；用源码还是图片形式复制）。**不写实现细节、
- * 不写全部能力清单**——只声明围栏公式块这一新增能力，其余留给模型推断。
+ * 每轮 before_agent_start 都会把下面这段追加到 system prompt，按输出形式
+ * （内联 vs 代码围栏）与适用场景告知模型，由模型自主选择。**不写实现细节、
+ * 不写全部能力清单**——只声明 SVG / 公式 / Mermaid 三类的输出方式。
  */
 import { readFileSync, writeFileSync } from "node:fs";
 
 /**
  * 渲染能力声明（英文，给模型读，与 PiEnvSnapshot.render 输出同构）。
  *
- * 只声明新增能力 + 交互能力，不写实现细节、不写全部能力清单。模型看到后自己
- * 决定输出形式（围栏块 vs $…$；复制时给源码还是给图片）。
+ * 结构照用户给的低端模型输出规范（052 精化轮）：只声明**输出方式与适用场景**，
+ * 不写实现细节、不写全部能力清单。模型据此自己选：内联还是围栏、哪种场景用哪种。
  */
 const RENDER_CAPABILITY_HINT = [
   "# Rendered blocks (Pi Agent plugin)",
   "",
-  "The chat panel can render fenced code blocks in ```latex and ```math as display-level math formulas.",
-  "Each rendered block supports toggling between the rendered figure and its source text, as well as",
-  "copying the source or copying it as a PNG image. When writing a formula, prefer ```latex or ```math",
-  "fenced blocks for display math (rather than inline $$…$$) so the user can interact with the rendered result.",
+  "## Output forms — pick by the situation",
+  "### SVG",
+  "- Inline: emit the `<svg>…</svg>` text directly in the reply — no code fence. For showing a graphic alongside the conversation or a quick preview.",
+  "- Fenced: wrap the SVG in a ```svg code fence. For complex diagrams the user may want to copy or edit.",
+  "### Formulas",
+  "- Inline: emit the LaTeX directly — no code fence. For a formula attached to the conversation or a quick preview.",
+  "- Fenced: wrap the LaTeX in a ```latex (or ```math) code fence. For complex formulas the user may want to copy or edit.",
+  "### Mermaid diagrams",
+  "- Fenced only: wrap the diagram in a ```mermaid code fence. Inline output is not applicable — it would render as a plain code block.",
 ].join("\n");
 
 export default function (pi) {
