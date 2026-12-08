@@ -151,12 +151,38 @@ describe("pi-env extension (032)", () => {
       extension(pi);
       delete process.env.PI_IDE_ENV_SNAPSHOT;
       const result = (await handlers["before_agent_start"]({ systemPrompt: "You are pi." })) as { systemPrompt: string };
+      // 052 精化轮：声明三类块的输出方式（内联 vs 围栏）+ 适用场景。
+      expect(result.systemPrompt).toContain("### SVG");
+      expect(result.systemPrompt).toContain("### Formulas");
+      expect(result.systemPrompt).toContain("### Mermaid diagrams");
+      expect(result.systemPrompt).toContain("pick by the situation");
+    });
+
+    it("declares inline and fenced forms for SVG and formulas with their scenarios", async () => {
+      const { pi, handlers } = fakePi();
+      extension(pi);
+      delete process.env.PI_IDE_ENV_SNAPSHOT;
+      const result = (await handlers["before_agent_start"]({ systemPrompt: "You are pi." })) as { systemPrompt: string };
+      // SVG：内联 = 直接输出 `<svg>…</svg>` 不带围栏（对话附带展示、快速预览）；
+      // 围栏 = ```svg（复杂图形、可复制修改）。
+      expect(result.systemPrompt).toContain("```svg");
+      expect((result.systemPrompt.match(/- Inline:/g) ?? []).length).toBe(2);
+      expect((result.systemPrompt.match(/- Fenced:/g) ?? []).length).toBe(2);
+      expect(result.systemPrompt).toContain("quick preview");
+      expect(result.systemPrompt).toContain("copy or edit");
+      // 公式：围栏形式覆盖 latex 与 math 两种围栏语言。
       expect(result.systemPrompt).toContain("```latex");
       expect(result.systemPrompt).toContain("```math");
-      // 交互能力用小写动词短语（copying the source / copying it as a PNG image），
-      // 不是 UI 按钮大写标签 —— 提示给模型读，不是按钮。
-      expect(result.systemPrompt).toContain("copying the source");
-      expect(result.systemPrompt).toContain("copying it as a PNG image");
+    });
+
+    it("declares Mermaid as fenced-only", async () => {
+      const { pi, handlers } = fakePi();
+      extension(pi);
+      delete process.env.PI_IDE_ENV_SNAPSHOT;
+      const result = (await handlers["before_agent_start"]({ systemPrompt: "You are pi." })) as { systemPrompt: string };
+      expect(result.systemPrompt).toContain("```mermaid");
+      expect(result.systemPrompt).toContain("Fenced only");
+      expect(result.systemPrompt).toContain("plain code block");
     });
 
     it("does NOT include implementation details in the hint", async () => {
@@ -164,11 +190,12 @@ describe("pi-env extension (032)", () => {
       extension(pi);
       delete process.env.PI_IDE_ENV_SNAPSHOT;
       const result = (await handlers["before_agent_start"]({ systemPrompt: "You are pi." })) as { systemPrompt: string };
-      // 不写实现细节：不出现 DOMPurify、KaTeX、rasterize 等实现词。
+      // 不写实现细节：不出现 DOMPurify、KaTeX、rasterize、data-* 属性等实现词。
       expect(result.systemPrompt).not.toContain("DOMPurify");
       expect(result.systemPrompt).not.toContain("KaTeX");
       expect(result.systemPrompt).not.toContain("rasterize");
       expect(result.systemPrompt).not.toContain("foreignObject");
+      expect(result.systemPrompt).not.toContain("data-latex-source");
     });
 
     it("keeps pi's built-in prompt intact (append, not replace)", async () => {
