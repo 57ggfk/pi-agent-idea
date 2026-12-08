@@ -81,44 +81,52 @@ describe("pi-env extension (032)", () => {
     expect(result.systemPrompt.endsWith("ENV-BLOCK")).toBe(true);
   });
 
-  it("emits the bare snapshot when the current prompt is empty", async () => {
+  it("appends the render-capability hint before the snapshot when the current prompt is empty", async () => {
     const { pi, handlers } = fakePi();
     extension(pi);
     process.env.PI_IDE_ENV_SNAPSHOT = writeSnapshot({ enabled: true, text: "ONLY" });
     const result = (await handlers["before_agent_start"]({ systemPrompt: "" })) as { systemPrompt: string };
-    expect(result.systemPrompt).toBe("ONLY");
+    // 052：渲染能力声明始终在前（current 为空时它就是开头），snapshot 追加在它后面。
+    expect(result.systemPrompt.startsWith("# Rendered blocks (Pi Agent plugin)")).toBe(true);
+    expect(result.systemPrompt.endsWith("\n\nONLY")).toBe(true);
   });
 
-  it("returns undefined when the flag is disabled (FR-010: prompt stays as-is)", async () => {
+  it("keeps only the render hint (drops the snapshot) when the flag is disabled (FR-010)", async () => {
     const { pi, handlers } = fakePi();
     extension(pi);
     process.env.PI_IDE_ENV_SNAPSHOT = writeSnapshot({ enabled: false, text: "SHOULD-NOT-APPEAR" });
-    const result = await handlers["before_agent_start"]({ systemPrompt: "You are pi." });
-    expect(result).toBeUndefined();
+    const result = (await handlers["before_agent_start"]({ systemPrompt: "You are pi." })) as { systemPrompt: string };
+    // 052：渲染声明与 snapshot 开关无关，snapshot 被丢掉，声明仍在。
+    expect(result.systemPrompt.startsWith("You are pi.")).toBe(true);
+    expect(result.systemPrompt).toContain("Rendered blocks");
+    expect(result.systemPrompt).not.toContain("SHOULD-NOT-APPEAR");
   });
 
-  it("returns undefined when the snapshot file is missing (FR-001 degrade)", async () => {
+  it("still injects the render hint when the snapshot file is missing (FR-001 degrade)", async () => {
     const { pi, handlers } = fakePi();
     extension(pi);
     process.env.PI_IDE_ENV_SNAPSHOT = join(dir, "does-not-exist.json");
-    const result = await handlers["before_agent_start"]({ systemPrompt: "You are pi." });
-    expect(result).toBeUndefined();
+    const result = (await handlers["before_agent_start"]({ systemPrompt: "You are pi." })) as { systemPrompt: string };
+    expect(result.systemPrompt.startsWith("You are pi.")).toBe(true);
+    expect(result.systemPrompt).toContain("Rendered blocks");
   });
 
-  it("returns undefined when no snapshot path is configured", async () => {
+  it("injects the render hint when no snapshot path is configured", async () => {
     const { pi, handlers } = fakePi();
     extension(pi);
     delete process.env.PI_IDE_ENV_SNAPSHOT;
-    const result = await handlers["before_agent_start"]({ systemPrompt: "You are pi." });
-    expect(result).toBeUndefined();
+    const result = (await handlers["before_agent_start"]({ systemPrompt: "You are pi." })) as { systemPrompt: string };
+    expect(result.systemPrompt.startsWith("You are pi.")).toBe(true);
+    expect(result.systemPrompt).toContain("Rendered blocks");
   });
 
-  it("returns undefined on an empty text body", async () => {
+  it("drops an empty snapshot body but keeps the render hint", async () => {
     const { pi, handlers } = fakePi();
     extension(pi);
     process.env.PI_IDE_ENV_SNAPSHOT = writeSnapshot({ enabled: true, text: "   " });
-    const result = await handlers["before_agent_start"]({ systemPrompt: "You are pi." });
-    expect(result).toBeUndefined();
+    const result = (await handlers["before_agent_start"]({ systemPrompt: "You are pi." })) as { systemPrompt: string };
+    expect(result.systemPrompt.startsWith("You are pi.")).toBe(true);
+    expect(result.systemPrompt).toContain("Rendered blocks");
   });
 
   it("stamps lastAppliedAt on a successful injection and never on a skip", async () => {
@@ -135,5 +143,50 @@ describe("pi-env extension (032)", () => {
     process.env.PI_IDE_ENV_SNAPSHOT = skippedFile;
     await handlers["before_agent_start"]({ systemPrompt: "You are pi." });
     expect(JSON.parse(readFileSync(skippedFile, "utf8")).lastAppliedAt).toBeUndefined();
+  });
+
+  describe("render-capability hint (052)", () => {
+    it("appends the render hint even with no snapshot configured", async () => {
+      const { pi, handlers } = fakePi();
+      extension(pi);
+      delete process.env.PI_IDE_ENV_SNAPSHOT;
+      const result = (await handlers["before_agent_start"]({ systemPrompt: "You are pi." })) as { systemPrompt: string };
+      expect(result.systemPrompt).toContain("```latex");
+      expect(result.systemPrompt).toContain("```math");
+      // 交互能力用小写动词短语（copying the source / copying it as a PNG image），
+      // 不是 UI 按钮大写标签 —— 提示给模型读，不是按钮。
+      expect(result.systemPrompt).toContain("copying the source");
+      expect(result.systemPrompt).toContain("copying it as a PNG image");
+    });
+
+    it("does NOT include implementation details in the hint", async () => {
+      const { pi, handlers } = fakePi();
+      extension(pi);
+      delete process.env.PI_IDE_ENV_SNAPSHOT;
+      const result = (await handlers["before_agent_start"]({ systemPrompt: "You are pi." })) as { systemPrompt: string };
+      // 不写实现细节：不出现 DOMPurify、KaTeX、rasterize 等实现词。
+      expect(result.systemPrompt).not.toContain("DOMPurify");
+      expect(result.systemPrompt).not.toContain("KaTeX");
+      expect(result.systemPrompt).not.toContain("rasterize");
+      expect(result.systemPrompt).not.toContain("foreignObject");
+    });
+
+    it("keeps pi's built-in prompt intact (append, not replace)", async () => {
+      const { pi, handlers } = fakePi();
+      extension(pi);
+      delete process.env.PI_IDE_ENV_SNAPSHOT;
+      const builtIn = "You are pi.\n\n# Identity\nYou help with coding tasks.";
+      const result = (await handlers["before_agent_start"]({ systemPrompt: builtIn })) as { systemPrompt: string };
+      expect(result.systemPrompt.startsWith(builtIn)).toBe(true);
+      expect(result.systemPrompt).toContain("Rendered blocks");
+    });
+
+    it("injects the render hint even for the empty-string-array prompt shape", async () => {
+      const { pi, handlers } = fakePi();
+      extension(pi);
+      delete process.env.PI_IDE_ENV_SNAPSHOT;
+      const result = (await handlers["before_agent_start"]({ systemPrompt: [] })) as { systemPrompt: string };
+      expect(result.systemPrompt).toContain("Rendered blocks");
+    });
   });
 });
