@@ -106,9 +106,17 @@ describe("McpToolCatalog rendering", () => {
     expect(html).not.toContain("mcp-tools-deferred-hint");
   });
 
-  it("renders nothing for a failed result", () => {
-    const failed = { ok: false } as McpToolsResult;
-    expect(renderToStaticMarkup(<McpToolCatalog result={failed} t={t} />)).toBe("");
+  it("a failed catalog names the reason instead of rendering nothing (US5-3)", () => {
+    const failed = { ok: false, errorKind: "spawn", error: "spawn npx ENOENT" } as McpToolsResult;
+    const html = renderToStaticMarkup(<McpToolCatalog result={failed} t={t} />);
+    expect(html).toContain("mcp-tools-failed");
+    expect(html).toContain('data-probe-kind="spawn"');
+    expect(html).toContain("command");
+    expect(html).toContain("spawn npx ENOENT");
+  });
+
+  it("no result at all renders nothing", () => {
+    expect(renderToStaticMarkup(<McpToolCatalog result={null} t={t} />)).toBe("");
   });
 
   it("empty tool list explains itself instead of a blank table", () => {

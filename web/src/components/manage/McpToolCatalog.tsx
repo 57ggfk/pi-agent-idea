@@ -19,7 +19,18 @@ export function McpToolCatalog({ result, t }: { result: McpToolsResult | null; t
   // panel measured 1113% of viewport once a catalog opened). The user opens
   // it deliberately.
   const [expanded, setExpanded] = useState(false);
-  if (!result || !result.ok) return null;
+  if (!result) return null;
+  // US5 scenario 3: a server that cannot be reached must SAY why — an empty
+  // list reads as "no tools", and silence after a click reads as nothing
+  // happening (the audit caught exactly this on a failed stdio server).
+  if (!result.ok) {
+    return (
+      <div className="outcome-banner outcome-fail" data-testid="mcp-tools-failed" data-probe-kind={result.errorKind ?? "unknown"}>
+        ✗ {t(`manage.mcp.toolsFailed.${result.errorKind ?? "unknown"}`)}
+        {result.error ? <span className="panel-row-sub">{result.error}</span> : null}
+      </div>
+    );
+  }
   const tools = result.tools ?? [];
   const deferred = result.exposure === "deferred" || result.exposure === "codemode";
   return (

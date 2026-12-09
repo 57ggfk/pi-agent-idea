@@ -52,3 +52,14 @@
 | 目录默认渲染行数 | 59 | 1（摘要） |
 
 截图对比：audit-before-list.png（修复前首屏）vs audit-after-list.png / audit-after-catalog.png（修复后）。
+
+## 六、深挖轮（按钮逐个点验后追加）
+
+真机把每行每个按钮点了一遍，又抓到两个反馈缺失并当场修复：
+
+1. **failed 服务器点「工具」渲染空白**（US5-3 违背）：目录失败时原实现 `return null`，用户点了什么反应都没有。现在按 errorKind 显示原因横幅（spawn→「无法启动服务器命令——请检查命令与参数」等 6 类，中英各一份），附原始错误尾。vitest 断言失败态渲染（mcpTools.test.tsx 11 用例）。
+2. **点「工具」时上一动作的 probe 横幅残留**：旧错误横幅挂在目录上方冒充目录结果。loadTools 现在先清 probe 横幅。
+
+修复后真机数据（同视口）：f1-check 点「工具」→ `data-probe-kind="spawn"` 原因横幅 ✓；jetbrains-mcp 点「工具」→ 摘要「暴露 59 个工具」，展开 59 行，收起 0 行，toggle 文案双向切换 ✓；probe→tools 切换时旧横幅清空 ✓。
+
+行内 6 按钮密度问题维持观察（登录/登出对非 OAuth 服务器冗余，但改动涉及 e2e 重排，留待拍板）。

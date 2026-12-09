@@ -169,6 +169,9 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
 
   /** Loads one server's tool catalog; the saved entry is probed by name+scope. */
   const loadTools = async (args: { name: string; scope: string }) => {
+    // The catalog has its own failure banner now; a probe banner left from
+    // the previous click would be read as this click's result.
+    setProbe(null);
     setToolBusy(args.name);
     try {
       const res = await api.mcpTools({ name: args.name, scope: args.scope });
