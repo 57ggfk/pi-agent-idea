@@ -4,6 +4,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 
 /**
@@ -14,22 +16,23 @@ import java.io.File
  * an MCP endpoint over streamable HTTP on http://127.0.0.1:<port>/stream
  * (the older SSE route is /sse).
  *
- * Two hard facts shape this file:
+ * Where the port comes from — three sources, in this order:
  *
- *  1. The IDE's server classes live in a bundled plugin, not in the
- *     platform, and that plugin does not exist in the 2024.3.1 release this
- *     plugin compiles against (nor in 2023.3, our floor). So there is no
- *     API to ask the running IDE for its port.
- *  2. The port is not fixed AND not persisted: the IDE computes it from a
- *     base (64342) plus a per-product offset, and on 2026.2.3 the
- *     `<config>/options/mcpServer.xml` it writes carries only
- *     `enableMcpServer` — the port it settled on is not written down
- *     anywhere in the config directory.
+ *  1. [SOURCE_CONFIG]: the IDE's own settings file
+ *     `<config>/options/mcpServer.xml`. When it carries an
+ *     `mcpServerPort` option, that is the port. (On 2026.2.3 it does not
+ *     carry one, but a future version may.)
+ *  2. [SOURCE_RUNNING]: the running IDE's discovery record,
+ *     `<APPDATA>/JetBrains/discovery/<pid>-ide-instance.json`, whose
+ *     `properties.mcpServerUrl` carries the full endpoint URL. This is
+ *     where the port actually lives on 2026.2.3 — the IDE writes it there
+ *     when the MCP server starts.
+ *  3. [SOURCE_MANUAL]: what the user types into the settings page.
+ *     Always wins over the others: a typed value is an explicit
+ *     instruction.
  *
- * So the settings page can tell the user WHETHER the IDE's server is
- * switched on (read from that file), but it cannot know the port: the
- * feature stays disabled until the user types the port, which they can
- * read off the IDE's own settings page. The port is never guessed.
+ * When none of the three yields a port the feature stays disabled and
+ * the user is asked for the port. The port is never guessed.
  */
 object JetBrainsMcpServer {
 
@@ -38,6 +41,15 @@ object JetBrainsMcpServer {
 
     /** The streamable-HTTP route the IDE serves (the SSE route is /sse). */
     const val DEFAULT_PATH = "/stream"
+
+    /** The port came from the IDE's own settings file. */
+    const val SOURCE_CONFIG = "config"
+
+    /** The port came from a running IDE's discovery record. */
+    const val SOURCE_RUNNING = "running"
+
+    /** The port was typed by the user. */
+    const val SOURCE_MANUAL = "manual"
 
     /**
      * pi's `deferred` exposure: the tools are not written into every
@@ -79,7 +91,9 @@ object JetBrainsMcpServer {
         val url: String,
         val port: Int,
         val path: String,
-        /** False when the port was typed by the user rather than detected. */
+        /** Where the port came from: config / running / manual. */
+        val source: String = SOURCE_RUNNING,
+        /** False when the port was typed rather than read from the IDE. */
         val detected: Boolean = true,
     ) {
         /** The endpoint as pi's mcp.json wants it. */
@@ -92,55 +106,151 @@ object JetBrainsMcpServer {
     }
 
     /**
-     * What the IDE's own settings file says about its MCP server.
+     * What the plugin could learn about the IDE's MCP server.
      *
-     * `enabled` is read from `enableMcpServer` — that IS written down,
-     * so the settings page can tell the user whether the switch in the IDE
-     * is on. `port` is whatever the file happens to carry: on 2026.2.3 it
-     * carries none, so the port stays unknown and the user types it.
+     * [enabled] is whether the IDE's own settings file says the server is
+     * switched on. [endpoint] is the endpoint when a port was found —
+     * from the settings file or from a running IDE's discovery record.
+     * [candidates] holds every endpoint found, so a machine with several
+     * IDEs running can offer the user a choice instead of silently
+     * picking one.
      */
     data class IdeState(
         /** True when the IDE's MCP server is switched on. */
         val enabled: Boolean = false,
-        /** The port, when the file happens to record one. */
-        val port: Int? = null,
-    ) {
-        /** The endpoint, or null when the port is not known. */
-        val endpoint: Endpoint?
-            get() = port?.let { Endpoint("http://127.0.0.1:$it$DEFAULT_PATH", it, DEFAULT_PATH) }
-    }
+        /** The endpoint, or null when no port could be found. */
+        val endpoint: Endpoint? = null,
+        /** Every endpoint that was found, in discovery order. */
+        val candidates: List<Endpoint> = emptyList(),
+    )
 
     /**
-     * Reads the IDE's MCP server state from its own settings file.
+     * Reads what the plugin can learn about the IDE's MCP server.
      *
-     * The file lives in <config>/options/mcpServer.xml. A missing file
-     * means the server was never enabled — that is the normal state, not
-     * an error.
+     * The settings file is consulted first, then the discovery records of
+     * the IDEs that are currently running. A discovery record only counts
+     * when it carries `properties.mcpServerUrl` — an IDE whose MCP server
+     * is off does not write that key, so PyCharm's record (no MCP server)
+     * never competes with IDEA's.
+     *
+     * [projectPath] narrows the choice to the IDE that has the project
+     * open, when that IDE is among the candidates.
      */
-    fun readIdeState(configRoots: List<File> = ideConfigRoots()): IdeState {
+    fun readIdeState(
+        configRoots: List<File> = ideConfigRoots(),
+        discoveryDir: File = discoveryDir(),
+        projectPath: String? = null,
+    ): IdeState {
+        var enabled = false
+        val fromConfig = mutableListOf<Endpoint>()
         for (root in configRoots) {
             val file = File(root, "options/mcpServer.xml")
             if (!file.isFile) continue
             val xml = file.readText()
-            return IdeState(
-                enabled = isEnabled(xml),
-                port = readPort(xml),
+            if (isEnabled(xml)) enabled = true
+            val port = readPort(xml) ?: continue
+            fromConfig += Endpoint(
+                url = "http://127.0.0.1:$port$DEFAULT_PATH",
+                port = port,
+                path = DEFAULT_PATH,
+                source = SOURCE_CONFIG,
             )
         }
-        return IdeState()
+
+        val fromRunning = runningEndpoints(discoveryDir, projectPath)
+        val candidates = fromConfig + fromRunning
+        if (candidates.isEmpty()) return IdeState(enabled = enabled)
+        // Prefer the endpoint of the IDE that has this project open; among
+        // equals, the settings file wins (it is the IDE's own declaration).
+        val preferred = candidates.firstOrNull { it.source == SOURCE_CONFIG }
+            ?: candidates.first()
+        return IdeState(
+            enabled = enabled || fromRunning.isNotEmpty(),
+            endpoint = preferred,
+            candidates = candidates,
+        )
+    }
+
+    /**
+     * The endpoints of the IDEs that are running with an MCP server.
+     *
+     * Each running IDE writes `<APPDATA>/JetBrains/discovery/<pid>-ide-
+     * instance.json`; the endpoint is in `properties.mcpServerUrl`. Only
+     * records that carry that key are returned — an IDE without the MCP
+     * server switched on writes no key, so it never shows up here.
+     *
+     * When [projectPath] is given, the IDE that has it open comes first:
+     * the user is editing that project's files, so that is the IDE whose
+     * tools they mean.
+     */
+    internal fun runningEndpoints(
+        discoveryDir: File,
+        projectPath: String? = null,
+    ): List<Endpoint> {
+        if (!discoveryDir.isDirectory) return emptyList()
+        val records = discoveryDir.listFiles()
+            ?.filter { it.name.endsWith("-ide-instance.json") }
+            ?.sortedByDescending { it.lastModified() }
+            ?: return emptyList()
+        // The IDE that has the project open comes first: the user is
+        // editing that project's files, so that is the IDE whose tools
+        // they mean. The rest follow, newest first.
+        val matching = mutableListOf<Endpoint>()
+        val others = mutableListOf<Endpoint>()
+        val wanted = projectPath?.replace('\\', '/')
+        for (file in records) {
+            val json = file.readText()
+            val url = readMcpServerUrl(json) ?: continue
+            val endpoint = endpointFromUrl(url) ?: continue
+            val ownsProject = wanted != null && json.contains(wanted)
+            if (ownsProject) matching += endpoint else others += endpoint
+        }
+        return matching + others
+    }
+
+    /**
+     * The `properties.mcpServerUrl` value out of a discovery record.
+     *
+     * The record is the IDE's own JSON, so this reads one key out of the
+     * `properties` object. A file we cannot parse yields null rather than
+     * an error — other IDEs write other shapes here.
+     */
+    internal fun readMcpServerUrl(json: String): String? {
+        return runCatching {
+            val root = Json.parseToJsonElement(json).jsonObject
+            root["properties"]?.jsonObject?.get("mcpServerUrl")?.jsonPrimitive?.content
+        }.getOrNull()
+    }
+
+    /**
+     * The endpoint out of an MCP server URL, or null when the URL is not one.
+     */
+    internal fun endpointFromUrl(url: String): Endpoint? {
+        val match = Regex("^https?://(?:127\\.0\\.0\\.1|localhost):(\\d+)(/.*)?$").find(url.trim())
+            ?: return null
+        val port = match.groupValues[1].toIntOrNull() ?: return null
+        val path = match.groupValues[2].ifEmpty { DEFAULT_PATH }
+        return Endpoint(
+            url = "http://127.0.0.1:$port$path",
+            port = port,
+            path = path,
+            source = SOURCE_RUNNING,
+        )
     }
 
     /**
      * The endpoint of the running IDE, or null when the port is not known.
      *
      * There is deliberately NO fallback to a default port: the IDE derives
-     * its port from a base plus a per-product offset and does not record it,
-     * so a guessed port would silently point at the wrong server (or at
-     * nothing). The caller disables the feature instead and lets the user
-     * type the port they can read off the IDE's settings page.
+     * its port from a base plus a per-product offset, so a guessed port
+     * would silently point at the wrong server (or at nothing). The caller
+     * disables the feature instead and lets the user type the port.
      */
-    fun detectEndpoint(configRoots: List<File> = ideConfigRoots()): Endpoint? =
-        readIdeState(configRoots).endpoint
+    fun detectEndpoint(
+        configRoots: List<File> = ideConfigRoots(),
+        discoveryDir: File = discoveryDir(),
+        projectPath: String? = null,
+    ): Endpoint? = readIdeState(configRoots, discoveryDir, projectPath).endpoint
 
     /**
      * Whether the IDE's MCP server is switched on.
@@ -197,10 +307,24 @@ object JetBrainsMcpServer {
     }
 
     /**
+     * Where the running IDEs publish their instance records.
+     */
+    fun discoveryDir(): File {
+        val appData = System.getenv("APPDATA") ?: return File("", "discovery")
+        return File(File(appData, "JetBrains"), "discovery")
+    }
+
+    /**
      * The endpoint for a port the user typed.
      */
     fun endpointForPort(port: Int): Endpoint =
-        Endpoint("http://127.0.0.1:$port$DEFAULT_PATH", port, DEFAULT_PATH, detected = false)
+        Endpoint(
+            url = "http://127.0.0.1:$port$DEFAULT_PATH",
+            port = port,
+            path = DEFAULT_PATH,
+            source = SOURCE_MANUAL,
+            detected = false,
+        )
 
     /**
      * True when pi already has an entry for the IDE's server. The settings

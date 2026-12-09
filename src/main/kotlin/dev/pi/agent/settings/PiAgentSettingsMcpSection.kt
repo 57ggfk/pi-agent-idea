@@ -39,7 +39,7 @@ import kotlinx.serialization.json.put
  *
  * The pure helpers ([parseLines], [toAddParams]) carry the field contract:
  * unit tests cover "KEY=VALUE" parsing, flag fallback and the
- * direct/exposure default without ever constructing a Swing panel.
+ * deferred/exposure default without ever constructing a Swing panel.
  */
 class PiAgentSettingsMcpSection private constructor() {
 
@@ -78,7 +78,8 @@ class PiAgentSettingsMcpSection private constructor() {
          * command AND a blank url is rejected by the caller before this
          * runs (both filled is a validation error at the button, not here);
          * exposure falls back to [PiMcpConfig.DEFAULT_EXPOSURE] so a newly
-         * added server is directly callable by the model by default.
+         * added server keeps its tools out of every system prompt until the
+         * model asks for them.
          */
         fun toAddParams(
             name: String,

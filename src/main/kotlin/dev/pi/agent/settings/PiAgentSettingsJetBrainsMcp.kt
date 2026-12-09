@@ -1,5 +1,6 @@
 package dev.pi.agent.settings
 
+import com.intellij.openapi.project.ProjectManager
 import dev.pi.agent.PiAgentBundle
 import dev.pi.agent.manage.JetBrainsMcpServer
 import dev.pi.agent.manage.PiMcpConfig
@@ -30,11 +31,12 @@ import kotlinx.serialization.json.put
  *    are not written into every system prompt; the model loads them when
  *    it needs them. `direct` is one click away for when the IDE tools are
  *    used constantly, and it carries a warning with the measured cost.
- *  - The port is never guessed. It is read from the IDE's own settings
- *    file; when that file is absent the block stays disabled and the user
- *    types the port (a typed port always wins over the detected one).
- *  - The UI says where to turn the IDE's server on, because without that
- *    the port is nowhere to be found.
+ *  - The port is never guessed. It is read from the IDE (its settings file,
+ *    or the running IDE's discovery record); when neither yields one the
+ *    block stays disabled and the user types the port. A typed port always
+ *    wins over a detected one.
+ *  - The UI says where the port came from and where to turn the IDE's
+ *    server on, because without that the port is nowhere to be found.
  */
 class PiAgentSettingsJetBrainsMcp private constructor() {
 
@@ -62,10 +64,10 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         /**
          * The endpoint the block works with.
          *
-         * The user's port wins over the detected one: they may be looking
-         * at a different IDE than the config file we found, and a typed
+         * The user's port wins over anything the plugin found: they may be
+         * looking at a different IDE than the one we detected, and a typed
          * value is an explicit instruction. Returns null when neither is
-         * available - the port is never guessed.
+         * available — the port is never guessed.
          */
         fun resolveEndpoint(detected: JetBrainsMcpServer.Endpoint?, typedPort: Int?): JetBrainsMcpServer.Endpoint? {
             if (typedPort != null && typedPort > 0) {
@@ -80,7 +82,12 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
     }
 
     private fun content(agentDir: File): JComponent {
-        val ideState = JetBrainsMcpServer.readIdeState()
+        // The project the user is editing decides which running IDE's
+        // endpoint is the relevant one.
+        val projectPath = ProjectManager.getInstance().openProjects
+            .firstOrNull { !it.isDisposed }
+            ?.basePath
+        val ideState = JetBrainsMcpServer.readIdeState(projectPath = projectPath)
         val detected = ideState.endpoint
 
         val nameField = JTextField(JetBrainsMcpServer.SERVER_NAME)
@@ -213,21 +220,37 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
 
         c.gridy = row++
         c.gridwidth = 2
-        // Three states, told apart because the user's next step differs:
-        // the port is known, the IDE is on but the port is not written down,
-        // or the IDE's server is off altogether.
+        // The port's provenance: read from the IDE's settings file, read
+        // from a running IDE, or typed by the user.
         val hint = JLabel(
             when {
-                detected != null ->
-                    PiAgentBundle.message("settings.jetbrainsMcp.detected", detected.port)
-                ideState.enabled ->
+                detected == null && ideState.enabled ->
                     PiAgentBundle.message("settings.jetbrainsMcp.enabledPortUnknown")
-                else ->
+                detected == null ->
                     PiAgentBundle.message("settings.jetbrainsMcp.notDetected")
+                detected.source == JetBrainsMcpServer.SOURCE_CONFIG ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.portFromConfig", detected.port)
+                else ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.portFromRunning", detected.port)
             }
         )
         panel.add(hint, c)
         c.gridwidth = 1
+
+        // More than one IDE running with an MCP server: say so instead of
+        // silently using one of them.
+        if (ideState.candidates.size > 1) {
+            c.gridy = row++
+            c.gridwidth = 2
+            val others = JLabel(
+                PiAgentBundle.message(
+                    "settings.jetbrainsMcp.multipleIdes",
+                    ideState.candidates.joinToString(", ") { it.port.toString() },
+                )
+            )
+            panel.add(others, c)
+            c.gridwidth = 1
+        }
 
         c.gridy = row++
         c.gridwidth = 2

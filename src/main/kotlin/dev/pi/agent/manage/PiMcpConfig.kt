@@ -233,8 +233,9 @@ object PiMcpConfig {
      * [params] carries the form's fields, all optional except [name] and one
      * transport:
      *  - name, command XOR url, args (string array), env / headers (string
-     *    maps), cwd, exposure (default "direct" — the plugin's口径 is that a
-     *    newly added server is directly callable by the model), description,
+     *    maps), cwd, exposure (default "deferred" — the plugin's口径 is that
+     *    a newly added server's tools stay out of every system prompt until
+     *    the model asks for them), description,
      *    enabled (default true → field omitted, exactly like `pi mcp add`).
      *
      * Writing directly (instead of spawning `pi mcp add`) keeps the settings
