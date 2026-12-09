@@ -10,8 +10,8 @@
 | stdio 命令不存在 | spawn 分类 | ✗ 无法启动命令（spawn no-such-cmd-xyz ENOENT） | PASS |
 | http 正常（IDE MCP server 64342） | 连接成功 59 工具 | ✓ 连接成功 — 59 个工具，68ms | PASS |
 | http 超时（不可路由地址 10.255.255.1） | 超时分类 | ✗ 超时（等待 19ms）— fetch failed | PASS（分类正确） |
-| http 鉴权失败（127.0.0.1:9） | auth 分类 | ✗ 超时（fetch failed）——该端口无服务，TCP 拒绝在 pi-mcp 侧归为网络失败 | AMBIGUOUS：本地无 401 服务可测，auth 分类由 vitest 夹具覆盖（manage.mcpProbe=auth），真机暂无 401 端点 |
-| http 格式错误 | format 分类 | 同上（拒绝连接归 timeout） | AMBIGUOUS：同上，format 由夹具覆盖 |
+| http 鉴权失败（假端点 17501 返回 401） | auth 分类 | ✗ 需要鉴权（MCP server requires authentication）— 请用「登录」完成 OAuth | PASS（真机：假端点返回 401，前端走 auth 独立文案） |
+| http 格式错误（假端点 17502 返回坏 JSON） | 失败分类（非 timeout） | ✗ 服务器返回协议错误（Invalid JSON-RPC message） | PASS（真机：pi-mcp 把非法 JSON-RPC 归 protocol 分类，前端有独立 protocol 文案——原预期「format」实为 tools/list 结果结构非法，与坏 JSON-RPC 响应是两回事，已澄清口径） |
 | http 网络不可达（192.0.2.1 TEST-NET） | timeout/网络 | ✗ 超时（fetch failed） | PASS |
 
 ## 二、交互路径
@@ -39,11 +39,20 @@
 
 探针进程清点：连续探针后 5 分钟内新起 node 进程 = 0；探针 finally 里 await client.close() 销毁传输；PiCliRunner 超时路径 destroyForcibly 整树。
 
-## 五、遗留 AMBIGUOUS（下一步）
+## 五、AMBIGUOUS 补测结果（2026-12-10 收尾轮）
 
-1. http auth/format 真机分类：需要一个真实返回 401/坏 JSON 的 HTTP MCP 端点（本机无）。建议：起一个返回 401 的假 MCP HTTP 服务再真机点一次，或接受夹具覆盖。
-2. stdio-ok 真机端到端：fixture 重建后直连探针 PASS（1 工具/93ms），IDE 内表单探针在 fixture 缺失时如实报连不上——非缺陷，是测试资产缺失（已落 scripts/mcp-stdio-fixture.cjs）。
+1. **http auth PASS**：起临时假端点（node，127.0.0.1:17501，POST 一律 401 + WWW-Authenticate），IDE 内表单填该 URL 点探针 → 数据-probe-kind="auth"，文案「✗ 需要鉴权（MCP server requires authentication）— 请用「登录」完成 OAuth」（截图 deep-http-auth-401.png）。
+2. **http format PASS（口径澄清）**：假端点 17502 返回非 MCP JSON（{"not_a_mcp_response":true}），真机点探针 → data-probe-kind="protocol"，文案「✗ 服务器返回协议错误（Invalid JSON-RPC message）」。pi-mcp 把非法 JSON-RPC 归 protocol 分类（前端有独立 protocol 文案，非 timeout）；tasks.md 的「format」实指 tools/list 结果结构非法，与坏 JSON-RPC 响应是两回事。截图 deep-http-bad-json.png。假端点脚本用完即杀（web/fake-mcp-endpoints.cjs）。
+3. stdio-ok 真机端到端：fixture 落 scripts/mcp-stdio-fixture.cjs 后直连探针 PASS（1 工具/93ms），非缺陷。
 
-## 六、布局对齐（用户 00:17 追加指示）
+## 六、新用户视角终检（2026-12-10 收尾轮）
+
+第一次打开 MCP tab 的第一印象（真机走查）：
+- **空态**：无服务器时显示「尚未配置任何 MCP 服务器。」，顶部「+ 添加服务器」按钮醒目——_entry 点明下一步做什么_.
+- **表单引导**：协议选择器三个选项自带说明（「协议（stdio / Streamable HTTP）」「stdio — 本地命令」「Streamable HTTP — URL」）；名称输入框 placeholder 写明字符规则（字母、数字、_ -）且带必填标记；exposure 选择器下方常驻一句 direct/deferred 的上下文代价说明。未选协议时 transport 字段全部隐藏（单测 isFieldVisible 覆盖），引导顺序是「先选协议→再填该协议的字段」，无空白表单让人茫然。
+- **行内可发现性**：每行右侧紧凑按钮组（测试连接/工具/登录/登出/移除），测试连接与工具目录是核心功能且与参考 tab 按钮密度一致。
+- **判定**：无引导缺失——「怎么添加、怎么测、怎么看工具」三个问题都有直接入口。终检截图 firsttime-form.png（表单首屏，协议选择器+名称必填+exposure 说明）。
+
+## 七、布局对齐（用户 00:17 追加指示）
 
 参考 tab（扩展包/AGENTS.md）实测模式 = 顶部工具条 + 徽章行（名称+徽章+状态行）+ 右侧紧凑文字按钮。MCP tab 结构已同族，差距在行内 6 按钮密度——已加 .mcp-panel 作用域紧凑样式（按钮高 28px/宽 40-74），真机截图 ref-packages.png / ref-agents.png vs audit-after-compact.png 对照。
