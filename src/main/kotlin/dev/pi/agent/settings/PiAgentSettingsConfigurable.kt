@@ -73,13 +73,25 @@ class PiAgentSettingsConfigurable : Configurable {
         // Project to resolve project-scope `.pi/mcp.json` against — the block
         // manages the user-level file (project scope stays where the manage
         // tab's MCP panel can resolve a real trusted project).
+        val agentDir = dev.pi.agent.manage.PiCliRunner.agentDir()
         c.gridy = 4
-        panel.add(JLabel(dev.pi.agent.PiAgentBundle.message("settings.mcpTitle")), c)
+        panel.add(JLabel(dev.pi.agent.PiAgentBundle.message("settings.jetbrainsMcpTitle")), c)
         c.gridy = 5
         c.gridwidth = 2
         panel.add(
             MutableCollapsiblePanel(
-                PiAgentSettingsMcpSection.build(null, dev.pi.agent.manage.PiCliRunner.agentDir()),
+                PiAgentSettingsJetBrainsMcp.build(agentDir),
+                dev.pi.agent.PiAgentBundle.message("settings.jetbrainsMcp"),
+            ),
+            c,
+        )
+        c.gridy = 6
+        panel.add(JLabel(dev.pi.agent.PiAgentBundle.message("settings.mcpTitle")), c)
+        c.gridy = 7
+        c.gridwidth = 2
+        panel.add(
+            MutableCollapsiblePanel(
+                PiAgentSettingsMcpSection.build(null, agentDir),
                 dev.pi.agent.PiAgentBundle.message("settings.mcp"),
             ),
             c,
