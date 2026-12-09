@@ -808,6 +808,18 @@ export const en = {
   "manage.mcp.loginTitle": "OAuth sign-in",
   "manage.mcp.logout": "Logout",
   "manage.mcp.remove": "Remove",
+  "manage.mcp.ph.cwd": "working directory (stdio)",
+  "manage.mcp.ph.env": "env (one KEY=VALUE per line)",
+  "manage.mcp.ph.headers": "headers (one KEY:VALUE per line)",
+  "manage.mcp.ph.description": "description (shown in the system prompt)",
+  "manage.mcp.exposureDefault": "exposure (default {{default}})",
+  "manage.mcp.exposure.direct": "direct — model calls it directly",
+  "manage.mcp.exposure.deferred": "deferred — offered on request",
+  "manage.mcp.exposure.hidden": "hidden — not exposed to the model",
+  "manage.mcp.commandAndUrl": "A server is either a command or a URL, not both",
+  "manage.mcp.nameRequired": "Enter a server name first",
+  "manage.mcp.commandOrUrl": "Fill in a command or a URL first",
+  "manage.mcp.badExposure": "unknown exposure mode",
 
   // -- diagnostics (same story — this panel shipped English-only in 036) ------
   "manage.diag.status.ready": "Ready",

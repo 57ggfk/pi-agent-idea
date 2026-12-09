@@ -1,0 +1,40 @@
+package dev.pi.agent.settings
+
+import java.awt.BorderLayout
+import javax.swing.JComponent
+import javax.swing.JPanel
+import javax.swing.JToggleButton
+
+/**
+ * A minimal collapsible panel (JToggleButton + content) — the platform's
+ * JBCollapsiblePanel is not on the 2024.3 baseline this plugin compiles
+ * against, and the Settings page only needs show/hide.
+ *
+ * Plain Swing on purpose: the IntelliJ wrappers do not expose Kotlin
+ * synthetic properties consistently across the supported IDE range.
+ */
+internal class MutableCollapsiblePanel(content: JComponent, title: String) : JPanel(BorderLayout()) {
+
+    private val header: JToggleButton = JToggleButton(title)
+    private val body: JComponent = content
+
+    var isContentVisible: Boolean
+        get() = body.parent === this
+        set(value) {
+            if (value == (body.parent === this)) return
+            if (value) {
+                add(body, BorderLayout.CENTER)
+            } else if (body.parent === this) {
+                remove(body)
+            }
+            revalidate()
+            repaint()
+        }
+
+    init {
+        add(header, BorderLayout.NORTH)
+        header.addActionListener {
+            isContentVisible = header.isSelected
+        }
+    }
+}

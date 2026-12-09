@@ -54,7 +54,17 @@ object PiManage {
         }
     }
 
-    fun mcpAdd(params: JsonObject): JsonObject {
+    /**
+     * Adds a server through pi's own CLI so its validation stays the source
+     * of truth. The form's advanced fields ride the flags pi 1.7.0 accepts
+     * (--exposure / --cwd / --header / --description); a blank exposure
+     * falls back to pi's CLI default rather than forcing one here — the
+     * settings panel is the surface that pins "direct" for new servers.
+     */
+    fun mcpAdd(
+        params: JsonObject,
+        runner: (List<String>, File?) -> CliResult = { a, d -> PiCliRunner.run(a, workingDir = d) },
+    ): JsonObject {
         val name = params.string("name") ?: return error("missing name")
         val args = mutableListOf("mcp", "add", name)
         params.string("url")?.let {
@@ -65,11 +75,15 @@ object PiManage {
             params.array("args")?.forEach { args += it }
             params.objectEntries("env").forEach { (k, v) -> args += listOf("--env", "$k=$v") }
         }
+        params.string("cwd")?.takeIf { it.isNotBlank() }?.let { args += listOf("--cwd", it) }
+        params.objectEntries("headers").forEach { (k, v) -> args += listOf("--header", "$k=$v") }
+        params.string("exposure")?.takeIf { it.isNotBlank() }?.let { args += listOf("--exposure", it) }
+        params.string("description")?.takeIf { it.isNotBlank() }?.let { args += listOf("--description", it) }
         val local = params.boolean("local") == true
         if (local) args += "--local"
         // `--local` writes `<cwd>/.pi/mcp.json`, so the cwd has to be the project.
         val dir = if (local) params.string("projectPath")?.let { File(it) } else null
-        return cliToElement(PiCliRunner.run(args, workingDir = dir))
+        return cliToElement(runner(args, dir))
     }
 
     fun mcpRemove(params: JsonObject): JsonObject {

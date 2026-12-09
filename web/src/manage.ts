@@ -447,7 +447,7 @@ export function manageApi(bridge: Bridge) {
     /** 028: the explicit Node interpreter; empty clears back to discovery. */
     envSetNodePath: (p: { path: string }) => call<EnvInstallResult>("manage.envSetNodePath", p),
     mcpList: () => call<McpListResult>("manage.mcpList"),
-    mcpAdd: (p: { name: string; command?: string; args?: string[]; url?: string; env?: Record<string, string>; local?: boolean }) =>
+    mcpAdd: (p: { name: string; command?: string; args?: string[]; url?: string; env?: Record<string, string>; headers?: Record<string, string>; cwd?: string; description?: string; exposure?: string; local?: boolean }) =>
       call<CliOutcome>("manage.mcpAdd", p),
     mcpRemove: (p: { name: string; local?: boolean }) => call<CliOutcome>("manage.mcpRemove", p),
     mcpLogin: (p: { name: string }) => call<CliOutcome>("manage.mcpLogin", p),

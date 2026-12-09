@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { OutcomeBanner } from "../ManageView";
 import type { manageApi, McpListResult } from "../../manage";
 import { useT } from "../../i18n/useT";
+import { buildMcpAddPayload, type McpAddForm } from "../../lib/mcpAddForm";
 
 export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> }) {
   const { t } = useT();
@@ -10,7 +11,17 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ name: "", command: "", args: "", url: "" });
+  const [form, setForm] = useState<McpAddForm>({
+    name: "",
+    command: "",
+    args: "",
+    url: "",
+    cwd: "",
+    headers: "",
+    env: "",
+    description: "",
+    exposure: "",
+  });
 
   const refresh = useCallback(async () => {
     setBusy(true);
@@ -82,19 +93,17 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   };
 
   const submit = async () => {
-    if (!form.name.trim()) return;
-    const payload: Record<string, unknown> = { name: form.name.trim() };
-    if (form.url.trim()) {
-      payload["url"] = form.url.trim();
-    } else if (form.command.trim()) {
-      payload["command"] = form.command.trim();
-      payload["args"] = form.args.trim() ? form.args.trim().split(/\s+/) : [];
-    } else {
+    const { payload, error } = buildMcpAddPayload(form);
+    if (!payload) {
+      // A field-level refusal carries a translation key; a bad line carries
+      // text that already names the offending line — translating it would
+      // throw the evidence away.
+      setOutcome({ ok: false, error: error && "text" in error ? error.text : t(error?.key ?? "manage.mcp.commandOrUrl") });
       return;
     }
-    await act(api.mcpAdd(payload as { name: string }));
+    await act(api.mcpAdd(payload));
     setShowForm(false);
-    setForm({ name: "", command: "", args: "", url: "" });
+    setForm({ name: "", command: "", args: "", url: "", cwd: "", headers: "", env: "", description: "", exposure: "" });
   };
 
   return (
@@ -139,6 +148,43 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
             placeholder={t("manage.mcp.ph.url")}
             value={form.url}
             onChange={(e) => setForm({ ...form, url: e.target.value })}
+          />
+          <input
+            className="select"
+            placeholder={t("manage.mcp.ph.cwd")}
+            value={form.cwd}
+            onChange={(e) => setForm({ ...form, cwd: e.target.value })}
+          />
+          <select
+            className="select"
+            data-testid="mcp-add-exposure"
+            value={form.exposure || "direct"}
+            onChange={(e) => setForm({ ...form, exposure: e.target.value })}
+          >
+            <option value="">{t("manage.mcp.exposureDefault", { default: "direct" })}</option>
+            <option value="direct">{t("manage.mcp.exposure.direct")}</option>
+            <option value="deferred">{t("manage.mcp.exposure.deferred")}</option>
+            <option value="hidden">{t("manage.mcp.exposure.hidden")}</option>
+          </select>
+          <input
+            className="select"
+            placeholder={t("manage.mcp.ph.description")}
+            value={form.description}
+            onChange={(e) => setForm({ ...form, description: e.target.value })}
+          />
+          <textarea
+            className="select"
+            rows={2}
+            placeholder={t("manage.mcp.ph.env")}
+            value={form.env}
+            onChange={(e) => setForm({ ...form, env: e.target.value })}
+          />
+          <textarea
+            className="select"
+            rows={2}
+            placeholder={t("manage.mcp.ph.headers")}
+            value={form.headers}
+            onChange={(e) => setForm({ ...form, headers: e.target.value })}
           />
           <button className="btn btn-send" data-testid="mcp-add-submit" onClick={() => void submit()}>
             {t("manage.mcp.add")}

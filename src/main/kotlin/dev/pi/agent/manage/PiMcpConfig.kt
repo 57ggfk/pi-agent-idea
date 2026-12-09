@@ -3,8 +3,10 @@ package dev.pi.agent.manage
 import com.intellij.openapi.diagnostic.Logger
 import dev.pi.agent.process.PiTrust
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import java.io.File
@@ -32,6 +34,16 @@ import java.nio.file.StandardCopyOption
  * necessarily change what the project sees, so [setEnabled] reports a warning
  * instead of pretending the switch took effect everywhere.
  */
+/** Form-field readers shared by the settings panel and the bridge payload. */
+private fun JsonObject.stringParam(key: String): String? =
+    (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+private fun JsonObject.arrayParam(key: String): List<String>? =
+    (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { it.isString }?.content }
+
+private fun JsonObject.booleanParam(key: String): Boolean? =
+    (this[key] as? JsonPrimitive)?.content?.toBooleanStrictOrNull()
+
 object PiMcpConfig {
 
     private val LOG = Logger.getInstance(PiMcpConfig::class.java)
@@ -62,7 +74,7 @@ object PiMcpConfig {
     )
 
     /** One configured server as it appears in a single file. */
-    data class Entry(val name: String, val enabled: Boolean, val definesServer: Boolean)
+    data class Entry(val name: String, val scope: String, val enabled: Boolean, val definesServer: Boolean)
 
     // -- paths ---------------------------------------------------------------
 
@@ -83,10 +95,25 @@ object PiMcpConfig {
             val obj = value as? JsonObject ?: return@mapNotNull null
             Entry(
                 name = name,
+                scope = scope,
                 enabled = isEnabled(obj),
                 definesServer = obj.containsKey("command") || obj.containsKey("url") || obj.containsKey("type"),
             )
         }
+    }
+
+    /**
+     * The settings page's view: every server from both layers, project rows
+     * after user rows (same order the web panel shows; both scopes are listed
+     * because a project override of a user server is a distinct row the user
+     * must be able to switch on its own).
+     */
+    fun servers(projectPath: String?, agentDir: File = PiCliRunner.agentDir()): List<Entry> {
+        val user = entries(SCOPE_GLOBAL, projectPath, agentDir)
+        val project = projectPath?.takeIf { it.isNotBlank() }
+            ?.let { entries(SCOPE_PROJECT, it, agentDir) ?: emptyList() }
+            .orEmpty()
+        return user + project
     }
 
     /** `enabled` defaults to true: the field is optional in pi's schema. */
@@ -189,6 +216,223 @@ object PiMcpConfig {
                 "${if (other.enabled) "enabled" else "disabled"} here."
         } else {
             "The user-level mcp.json sets a different value, but project overrides do not apply here."
+        }
+    }
+
+    // -- add -----------------------------------------------------------------
+
+    /** pi's exposure vocabulary; anything else is a typo, not a new mode. */
+    private val EXPOSURES = setOf("codemode", "deferred", "direct", "hidden")
+
+    /**
+     * Adds or replaces a server by editing the file directly — the same shape
+     * `pi mcp add` writes (measured against pi 1.7.0: a stdio entry carries
+     * command/args/env/cwd, an HTTP entry url/headers; `exposure` is written
+     * on every add so the intent survives even when pi's default shifts).
+     *
+     * [params] carries the form's fields, all optional except [name] and one
+     * transport:
+     *  - name, command XOR url, args (string array), env / headers (string
+     *    maps), cwd, exposure (default "direct" — the plugin's口径 is that a
+     *    newly added server is directly callable by the model), description,
+     *    enabled (default true → field omitted, exactly like `pi mcp add`).
+     *
+     * Writing directly (instead of spawning `pi mcp add`) keeps the settings
+     * page off the CLI and lets the same validation run in a unit test; the
+     * commit path is byte-identical to [setEnabled]'s.
+     */
+    fun addServer(
+        params: JsonObject,
+        scope: String,
+        projectPath: String?,
+        agentDir: File = PiCliRunner.agentDir(),
+    ): Outcome {
+        if (scope != SCOPE_GLOBAL && scope != SCOPE_PROJECT) {
+            return Outcome(false, "unknown scope: $scope")
+        }
+        val file = fileFor(scope, projectPath, agentDir)
+            ?: return Outcome(false, "project path is unknown; cannot edit .pi/mcp.json")
+
+        // Same trust gate as [setEnabled]: an untrusted project's file is
+        // ignored by pi, so writing it would look like it worked.
+        if (scope == SCOPE_PROJECT && !PiTrust.isTrusted(projectPath, agentDir)) {
+            return Outcome(
+                false,
+                "project is not trusted, so pi ignores .pi/mcp.json — trust the project first",
+            )
+        }
+
+        val name = params.stringParam("name")?.trim().orEmpty()
+        if (name.isBlank() || name.any { it.isWhitespace() || it.code < 0x20 }) {
+            return Outcome(false, "server name must be non-blank and have no whitespace")
+        }
+        val command = params.stringParam("command")?.takeIf { it.isNotBlank() }
+        val url = params.stringParam("url")?.takeIf { it.isNotBlank() }
+        when {
+            command != null && url != null ->
+                return Outcome(false, "a server is either a command or a URL, not both")
+            command == null && url == null ->
+                return Outcome(false, "a server needs a command or a URL")
+        }
+
+        val exposure = params.stringParam("exposure")?.takeIf { it.isNotBlank() } ?: DEFAULT_EXPOSURE
+        if (exposure !in EXPOSURES) {
+            return Outcome(false, "unknown exposure: $exposure")
+        }
+
+        val env = stringMap(params, "env")
+            ?: return Outcome(false, "env must be KEY=VALUE entries")
+        val headers = stringMap(params, "headers")
+            ?: return Outcome(false, "headers must be KEY=VALUE entries")
+        val args = params.arrayParam("args") ?: emptyList()
+        val cwd = params.stringParam("cwd")?.takeIf { it.isNotBlank() }
+        val description = params.stringParam("description")?.takeIf { it.isNotBlank() }
+        val enabled = params.booleanParam("enabled") ?: true
+
+        val entry = buildJsonObject {
+            if (command != null) {
+                put("command", JsonPrimitive(command))
+                put("args", buildJsonArray { args.forEach { add(JsonPrimitive(it)) } })
+                if (env.isNotEmpty()) {
+                    put("env", buildJsonObject { env.forEach { (k, v) -> put(k, JsonPrimitive(v)) } })
+                }
+                cwd?.let { put("cwd", JsonPrimitive(it)) }
+            } else {
+                put("url", JsonPrimitive(url!!))
+                if (headers.isNotEmpty()) {
+                    put("headers", buildJsonObject { headers.forEach { (k, v) -> put(k, JsonPrimitive(v)) } })
+                }
+            }
+            put("exposure", JsonPrimitive(exposure))
+            description?.let { put("description", JsonPrimitive(it)) }
+            if (!enabled) put("enabled", JsonPrimitive(false))
+        }
+
+        val root = if (file.isFile) {
+            try {
+                parseObject(file.readText())
+            } catch (e: Exception) {
+                return Outcome(false, refuseMessage(file, e))
+            }
+        } else {
+            buildJsonObject { put(SERVERS_KEY, buildJsonObject { }) }
+        }
+        val servers = (root[SERVERS_KEY] as? JsonObject)
+            ?: return Outcome(false, "${file.name} has no \"$SERVERS_KEY\" object")
+        // The new entry replaces a same-named one in place (so the file
+        // order stays stable) and is appended when the name is new — a
+        // replace-only loop silently dropped every genuinely new server.
+        val updatedServers = buildJsonObject {
+            var replaced = false
+            servers.forEach { (serverName, entryValue) ->
+                if (serverName == name) {
+                    put(serverName, entry)
+                    replaced = true
+                } else {
+                    put(serverName, entryValue)
+                }
+            }
+            if (!replaced) put(name, entry)
+        }
+        val updatedRoot = buildJsonObject {
+            root.forEach { (k, v) ->
+                if (k != SERVERS_KEY) put(k, v) else put(SERVERS_KEY, updatedServers)
+            }
+        }
+        val failure = if (file.isFile) commit(file, updatedRoot) else writeNewFile(file, updatedRoot)
+        if (failure != null) return Outcome(false, failure)
+        return Outcome(true, warning = if (scope == SCOPE_GLOBAL) null else overrideWarning(name, scope, enabled, projectPath, agentDir))
+    }
+
+    /**
+     * Removes a server entry from the file that defines it — the same edit
+     * `pi mcp remove` makes (the CLI also restarts nothing; pi picks the
+     * change up on the next connect). Used by the settings block, which must
+     * be able to manage servers with no pi process running.
+     */
+    fun remove(
+        name: String,
+        scope: String,
+        projectPath: String?,
+        agentDir: File = PiCliRunner.agentDir(),
+    ): Outcome {
+        if (name.isBlank()) return Outcome(false, "missing name")
+        if (scope != SCOPE_GLOBAL && scope != SCOPE_PROJECT) {
+            return Outcome(false, "unknown scope: $scope")
+        }
+        val file = fileFor(scope, projectPath, agentDir)
+            ?: return Outcome(false, "project path is unknown; cannot edit .pi/mcp.json")
+        if (scope == SCOPE_PROJECT && !PiTrust.isTrusted(projectPath, agentDir)) {
+            return Outcome(false, "project is not trusted, so pi ignores .pi/mcp.json — trust the project first")
+        }
+        if (!file.isFile) {
+            return Outcome(false, "${file.name} does not exist, so there is nothing to remove")
+        }
+        val root = try {
+            parseObject(file.readText())
+        } catch (e: Exception) {
+            return Outcome(false, refuseMessage(file, e))
+        }
+        val servers = root[SERVERS_KEY] as? JsonObject
+            ?: return Outcome(false, "${file.name} has no \"$SERVERS_KEY\" object")
+        if (name !in servers) {
+            return Outcome(false, "no MCP server named \"$name\" in ${file.name}")
+        }
+        val updatedRoot = buildJsonObject {
+            root.forEach { (k, v) ->
+                if (k != SERVERS_KEY) {
+                    put(k, v)
+                } else {
+                    put(SERVERS_KEY, buildJsonObject {
+                        servers.forEach { (serverName, entry) ->
+                            if (serverName != name) put(serverName, entry)
+                        }
+                    })
+                }
+            }
+        }
+        val failure = commit(file, updatedRoot)
+        if (failure != null) return Outcome(false, failure)
+        return Outcome(true)
+    }
+
+    /** The exposure new servers get unless the form says otherwise. */
+    const val DEFAULT_EXPOSURE = "direct"
+
+    /**
+     * env/headers arrive from forms as JSON string maps; anything that is not
+     * a string→string map (or holds a blank key) is refused rather than
+     * silently dropped — a typo'd env var just looks like a broken server.
+     */
+    private fun stringMap(params: JsonObject, key: String): Map<String, String>? {
+        if (!params.containsKey(key)) return emptyMap()
+        val raw = params[key] as? JsonObject ?: return null
+        val out = mutableMapOf<String, String>()
+        raw.forEach { (k, v) ->
+            if (k.isBlank()) return null
+            // Only JSON strings are valid env/header values: a number (or
+            // bool) written into the file would be ignored by pi, so the
+            // whole add is refused instead of writing a silently broken map.
+            val primitive = v as? JsonPrimitive ?: return null
+            if (!primitive.isString) return null
+            out[k] = primitive.content
+        }
+        return out
+    }
+
+    private fun writeNewFile(file: File, root: JsonObject): String? {
+        val text = try {
+            outJson.encodeToString(JsonObject.serializer(), root)
+        } catch (e: Exception) {
+            return "cannot serialise ${file.name}: ${e.message}"
+        }
+        return try {
+            file.parentFile?.mkdirs()
+            file.writeText(text)
+            null
+        } catch (e: Exception) {
+            LOG.warn("cannot write ${file.name}", e)
+            "cannot write ${file.name}: ${e.message}"
         }
     }
 
