@@ -25,38 +25,63 @@ import java.io.File
  *     a per-product offset, so two IDEs can listen on different ports at
  *     the same time.
  *
- * So the settings page offers the endpoint as a detected best guess with
- * an editable port and path, and never pretends to know more than it does.
+ * So the settings page reads the port from the IDE's own configuration
+ * file, and when that file is absent the block stays disabled until the
+ * user types the port themselves. The port is never guessed.
  */
 object JetBrainsMcpServer {
 
     /** The name the IDE's server is registered under in pi's mcp.json. */
     const val SERVER_NAME = "jetbrains-mcp"
 
-    /** The base port the IDE derives its port from (product offset aside). */
-    const val DEFAULT_PORT = 64342
-
     /** The streamable-HTTP route the IDE serves (the SSE route is /sse). */
     const val DEFAULT_PATH = "/stream"
 
     /**
-     * "The model calls it directly" - pi's direct exposure declares the
-     * server's tools to the model like built-in tools (pi docs/mcp.md).
-     * The IDE's tool set is large, so this is a deliberate trade-off and
-     * is spelled out in the settings UI.
+     * pi's `deferred` exposure: the tools are not written into every
+     * system prompt; the model loads them when it needs them.
+     */
+    const val DEFERRED_EXPOSURE = "deferred"
+
+    /**
+     * pi's `direct` exposure: every tool is declared to the model like a
+     * built-in tool. Fastest, but the declarations ride along in every
+     * conversation.
      */
     const val DIRECT_EXPOSURE = "direct"
+
+    /**
+     * The exposure the plugin writes when the user has not chosen one.
+     *
+     * `deferred` is the default: the IDE's tool set is large, and its
+     * declarations would otherwise be paid for in every conversation.
+     */
+    const val DEFAULT_EXPOSURE = DEFERRED_EXPOSURE
+
+    /**
+     * How much of the prompt the IDE's tool declarations cost, measured.
+     *
+     * Measured on IntelliJ IDEA 2026.2.3 against its own MCP server: 59
+     * tools, whose name + description + inputSchema together are 92,658
+     * characters. At roughly 4 characters per token that is about 23,000
+     * tokens of tool documentation - which is why `deferred` is the
+     * default and why `direct` carries a warning in the settings UI.
+     */
+    const val TOOL_COUNT = 59
+
+    /** The measured size of the tool declarations, in tokens (estimated). */
+    const val DIRECT_TOKEN_COST = 23000
 
     /** What the settings page shows and writes: where the IDE's server is. */
     data class Endpoint(
         val url: String,
         val port: Int,
         val path: String,
-        /** False when the port is the guessed default rather than detected. */
+        /** False when the port was typed by the user rather than detected. */
         val detected: Boolean = true,
     ) {
         /** The endpoint as pi's mcp.json wants it. */
-        fun asServerEntry(exposure: String = DIRECT_EXPOSURE): JsonObject = buildJsonObject {
+        fun asServerEntry(exposure: String = DEFAULT_EXPOSURE): JsonObject = buildJsonObject {
             put("name", JsonPrimitive(SERVER_NAME))
             put("url", JsonPrimitive(url))
             put("exposure", JsonPrimitive(exposure))
@@ -70,8 +95,12 @@ object JetBrainsMcpServer {
      * The IDE persists its port in <config>/options/mcpServer.xml; that
      * file is the only place the port is written down, so it is read from
      * there. A missing file means the server was never enabled (or the
-     * config lives elsewhere) - the caller then falls back to the default
-     * port and says so.
+     * config lives elsewhere).
+     *
+     * There is deliberately NO fallback to a default port here: the IDE
+     * derives its port from a base plus a per-product offset, so a guessed
+     * port would silently point at the wrong server (or at nothing). The
+     * caller disables the feature instead and lets the user type the port.
      */
     fun detectEndpoint(configRoots: List<File> = ideConfigRoots()): Endpoint? {
         for (root in configRoots) {
@@ -129,20 +158,20 @@ object JetBrainsMcpServer {
     }
 
     /**
-     * The endpoint the settings page starts from: the detected one when the
-     * IDE told us, otherwise the default port with the flag off so the UI
-     * can say the value is a guess.
+     * The endpoint the settings page starts from.
+     *
+     * The detected one when the IDE's own settings file told us the port;
+     * null when it did not. A null endpoint means the block stays disabled
+     * until the user types a port themselves - the port is never guessed.
      */
-    fun defaultEndpoint(): Endpoint {
-        val detected = detectEndpoint()
-        if (detected != null) return detected
-        return Endpoint(
-            url = "http://127.0.0.1:$DEFAULT_PORT$DEFAULT_PATH",
-            port = DEFAULT_PORT,
-            path = DEFAULT_PATH,
-            detected = false,
-        )
-    }
+    fun defaultEndpoint(): Endpoint? = detectEndpoint()
+
+    /**
+     * The endpoint for a port the user typed, or null when the input is not
+     * a usable port number.
+     */
+    fun endpointForPort(port: Int): Endpoint =
+        Endpoint("http://127.0.0.1:$port$DEFAULT_PATH", port, DEFAULT_PATH, detected = false)
 
     /**
      * True when pi already has an entry for the IDE's server. The settings

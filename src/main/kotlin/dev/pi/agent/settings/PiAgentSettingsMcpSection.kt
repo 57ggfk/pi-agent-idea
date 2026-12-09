@@ -248,7 +248,10 @@ class PiAgentSettingsMcpSection private constructor() {
         val descriptionField = JTextField()
         val envArea = JTextArea(3, 20)
         val headersArea = JTextArea(3, 20)
-        val exposure = JComboBox(arrayOf(PiMcpConfig.DEFAULT_EXPOSURE, "deferred", "hidden"))
+        // The default follows the JetBrains MCP block: deferred, so a new
+        // server's tool declarations do not ride along in every prompt.
+        val exposure = JComboBox(arrayOf("deferred", "direct", "hidden"))
+        exposure.selectedItem = "deferred"
         val message = JLabel(" ")
         val addButton = JButton(PiAgentBundle.message("settings.mcp.add"))
         // Declared before the button listener so the listener can refresh it.
@@ -292,10 +295,12 @@ class PiAgentSettingsMcpSection private constructor() {
                 PiAgentBundle.message("settings.mcp.command") to commandField,
                 PiAgentBundle.message("settings.mcp.args") to argsField,
                 PiAgentBundle.message("settings.mcp.url") to urlField,
+            ),
+            PiAgentBundle.message("settings.mcp.exposure") to exposure,
+            listOf(
                 PiAgentBundle.message("settings.mcp.cwd") to cwdField,
                 PiAgentBundle.message("settings.mcp.description") to descriptionField,
             ),
-            PiAgentBundle.message("settings.mcp.exposure") to exposure,
             listOf(
                 PiAgentBundle.message("settings.mcp.env") to envArea,
                 PiAgentBundle.message("settings.mcp.headers") to headersArea,
@@ -321,12 +326,19 @@ class PiAgentSettingsMcpSection private constructor() {
     }
 
     /**
-     * The add form: one label/field pair per row, the two free-text areas
-     * last so they do not push the single-line fields below the fold.
+     * The add form.
+     *
+     * The block has to fit the Settings dialog without an internal scroll:
+     * the server list AND the "Add server" button must be reachable on the
+     * first screen. So only the fields a server needs most (name, command,
+     * args, url) sit in the open area, the exposure picker and the button
+     * follow, and everything else (cwd, description, env, headers) lives in
+     * a collapsed "Advanced" panel that opens on demand.
      */
     private fun formPanel(
         rows: List<Pair<String, JComponent>>,
         exposureRow: Pair<String, JComponent>,
+        advancedRows: List<Pair<String, JComponent>>,
         areas: List<Pair<String, JTextArea>>,
         addButton: JButton,
     ): JPanel {
@@ -361,25 +373,70 @@ class PiAgentSettingsMcpSection private constructor() {
         c.weightx = 0.0
         c.fill = GridBagConstraints.NONE
 
-        for ((label, area) in areas) {
-            c.gridy = row++
-            panel.add(JLabel(label), c)
-            c.gridx = 1
-            c.weightx = 1.0
-            c.fill = GridBagConstraints.HORIZONTAL
-            val scroll = JScrollPane(area)
-            scroll.preferredSize = Dimension(360, 64)
-            panel.add(scroll, c)
-            c.gridx = 0
-            c.weightx = 0.0
-            c.fill = GridBagConstraints.NONE
-        }
+        // The exposure line stays on screen: what the two modes cost is
+        // the difference the user is deciding on.
+        c.gridy = row++
+        c.gridwidth = 2
+        panel.add(JLabel(PiAgentBundle.message("settings.mcp.exposureHint")), c)
+        c.gridwidth = 1
 
-        c.gridy = row
+        // The button stays in the open area: adding a server must not
+        // require opening a panel first.
+        c.gridy = row++
         c.gridx = 1
         c.weightx = 1.0
         c.fill = GridBagConstraints.HORIZONTAL
         panel.add(addButton, c)
+        c.gridx = 0
+        c.weightx = 0.0
+        c.fill = GridBagConstraints.NONE
+
+        // The advanced fields ride in a collapsed panel of their own, so the
+        // block above stays short enough for the whole dialog.
+        val advanced = JPanel(GridBagLayout())
+        val ac = GridBagConstraints()
+        ac.gridx = 0
+        ac.weightx = 0.0
+        ac.anchor = GridBagConstraints.LINE_START
+        ac.fill = GridBagConstraints.NONE
+        ac.insets = Insets(2, 0, 2, 8)
+        var arow = 0
+        for ((label, field) in advancedRows) {
+            ac.gridy = arow++
+            advanced.add(JLabel(label), ac)
+            ac.gridx = 1
+            ac.weightx = 1.0
+            ac.fill = GridBagConstraints.HORIZONTAL
+            advanced.add(field, ac)
+            ac.gridx = 0
+            ac.weightx = 0.0
+            ac.fill = GridBagConstraints.NONE
+        }
+        for ((label, area) in areas) {
+            ac.gridy = arow++
+            advanced.add(JLabel(label), ac)
+            ac.gridx = 1
+            ac.weightx = 1.0
+            ac.fill = GridBagConstraints.HORIZONTAL
+            val scroll = JScrollPane(area)
+            scroll.preferredSize = Dimension(360, 64)
+            advanced.add(scroll, ac)
+            ac.gridx = 0
+            ac.weightx = 0.0
+            ac.fill = GridBagConstraints.NONE
+        }
+
+        c.gridy = row
+        c.gridwidth = 2
+        c.weightx = 1.0
+        c.fill = GridBagConstraints.HORIZONTAL
+        panel.add(
+            MutableCollapsiblePanel(
+                advanced,
+                PiAgentBundle.message("settings.mcp.advanced"),
+            ),
+            c,
+        )
         return panel
     }
 

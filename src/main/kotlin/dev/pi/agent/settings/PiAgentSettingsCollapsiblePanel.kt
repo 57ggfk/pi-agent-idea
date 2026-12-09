@@ -12,10 +12,18 @@ import javax.swing.JToggleButton
  *
  * Plain Swing on purpose: the IntelliJ wrappers do not expose Kotlin
  * synthetic properties consistently across the supported IDE range.
+ *
+ * [startExpanded] decides whether the content is visible when the panel is
+ * first shown; the toggle always shows the current state, so a collapsed
+ * panel never hides the fact that there is something inside.
  */
-internal class MutableCollapsiblePanel(content: JComponent, title: String) : JPanel(BorderLayout()) {
+internal class MutableCollapsiblePanel(
+    content: JComponent,
+    title: String,
+    startExpanded: Boolean = false,
+) : JPanel(BorderLayout()) {
 
-    private val header: JToggleButton = JToggleButton(title)
+    private val header: JToggleButton = JToggleButton(title, startExpanded)
     private val body: JComponent = content
 
     var isContentVisible: Boolean
@@ -35,6 +43,9 @@ internal class MutableCollapsiblePanel(content: JComponent, title: String) : JPa
         add(header, BorderLayout.NORTH)
         header.addActionListener {
             isContentVisible = header.isSelected
+        }
+        if (startExpanded) {
+            add(body, BorderLayout.CENTER)
         }
     }
 }

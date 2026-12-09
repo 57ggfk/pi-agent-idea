@@ -15,10 +15,11 @@ import kotlin.test.assertTrue
 /**
  * The JetBrains-side MCP server registration.
  *
- * Two things are pinned here: how the IDE's port is read out of the IDE's
- * own settings file (the only place it is written down), and the payload
- * that registers the endpoint with pi - notably the exposure, which is
- * `direct` so the model can call the IDE's tools itself.
+ * Three things are pinned here: how the IDE's port is read out of the IDE's
+ * own settings file (the only place it is written down), that the port is
+ * NEVER guessed when the file is absent, and that the exposure defaults to
+ * deferred (the mode that does not put the IDE's tool declarations into
+ * every system prompt).
  */
 class JetBrainsMcpServerTest {
 
@@ -69,20 +70,47 @@ class JetBrainsMcpServerTest {
     }
 
     @Test
-    fun `the default endpoint is the streamable http route and says it is a guess`() {
-        val endpoint = JetBrainsMcpServer.Endpoint(
-            url = "http://127.0.0.1:64342/stream",
-            port = 64342,
-            path = "/stream",
-            detected = false,
-        )
-
-        assertFalse(endpoint.detected)
-        assertEquals("/stream", endpoint.path)
+    fun `the port is never guessed when the config file is absent`() {
+        // No fallback to 64342: a wrong port would silently point at
+        // nothing (or at another IDE's server).
+        assertNull(JetBrainsMcpServer.detectEndpoint(listOf(tempDir())))
     }
 
     @Test
-    fun `the payload registers the endpoint as a url server with direct exposure`() {
+    fun `a typed port wins over the detected one`() {
+        val detected = JetBrainsMcpServer.Endpoint(
+            url = "http://127.0.0.1:64342/stream",
+            port = 64342,
+            path = "/stream",
+        )
+
+        val endpoint = PiAgentSettingsJetBrainsMcp.resolveEndpoint(detected, 70000)
+
+        assertEquals(70000, endpoint!!.port)
+        assertEquals("http://127.0.0.1:70000/stream", endpoint.url)
+        assertFalse(endpoint.detected)
+    }
+
+    @Test
+    fun `without a typed port the detected one is used`() {
+        val detected = JetBrainsMcpServer.Endpoint(
+            url = "http://127.0.0.1:64342/stream",
+            port = 64342,
+            path = "/stream",
+        )
+
+        assertEquals(64342, PiAgentSettingsJetBrainsMcp.resolveEndpoint(detected, null)!!.port)
+        // A blank or zero port is not a port.
+        assertEquals(64342, PiAgentSettingsJetBrainsMcp.resolveEndpoint(detected, 0)!!.port)
+    }
+
+    @Test
+    fun `with neither a detected nor a typed port there is no endpoint`() {
+        assertNull(PiAgentSettingsJetBrainsMcp.resolveEndpoint(null, null))
+    }
+
+    @Test
+    fun `the payload registers the endpoint as a url server`() {
         val params = PiAgentSettingsJetBrainsMcp.buildParams(
             "",
             "http://127.0.0.1:64342/stream",
@@ -90,6 +118,19 @@ class JetBrainsMcpServerTest {
 
         assertEquals(JetBrainsMcpServer.SERVER_NAME, params["name"]!!.jsonPrimitive.content)
         assertEquals("http://127.0.0.1:64342/stream", params["url"]!!.jsonPrimitive.content)
+        // The default is deferred: the IDE's tool declarations must not
+        // ride along in every system prompt unless the user asks for it.
+        assertEquals("deferred", params["exposure"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `the exposure the user picks is what gets written`() {
+        val params = PiAgentSettingsJetBrainsMcp.buildParams(
+            "jetbrains-mcp",
+            "http://127.0.0.1:64342/stream",
+            "direct",
+        )
+
         assertEquals("direct", params["exposure"]!!.jsonPrimitive.content)
     }
 
@@ -98,12 +139,6 @@ class JetBrainsMcpServerTest {
         val params = PiAgentSettingsJetBrainsMcp.buildParams("  ", "http://x/stream")
 
         assertEquals(JetBrainsMcpServer.SERVER_NAME, params["name"]!!.jsonPrimitive.content)
-    }
-
-    @Test
-    fun `the exposure checkbox maps to direct and deferred`() {
-        assertEquals("direct", PiAgentSettingsJetBrainsMcp.exposureFor(true))
-        assertEquals("deferred", PiAgentSettingsJetBrainsMcp.exposureFor(false))
     }
 
     @Test
@@ -129,7 +164,7 @@ class JetBrainsMcpServerTest {
         val servers = root["mcpServers"]!!.jsonObject
         val server = servers["jetbrains-mcp"]!!.jsonObject
         assertEquals("http://127.0.0.1:64342/stream", server["url"]!!.jsonPrimitive.content)
-        assertEquals("direct", server["exposure"]!!.jsonPrimitive.content)
+        assertEquals("deferred", server["exposure"]!!.jsonPrimitive.content)
         assertTrue(JetBrainsMcpServer.isConfigured(agent))
     }
 }

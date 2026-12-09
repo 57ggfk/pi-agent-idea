@@ -158,12 +158,12 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
           <select
             className="select"
             data-testid="mcp-add-exposure"
-            value={form.exposure || "direct"}
+            value={form.exposure || "deferred"}
             onChange={(e) => setForm({ ...form, exposure: e.target.value })}
           >
-            <option value="">{t("manage.mcp.exposureDefault", { default: "direct" })}</option>
-            <option value="direct">{t("manage.mcp.exposure.direct")}</option>
+            <option value="">{t("manage.mcp.exposureDefault", { default: "deferred" })}</option>
             <option value="deferred">{t("manage.mcp.exposure.deferred")}</option>
+            <option value="direct">{t("manage.mcp.exposure.direct")}</option>
             <option value="hidden">{t("manage.mcp.exposure.hidden")}</option>
           </select>
           <input

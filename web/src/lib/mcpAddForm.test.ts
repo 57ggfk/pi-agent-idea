@@ -74,9 +74,11 @@ describe("buildMcpAddPayload", () => {
     expect(reason(error)).toBe("manage.mcp.commandAndUrl");
   });
 
-  it("defaults exposure to direct when the field is blank", () => {
+  it("defaults exposure to deferred when the field is blank", () => {
+    // deferred keeps the server's tool declarations out of every system
+    // prompt; direct is opt-in.
     const { payload } = buildMcpAddPayload({ ...baseForm, name: "srv", command: "npx" });
-    expect(payload!["exposure"]).toBe("direct");
+    expect(payload!["exposure"]).toBe("deferred");
   });
 
   it("carries the advanced stdio fields", () => {

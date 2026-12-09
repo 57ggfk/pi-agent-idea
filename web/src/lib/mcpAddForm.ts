@@ -101,7 +101,9 @@ export function buildMcpAddPayload(
   const headers = keyValueLines(form.headers, true);
   if (headers.error) return { payload: null, error: { text: headers.error } };
 
-  const exposure = (form.exposure || "direct").trim();
+  // The default is deferred, matching the IDE-side default: a new server's
+  // tool declarations must not ride along in every system prompt.
+  const exposure = (form.exposure || "deferred").trim();
   if (!EXPOSURES.has(exposure)) return { payload: null, error: { key: "manage.mcp.badExposure" } };
 
   const payload: McpAddPayload = { name };

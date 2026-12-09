@@ -8,7 +8,7 @@ import java.awt.GridBagLayout
 import java.awt.Insets
 import java.io.File
 import javax.swing.JButton
-import javax.swing.JCheckBox
+import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
@@ -24,43 +24,55 @@ import kotlinx.serialization.json.put
  * block registers that endpoint with pi so the model can call the IDE's own
  * tools (read_file, search_symbol, ...).
  *
- * Exposure defaults to pi's `direct`, because the user asked for the model
- * to be able to call these tools directly, and `direct` is pi's mode that
- * declares them to the model. The trade-off (the IDE's tool set is large, so
- * the system prompt grows, and direct servers are awaited on the first turn)
- * is stated in the UI rather than hidden.
+ * What the user decided on:
  *
- * The port is detected from the IDE's own settings file when that file
- * exists, and stays editable otherwise - the IDE derives its port from a
- * base plus a per-product offset, so a hardcoded port would be a guess.
+ *  - Exposure is a choice, defaulting to `deferred`: the IDE's ~59 tools
+ *    are not written into every system prompt; the model loads them when
+ *    it needs them. `direct` is one click away for when the IDE tools are
+ *    used constantly, and it carries a warning with the measured cost.
+ *  - The port is never guessed. It is read from the IDE's own settings
+ *    file; when that file is absent the block stays disabled and the user
+ *    types the port (a typed port always wins over the detected one).
+ *  - The UI says where to turn the IDE's server on, because without that
+ *    the port is nowhere to be found.
  */
 class PiAgentSettingsJetBrainsMcp private constructor() {
 
     companion object {
 
+        /** The exposure modes offered for the IDE's MCP server. */
+        val EXPOSURES = arrayOf(JetBrainsMcpServer.DEFERRED_EXPOSURE, JetBrainsMcpServer.DIRECT_EXPOSURE)
+
         /**
          * The payload that registers the IDE's MCP server with pi.
          *
-         * Exposure is pinned to direct (the model calls it directly); the
-         * name and URL come from the endpoint the user sees in the UI.
+         * The exposure is the one the user picked; the name and URL come
+         * from the endpoint shown in the UI.
          */
         fun buildParams(
             name: String,
             url: String,
-            exposure: String = JetBrainsMcpServer.DIRECT_EXPOSURE,
+            exposure: String = JetBrainsMcpServer.DEFAULT_EXPOSURE,
         ): JsonObject = buildJsonObject {
             put("name", name.trim().ifBlank { JetBrainsMcpServer.SERVER_NAME })
             put("url", url.trim())
-            put("exposure", exposure.trim().ifBlank { JetBrainsMcpServer.DIRECT_EXPOSURE })
+            put("exposure", exposure.trim().ifBlank { JetBrainsMcpServer.DEFAULT_EXPOSURE })
         }
 
         /**
-         * The exposure a checkbox state maps to: on = direct (the model
-         * calls it), off = deferred (offered on request, so the system
-         * prompt stays small).
+         * The endpoint the block works with.
+         *
+         * The user's port wins over the detected one: they may be looking
+         * at a different IDE than the config file we found, and a typed
+         * value is an explicit instruction. Returns null when neither is
+         * available - the port is never guessed.
          */
-        fun exposureFor(direct: Boolean): String =
-            if (direct) JetBrainsMcpServer.DIRECT_EXPOSURE else "deferred"
+        fun resolveEndpoint(detected: JetBrainsMcpServer.Endpoint?, typedPort: Int?): JetBrainsMcpServer.Endpoint? {
+            if (typedPort != null && typedPort > 0) {
+                return JetBrainsMcpServer.endpointForPort(typedPort)
+            }
+            return detected
+        }
 
         /** Composes the block; [agentDir] points at pi's config directory. */
         fun build(agentDir: File): JComponent =
@@ -68,22 +80,74 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
     }
 
     private fun content(agentDir: File): JComponent {
-        val endpoint = JetBrainsMcpServer.defaultEndpoint()
+        val settings = PiAgentSettings.getInstance()
+        val detected = JetBrainsMcpServer.defaultEndpoint()
+
         val nameField = JTextField(JetBrainsMcpServer.SERVER_NAME)
-        val urlField = JTextField(endpoint.url)
-        val exposureBox = JCheckBox(PiAgentBundle.message("settings.jetbrainsMcp.exposureDirect"), true)
+        val portField = JTextField(detected?.port?.toString() ?: "")
+        val exposure = JComboBox(EXPOSURES)
+        exposure.selectedItem = JetBrainsMcpServer.DEFAULT_EXPOSURE
         val message = JLabel(" ")
         val addButton = JButton(PiAgentBundle.message("settings.jetbrainsMcp.add"))
 
+        // The exposure explanation is always on screen (one line per mode),
+        // and direct adds a warning with the measured cost on top.
+        val exposureNote = JLabel(" ")
+        val directWarning = JLabel(" ")
+
+        fun currentEndpoint(): JetBrainsMcpServer.Endpoint? {
+            val typed = portField.getText().trim().toIntOrNull()
+            return resolveEndpoint(detected, typed)
+        }
+
+        fun refreshExposure() {
+            val mode = exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE
+            exposureNote.text = if (mode == JetBrainsMcpServer.DIRECT_EXPOSURE) {
+                PiAgentBundle.message("settings.jetbrainsMcp.exposure.direct")
+            } else {
+                PiAgentBundle.message("settings.jetbrainsMcp.exposure.deferred")
+            }
+            directWarning.text = if (mode == JetBrainsMcpServer.DIRECT_EXPOSURE) {
+                PiAgentBundle.message(
+                    "settings.jetbrainsMcp.exposure.directWarning",
+                    JetBrainsMcpServer.DIRECT_TOKEN_COST,
+                    JetBrainsMcpServer.TOOL_COUNT,
+                )
+            } else {
+                " "
+            }
+        }
+
+        /** The block is usable only with an endpoint. */
+        fun refreshEnabled() {
+            val endpoint = currentEndpoint()
+            addButton.isEnabled = endpoint != null && !JetBrainsMcpServer.isConfigured(agentDir)
+            if (endpoint == null) {
+                message.text = PiAgentBundle.message("settings.jetbrainsMcp.portRequired")
+            }
+        }
+
+        portField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
+            override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = refreshEnabled()
+            override fun removeUpdate(e: javax.swing.event.DocumentEvent?) = refreshEnabled()
+            override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = refreshEnabled()
+        })
+        exposure.addActionListener { refreshExposure() }
+
         addButton.addActionListener {
+            val endpoint = currentEndpoint()
+            if (endpoint == null) {
+                message.text = PiAgentBundle.message("settings.jetbrainsMcp.portRequired")
+                return@addActionListener
+            }
             val outcome = add(
                 nameField.getText(),
-                urlField.getText(),
-                exposureBox.isSelected,
+                endpoint.url,
+                exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE,
                 agentDir,
             )
             message.text = outcome.message
-            if (outcome.ok) addButton.isEnabled = false
+            if (outcome.ok) refreshEnabled()
         }
 
         val c = GridBagConstraints()
@@ -95,6 +159,13 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         var row = 0
 
         val panel = JPanel(GridBagLayout())
+
+        c.gridy = row++
+        c.gridwidth = 2
+        val intro = JLabel(PiAgentBundle.message("settings.jetbrainsMcp.intro"))
+        panel.add(intro, c)
+        c.gridwidth = 1
+
         c.gridy = row++
         panel.add(JLabel(PiAgentBundle.message("settings.jetbrainsMcp.name")), c)
         c.gridx = 1
@@ -106,37 +177,65 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         c.fill = GridBagConstraints.NONE
 
         c.gridy = row++
-        panel.add(JLabel(PiAgentBundle.message("settings.jetbrainsMcp.url")), c)
+        panel.add(JLabel(PiAgentBundle.message("settings.jetbrainsMcp.port")), c)
         c.gridx = 1
         c.weightx = 1.0
         c.fill = GridBagConstraints.HORIZONTAL
-        panel.add(urlField, c)
+        panel.add(portField, c)
+        c.gridx = 0
+        c.weightx = 0.0
+        c.fill = GridBagConstraints.NONE
+
+        c.gridy = row++
+        panel.add(JLabel(PiAgentBundle.message("settings.jetbrainsMcp.exposure")), c)
+        c.gridx = 1
+        c.weightx = 1.0
+        c.fill = GridBagConstraints.HORIZONTAL
+        panel.add(exposure, c)
         c.gridx = 0
         c.weightx = 0.0
         c.fill = GridBagConstraints.NONE
 
         c.gridy = row++
         c.gridwidth = 2
-        panel.add(exposureBox, c)
+        panel.add(exposureNote, c)
+        c.gridwidth = 1
 
         c.gridy = row++
+        c.gridwidth = 2
+        panel.add(directWarning, c)
+        c.gridwidth = 1
+
+        c.gridy = row++
+        c.gridwidth = 2
         val hint = JLabel(
-            if (endpoint.detected) {
-                PiAgentBundle.message("settings.jetbrainsMcp.detected", endpoint.port)
+            if (detected != null) {
+                PiAgentBundle.message("settings.jetbrainsMcp.detected", detected.port)
             } else {
-                PiAgentBundle.message("settings.jetbrainsMcp.notDetected", endpoint.port)
+                PiAgentBundle.message("settings.jetbrainsMcp.notDetected")
             }
         )
         panel.add(hint, c)
+        c.gridwidth = 1
 
         c.gridy = row++
+        c.gridwidth = 2
+        val where = JLabel(PiAgentBundle.message("settings.jetbrainsMcp.whereToEnable"))
+        panel.add(where, c)
+        c.gridwidth = 1
+
+        c.gridy = row++
+        c.gridwidth = 2
         panel.add(addButton, c)
+        c.gridwidth = 1
 
         c.gridy = row
+        c.gridwidth = 2
         panel.add(message, c)
 
+        refreshExposure()
+        refreshEnabled()
         if (JetBrainsMcpServer.isConfigured(agentDir)) {
-            addButton.isEnabled = false
             message.text = PiAgentBundle.message("settings.jetbrainsMcp.alreadyConfigured")
         }
         return panel
@@ -146,7 +245,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
      * Registers the IDE's server with pi. The fields stay filled after a
      * successful add so the user can see exactly what was written.
      */
-    private fun add(name: String, url: String, direct: Boolean, agentDir: File): Outcome {
+    private fun add(name: String, url: String, exposure: String, agentDir: File): Outcome {
         val trimmedUrl = url.trim()
         if (trimmedUrl.isEmpty()) {
             return Outcome(false, PiAgentBundle.message("settings.jetbrainsMcp.urlRequired"))
@@ -155,7 +254,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             return Outcome(false, PiAgentBundle.message("settings.jetbrainsMcp.urlInvalid"))
         }
         val written = PiMcpConfig.addServer(
-            buildParams(name, trimmedUrl, exposureFor(direct)),
+            buildParams(name, trimmedUrl, exposure),
             scope = PiMcpConfig.SCOPE_GLOBAL,
             projectPath = null,
             agentDir = agentDir,

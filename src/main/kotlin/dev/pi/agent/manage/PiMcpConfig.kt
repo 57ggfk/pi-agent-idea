@@ -396,8 +396,14 @@ object PiMcpConfig {
         return Outcome(true)
     }
 
-    /** The exposure new servers get unless the form says otherwise. */
-    const val DEFAULT_EXPOSURE = "direct"
+    /**
+     * The exposure new servers get unless the form says otherwise.
+     *
+     * `deferred`: the server's tools are not written into every system
+     * prompt; the model loads them when it needs them. That is the cheaper
+     * default, and the settings page says what turning it to `direct` costs.
+     */
+    const val DEFAULT_EXPOSURE = "deferred"
 
     /**
      * env/headers arrive from forms as JSON string maps; anything that is not
