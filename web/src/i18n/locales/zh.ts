@@ -796,6 +796,18 @@ export const zh: Dict = {
   "manage.mcp.loginTitle": "OAuth 登录",
   "manage.mcp.logout": "登出",
   "manage.mcp.remove": "移除",
+  "manage.mcp.ph.cwd": "工作目录（stdio）",
+  "manage.mcp.ph.env": "环境变量（每行一个 KEY=VALUE）",
+  "manage.mcp.ph.headers": "请求头（每行一个 KEY:VALUE）",
+  "manage.mcp.ph.description": "描述（显示在系统提示词中）",
+  "manage.mcp.exposureDefault": "暴露方式（默认 {{default}}）",
+  "manage.mcp.exposure.direct": "direct —— 模型直接调用",
+  "manage.mcp.exposure.deferred": "deferred —— 按需提供",
+  "manage.mcp.exposure.hidden": "hidden —— 不暴露给模型",
+  "manage.mcp.commandAndUrl": "服务器只能是命令或 URL 二选一",
+  "manage.mcp.nameRequired": "先填写服务器名称",
+  "manage.mcp.commandOrUrl": "先填写命令或 URL",
+  "manage.mcp.badExposure": "未知的暴露方式",
 
   // -- 诊断页（036 交付时整页英文，此处补齐）---------------------------------
   "manage.diag.status.ready": "就绪",

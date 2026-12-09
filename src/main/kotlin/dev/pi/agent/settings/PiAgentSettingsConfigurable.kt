@@ -69,6 +69,21 @@ class PiAgentSettingsConfigurable : Configurable {
         panel.add(autoOpenBox, c)
         c.gridy = 3
         panel.add(envContextBox, c)
+        // Scope note: this is an application-level configurable, so there is no
+        // Project to resolve project-scope `.pi/mcp.json` against — the block
+        // manages the user-level file (project scope stays where the manage
+        // tab's MCP panel can resolve a real trusted project).
+        c.gridy = 4
+        panel.add(JLabel(dev.pi.agent.PiAgentBundle.message("settings.mcpTitle")), c)
+        c.gridy = 5
+        c.gridwidth = 2
+        panel.add(
+            MutableCollapsiblePanel(
+                PiAgentSettingsMcpSection.build(null, dev.pi.agent.manage.PiCliRunner.agentDir()),
+                dev.pi.agent.PiAgentBundle.message("settings.mcp"),
+            ),
+            c,
+        )
         return panel
     }
 
