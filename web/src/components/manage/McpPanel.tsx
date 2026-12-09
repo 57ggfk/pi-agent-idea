@@ -43,6 +43,10 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
 
   const refresh = useCallback(async () => {
     setBusy(true);
+    // A list refresh means the user is looking at fresh data: a probe banner
+    // left over from the previous list (or the previous add attempt) reads as
+    // if it described the servers now on screen. It does not — drop it.
+    setProbe(null);
     try {
       setResult(await api.mcpList());
     } catch (e) {

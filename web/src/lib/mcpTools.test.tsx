@@ -87,7 +87,17 @@ describe("McpToolCatalog rendering", () => {
     const html = renderToStaticMarkup(<McpToolCatalog result={result} t={t} />);
     expect(html).toContain("mcp-tools-deferred-hint");
     expect(html).toContain("tool_search");
-    expect(html).toContain("search_files");
+  });
+
+  it("starts collapsed: the summary names the count, the tool rows are not rendered", () => {
+    // The audit finding: an open catalog pushed the panel to 1113% of the
+    // viewport. Collapsed by default, the catalog is one summary row.
+    const html = renderToStaticMarkup(<McpToolCatalog result={result} t={t} />);
+    expect(html).toContain("mcp-tool-catalog-summary");
+    expect(html).toContain("mcp-tool-catalog-toggle");
+    expect(html).not.toContain("mcp-tool-row");
+    expect(html).not.toContain("search_files");
+    expect(html).toContain("1");
   });
 
   it("hides the hint for direct exposure", () => {

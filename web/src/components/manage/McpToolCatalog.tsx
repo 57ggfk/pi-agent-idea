@@ -13,6 +13,12 @@ import { schemaToParams } from "../../lib/mcpTools";
  */
 export function McpToolCatalog({ result, t }: { result: McpToolsResult | null; t: (k: string, o?: Record<string, unknown>) => string }) {
   const [open, setOpen] = useState<string | null>(null);
+  // The catalog starts COLLAPSED: N tools with a one-line summary. An open
+  // catalog renders every tool's description — dozens of paragraphs that would
+  // otherwise push the server list off the first screen (audit 20261209: the
+  // panel measured 1113% of viewport once a catalog opened). The user opens
+  // it deliberately.
+  const [expanded, setExpanded] = useState(false);
   if (!result || !result.ok) return null;
   const tools = result.tools ?? [];
   const deferred = result.exposure === "deferred" || result.exposure === "codemode";
@@ -26,7 +32,23 @@ export function McpToolCatalog({ result, t }: { result: McpToolsResult | null; t
       {tools.length === 0 ? (
         <div className="panel-empty" data-testid="mcp-tools-empty">{t("manage.mcp.toolsEmpty")}</div>
       ) : null}
-      {tools.map((tool, i) => {
+      {tools.length > 0 ? (
+        <div className="panel-row" data-testid="mcp-tool-catalog-summary">
+          <div className="panel-row-main">
+            <span className="panel-row-title">{t("manage.mcp.toolsCount", { count: tools.length })}</span>
+          </div>
+          <div className="panel-row-actions">
+            <button
+              className="btn"
+              data-testid="mcp-tool-catalog-toggle"
+              onClick={() => setExpanded((v) => !v)}
+            >
+              {expanded ? t("manage.mcp.collapseCatalog") : t("manage.mcp.expandCatalog")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {expanded ? tools.map((tool, i) => {
         const { params, truncated } = schemaToParams(tool.inputSchema);
         // children come back nested from the pure function; render them under
         // the parent row when the catalog is expanded.
@@ -103,7 +125,7 @@ export function McpToolCatalog({ result, t }: { result: McpToolsResult | null; t
             ) : null}
           </div>
         );
-      })}
+      }) : null}
     </div>
   );
 }
