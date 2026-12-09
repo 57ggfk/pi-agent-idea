@@ -157,6 +157,20 @@ describe("buildMcpAddPayload", () => {
     expect(reason(error)).toContain("nonsense");
   });
 
+  it("a name with spaces or dots is refused (pi's SERVER_NAME regex)", () => {
+    for (const bad of ["my server", "a.b", "srv/1", "工具", "srv🎉"]) {
+      const { payload, error } = buildMcpAddPayload({ ...baseForm, name: bad, protocol: "stdio", command: "npx" });
+      expect(payload).toBeNull();
+      expect(reason(error)).toBe("manage.mcp.nameInvalid");
+    }
+  });
+
+  it("a plain [A-Za-z0-9_-]+ name is accepted", () => {
+    const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv_1-x", protocol: "stdio", command: "npx" });
+    expect(payload!.name).toBe("srv_1-x");
+    expect(error).toBeNull();
+  });
+
   it("a bad env line does not block an HTTP save (only its own protocol's line is parsed)", () => {
     const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv", protocol: "http", url: "http://x", env: "nonsense" });
     expect(error).toBeNull();

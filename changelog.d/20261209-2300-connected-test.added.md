@@ -1,0 +1,2 @@
+连接测试：每个 MCP 服务器可一键做真实连接测试（stdio 与 Streamable HTTP），显示工具数与耗时，失败时区分超时/鉴权/格式/无法启动等六类原因。
+Connection test: each MCP server can now be probed with one click (stdio and Streamable HTTP), showing tool count and duration; failures are classified into timeout/auth/format/spawn/protocol/unknown.

@@ -293,6 +293,9 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
             <option value="direct">{t("manage.mcp.exposure.direct")}</option>
             <option value="hidden">{t("manage.mcp.exposure.hidden")}</option>
           </select>
+          <div className="panel-hint" data-testid="mcp-exposure-hint">
+            {t("manage.mcp.exposureHint")}
+          </div>
           <input
             className="select"
             placeholder={t("manage.mcp.ph.description")}

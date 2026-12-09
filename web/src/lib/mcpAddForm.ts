@@ -43,6 +43,7 @@ export type McpAddPayload = {
  */
 export type McpAddErrorKey =
   | "manage.mcp.nameRequired"
+  | "manage.mcp.nameInvalid"
   | "manage.mcp.protocolRequired"
   | "manage.mcp.commandRequired"
   | "manage.mcp.urlRequired"
@@ -106,6 +107,12 @@ export function buildMcpAddPayload(
 ): { payload: McpAddPayload | null; error: McpAddError | null } {
   const name = form.name.trim();
   if (name.length === 0) return { payload: null, error: { key: "manage.mcp.nameRequired" } };
+  // pi's SERVER_NAME regex: [A-Za-z0-9_-]+. A server name is also an
+  // mcp.json key, so whitespace/dots/unicode must be refused here instead of
+  // dying with pi's CLI error at save time (T013).
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+    return { payload: null, error: { key: "manage.mcp.nameInvalid" } };
+  }
 
   const protocol = form.protocol;
   if (protocol !== PROTOCOL_STDIO && protocol !== PROTOCOL_HTTP) {

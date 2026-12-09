@@ -862,6 +862,8 @@ export const en = {
   "manage.mcp.exposure.hidden": "hidden — not exposed to the model",
   "manage.mcp.commandAndUrl": "A server is either a command or a URL, not both",
   "manage.mcp.nameRequired": "Enter a server name first",
+  "manage.mcp.nameInvalid": "Server names may only contain letters, digits, _ and -",
+  "manage.mcp.exposureHint": "direct = the model can call the tools directly, but their descriptions count towards every conversation's context. deferred = the tools load on demand, cheaper on tokens — the model may need to discover them via tool_search first. Default is deferred.",
   "manage.mcp.commandOrUrl": "Fill in a command or a URL first",
   "manage.mcp.badExposure": "unknown exposure mode",
 

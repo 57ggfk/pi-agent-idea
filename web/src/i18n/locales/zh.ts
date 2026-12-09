@@ -850,6 +850,8 @@ export const zh: Dict = {
   "manage.mcp.exposure.hidden": "hidden —— 不暴露给模型",
   "manage.mcp.commandAndUrl": "服务器只能是命令或 URL 二选一",
   "manage.mcp.nameRequired": "先填写服务器名称",
+  "manage.mcp.nameInvalid": "服务器名称只能包含字母、数字、下划线和减号",
+  "manage.mcp.exposureHint": "direct = 模型可直接调用这些工具，但工具描述会计入每轮上下文的 token 开销；deferred = 按需加载、更省 token，但模型可能需要先用 tool_search 发现它们。默认 deferred。",
   "manage.mcp.commandOrUrl": "先填写命令或 URL",
   "manage.mcp.badExposure": "未知的暴露方式",
 
