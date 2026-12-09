@@ -63,6 +63,17 @@ export interface McpServerInfo {
   [key: string]: unknown;
 }
 
+export interface McpProbeResult extends CliOutcome {
+  ok: boolean;
+  state?: string;
+  /** Failure class from the helper: timeout | auth | format | spawn | protocol | unknown. */
+  errorKind?: "timeout" | "auth" | "format" | "spawn" | "protocol" | "unknown";
+  toolCount?: number;
+  durationMs?: number;
+  target?: string;
+  error?: string;
+}
+
 export interface McpListResult extends CliOutcome {
   raw?: { servers?: McpServerInfo[]; errors?: unknown[]; note?: string };
   text?: string;
@@ -447,6 +458,9 @@ export function manageApi(bridge: Bridge) {
     /** 028: the explicit Node interpreter; empty clears back to discovery. */
     envSetNodePath: (p: { path: string }) => call<EnvInstallResult>("manage.envSetNodePath", p),
     mcpList: () => call<McpListResult>("manage.mcpList"),
+    /** spec 20261209-110300 US4: one-shot connection test; never writes mcp.json. */
+    mcpProbe: (p: { name?: string; command?: string; args?: string[]; url?: string; env?: Record<string, string>; headers?: Record<string, string>; cwd?: string; timeoutMs?: number }) =>
+      call<McpProbeResult>("manage.mcpProbe", p),
     mcpAdd: (p: { name: string; command?: string; args?: string[]; url?: string; env?: Record<string, string>; headers?: Record<string, string>; cwd?: string; description?: string; exposure?: string; local?: boolean }) =>
       call<CliOutcome>("manage.mcpAdd", p),
     mcpRemove: (p: { name: string; local?: boolean }) => call<CliOutcome>("manage.mcpRemove", p),

@@ -190,6 +190,9 @@ class BridgeService(private val project: Project) : Disposable {
                 // 028: the vendor script install + the explicit Node path.
                 "manage.envSetNodePath" -> dev.pi.agent.manage.PiEnvironment.setNodePath(params)
                 "manage.mcpList" -> dev.pi.agent.manage.PiManage.mcpList(project.basePath)
+                // spec 20261209-110300 US4: one-shot connection test; the config
+                // travels in params and is never written to mcp.json.
+                "manage.mcpProbe" -> dev.pi.agent.manage.PiMcpProbe.probe(withProjectPath(params))
                 "manage.mcpAdd" -> dev.pi.agent.manage.PiManage.mcpAdd(withProjectPath(params))
                 "manage.mcpRemove" -> dev.pi.agent.manage.PiManage.mcpRemove(withProjectPath(params))
                 "manage.mcpSetEnabled" -> dev.pi.agent.manage.PiManage.mcpSetEnabled(withProjectPath(params))

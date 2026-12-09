@@ -499,6 +499,12 @@ export class MockBridge implements Bridge {
   ];
   /** `?mcpoverride=1` — the write lands but another layer still decides the value. */
   private readonly mcpOverride = query()?.get("mcpoverride") === "1";
+  /**
+   * `?mcpprobe=timeout|auth|format|spawn|protocol|unknown` — the shape the
+   * connection test reports (spec 20261209-110300 US4). Empty/unset = a clean
+   * success, matching the real IDE server probe (59 tools, ~40ms).
+   */
+  private readonly mcpProbeKnob = query()?.get("mcpprobe") ?? "";
   /** Reported by manage.env; bumped by a successful manage.envUpdate. */
   private piVersion = "1.4.0-mock";
   /** Installed packages as `pi list` source lines; the structured entries the
@@ -1436,6 +1442,25 @@ export class MockBridge implements Bridge {
           ok: true,
           raw: { servers: this.mcpServers.map((s) => ({ ...s })), errors: [] },
         };
+      case "manage.mcpProbe": {
+        const target = String((params as { name?: string } | undefined)?.name ?? "filesystem");
+        switch (this.mcpProbeKnob) {
+          case "timeout":
+            return { ok: false, state: "error", errorKind: "timeout", target, durationMs: 15000, error: "connect timed out after 15000ms" };
+          case "auth":
+            return { ok: false, state: "error", errorKind: "auth", target, durationMs: 80, error: "MCP server requires authentication (headers sent: Authorization)" };
+          case "format":
+            return { ok: false, state: "error", errorKind: "format", target, durationMs: 12, error: "Invalid MCP tools/list result" };
+          case "spawn":
+            return { ok: false, state: "error", errorKind: "spawn", target, durationMs: 0, error: "spawn npx ENOENT" };
+          case "protocol":
+            return { ok: false, state: "error", errorKind: "protocol", target, durationMs: 30, error: "MCP server returned a JSON-RPC error" };
+          case "unknown":
+            return { ok: false, state: "error", errorKind: "unknown", target, durationMs: 5, error: "something went sideways" };
+          default:
+            return { ok: true, state: "connected", toolCount: 11, durationMs: 42, target };
+        }
+      }
       case "manage.mcpSetEnabled": {
         const p = (params ?? {}) as { name?: string; scope?: string; enabled?: boolean };
         if (this.shouldFail("mcp")) {

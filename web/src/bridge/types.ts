@@ -62,6 +62,7 @@ export type BridgeMethod =
   | "manage.envSetPath"
   | "manage.envSetNodePath"
   | "manage.mcpList"
+  | "manage.mcpProbe"
   | "manage.mcpAdd"
   | "manage.mcpRemove"
   | "manage.mcpLogin"

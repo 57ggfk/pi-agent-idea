@@ -122,10 +122,26 @@ object PiMcpConfig {
         return raw.toBooleanStrictOrNull() ?: true
     }
 
-    // -- write ---------------------------------------------------------------
-
     /**
-     * Enables or disables [name] in the file that defines it.
+     * The raw entry one server defines, as a JSON object (command/url/…).
+     * Read-only; used by the connection test to probe a saved entry without
+     * touching the file. Null when the entry does not exist in that scope.
+     */
+    fun entryConfig(
+        name: String,
+        scope: String,
+        projectPath: String?,
+        agentDir: File = PiCliRunner.agentDir(),
+    ): JsonObject? {
+        if (scope != SCOPE_GLOBAL && scope != SCOPE_PROJECT) return null
+        val file = fileFor(scope, projectPath, agentDir) ?: return null
+        val servers = runCatching { readServers(file) }.getOrNull() ?: return null
+        return servers[name] as? JsonObject
+    }
+
+    // -- write ---------------------------------------------------------------
+    
+    /**
      *
      * `enabled = true` removes the field rather than writing `true`: pi treats a
      * missing field as enabled, so removing keeps the file free of noise and

@@ -85,17 +85,6 @@ class PiAgentSettingsConfigurable : Configurable {
             ),
             c,
         )
-        c.gridy = 6
-        panel.add(JLabel(dev.pi.agent.PiAgentBundle.message("settings.mcpTitle")), c)
-        c.gridy = 7
-        c.gridwidth = 2
-        panel.add(
-            MutableCollapsiblePanel(
-                PiAgentSettingsMcpSection.build(null, agentDir),
-                dev.pi.agent.PiAgentBundle.message("settings.mcp"),
-            ),
-            c,
-        )
         return panel
     }
 

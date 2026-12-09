@@ -1,0 +1,137 @@
+package dev.pi.agent.manage
+
+import com.intellij.openapi.application.PathManager
+import com.intellij.openapi.diagnostic.Logger
+import dev.pi.agent.process.OsProcess
+import dev.pi.agent.process.PiLocator
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import java.io.File
+import java.io.OutputStreamWriter
+import java.util.concurrent.TimeUnit
+
+/**
+ * One-shot MCP connection test (spec 20261209-110300 US4).
+ *
+ * The chain mirrors [PiLoginSupport]: UI ↔ bridge ↔ [PiMcpProbe] ↔ JSON-lines ↔
+ * pi-mcp-probe.mjs ↔ (pi's own @earendil-works/pi-mcp) ↔ the server. The MCP
+ * client is never bundled — pi's install is the runtime, so probe and pi speak
+ * the same protocol version. The helper takes ONE configuration line on stdin
+ * and prints ONE result object on stdout, then exits.
+ *
+ * Failure classification lives in the helper (it sees the real pi-mcp error
+ * types); this side only relays `errorKind` so the UI picks a message.
+ * Values of env/headers are never echoed back — the helper redacts them.
+ */
+object PiMcpProbe {
+    private val LOG = Logger.getInstance(PiMcpProbe::class.java)
+
+    // No leading slash: PluginClassLoader resolves root-relative paths.
+    private const val SCRIPT_RESOURCE = "pi-mcp-probe/pi-mcp-probe.mjs"
+    private const val SCRIPT_FILE_NAME = "pi-mcp-probe.mjs"
+
+    /** The extracted helper script, overwritten on every run so upgrades propagate. */
+    fun scriptFile(): File = File(PathManager.getConfigDir().toFile(), "pi-agent/pi-mcp-probe.mjs")
+
+    internal fun extractScript(): File? {
+        val out = scriptFile()
+        return try {
+            out.parentFile?.mkdirs()
+            val resource = PiMcpProbe::class.java.classLoader.getResourceAsStream(SCRIPT_RESOURCE)
+            if (resource == null) {
+                LOG.warn("pi-mcp-probe resource missing: $SCRIPT_RESOURCE")
+                return null
+            }
+            resource.use { input -> out.outputStream().use { input.copyTo(it) } }
+            out
+        } catch (e: Exception) {
+            LOG.warn("failed to install pi-mcp-probe helper", e)
+            null
+        }
+    }
+
+    /**
+     * Runs the probe for one server configuration. [params] carries the raw
+     * form values (command/args/env/cwd for stdio, url/headers for HTTP) plus
+     * an optional `timeoutMs`. The configuration is NOT written to mcp.json —
+     * this tests exactly what the user typed.
+     */
+    fun probe(params: JsonObject): JsonObject {
+        val pi = PiLocator.locate()?.path
+            ?: return error("pi CLI not found — set it up in Manage → Environment")
+        val node = PiLocator.nodeInterpreterFor(pi)
+            ?: return error("node interpreter not found for pi at $pi")
+        val script = extractScript()
+            ?: return error("cannot extract the connection-test helper (see idea.log)")
+
+        val timeoutMs = (params["timeoutMs"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 15_000L
+        val hasConfig = params["command"] != null || params["url"] != null
+        val payload = if (hasConfig) buildJsonObject {
+            for (key in listOf("command", "args", "env", "cwd", "url", "headers")) {
+                params[key]?.let { put(key, it) }
+            }
+            put("timeoutMs", timeoutMs)
+        } else {
+            // A saved entry carries name+scope only: the config must be read
+            // from mcp.json, never guessed at from the list output (which does
+            // not carry command/url).
+            val name = (params["name"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+                ?: return error("a server name is required to test a saved entry")
+            val scope = (params["scope"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+                ?: PiMcpConfig.SCOPE_GLOBAL
+            val projectPath = (params["projectPath"] as? JsonPrimitive)?.content
+            val entry = PiMcpConfig.entryConfig(name, scope, projectPath)
+                ?: return error("no MCP server named \"$name\" in scope \"$scope\"")
+            buildJsonObject {
+                entry.forEach { (k, v) -> if (v is JsonPrimitive || v is JsonArray || v is JsonObject) put(k, v) }
+                put("timeoutMs", timeoutMs)
+            }
+        }
+
+        val command = OsProcess.launchCommand(listOf(node, script.absolutePath, pi))
+        val pb = ProcessBuilder(command)
+        PiLocator.nodeBinDirFor(pi)?.let { bin ->
+            pb.environment()["PATH"] = bin + File.pathSeparator + (pb.environment()["PATH"] ?: "")
+        }
+        pb.redirectErrorStream(false)
+        // Bounded: the helper enforces its own connect timeout, but a stuck
+        // spawn must not pin a thread forever. Ceiling = connect timeout + slack.
+        val ceilingSeconds = TimeUnit.MILLISECONDS.toSeconds(timeoutMs) + 20
+        val result = PiCliRunner.runProcess(pb, ceilingSeconds, payload.toString())
+        return parse(result.stdout, result.stderr, result.exitCode)
+    }
+
+    /**
+     * Parses the helper's single stdout line. Anything unparsable is a
+     * `format` failure carrying the raw tail — a helper crash must not be
+     * swallowed into a silent "no result".
+     */
+    internal fun parse(stdout: String, stderr: String, exitCode: Int): JsonObject {
+        val line = stdout.trim().lineSequence().lastOrNull { it.isNotBlank() }
+        if (line != null) {
+            val obj = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull()
+            if (obj != null) return obj
+        }
+        // A real result always carries a state field; reaching here means the
+        // helper died before answering.
+        val tail = (stderr.ifBlank { stdout }).trim().take(300)
+        return buildJsonObject {
+            put("ok", false)
+            put("state", "error")
+            put("errorKind", "format")
+            put("error", "connection test produced no result" + if (tail.isBlank()) "" else ": $tail")
+        }
+    }
+
+    private fun error(message: String): JsonObject = buildJsonObject {
+        put("ok", false)
+        put("state", "error")
+        put("errorKind", "unknown")
+        put("error", message)
+    }
+}

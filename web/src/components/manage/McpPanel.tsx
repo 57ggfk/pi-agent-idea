@@ -3,14 +3,26 @@ import { OutcomeBanner } from "../ManageView";
 import type { manageApi, McpListResult } from "../../manage";
 import { useT } from "../../i18n/useT";
 import { buildMcpAddPayload, type McpAddForm } from "../../lib/mcpAddForm";
+import { describeProbeResult, type ProbeLine } from "../../lib/mcpProbe";
 
 export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> }) {
   const { t } = useT();
+  // The probe banner's key is a runtime string from the helper result, not a
+  // literal locale key — react-i18next types keys as a literal union, so
+  // widen once here instead of at both call sites.
+  const bannerT = (key: string, params?: Record<string, string | number>): string =>
+    (t as unknown as (k: string, o?: Record<string, unknown>) => string)(key, params);
   const [result, setResult] = useState<McpListResult | null>(null);
   const [outcome, setOutcome] = useState<{ ok: boolean; error?: string; output?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  // Connection test (spec 20261209-110300 US4): one banner per scope — saved
+  // rows probe by name, the add form probes its own unsaved values.
+  const [probe, setProbe] = useState<ProbeLine | null>(null);
+  const [probing, setProbing] = useState<string | null>(null);
+  const [formProbe, setFormProbe] = useState<ProbeLine | null>(null);
+  const [formProbing, setFormProbing] = useState(false);
   const [form, setForm] = useState<McpAddForm>({
     name: "",
     command: "",
@@ -44,6 +56,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
     setBusy(true);
     setOutcome(null);
     setNotice(null);
+    setProbe(null);
     try {
       const res = await action;
       setOutcome(res);
@@ -92,6 +105,58 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
     }
   };
 
+  /**
+   * Tests a saved server by name — the backend reads its config from
+   * mcp.json, so the payload carries no secrets across the bridge twice.
+   */
+  const testRow = async (args: { name: string; command?: string; url?: string }) => {
+    setBusy(true);
+    setProbe(null);
+    setProbing(args.name);
+    try {
+      const res = await api.mcpProbe({ name: args.name, command: args.command, url: args.url });
+      setProbe(describeProbeResult(res));
+    } catch (e) {
+      setProbe({ ok: false, kind: "unknown", textKey: "manage.mcp.probe.unknown", params: { detail: (e as Error).message } });
+    } finally {
+      setProbing(null);
+      setBusy(false);
+    }
+  };
+
+  /** Tests the unsaved form values directly (nothing is written to mcp.json). */
+  const testForm = async () => {
+    setBusy(true);
+    setFormProbe(null);
+    setFormProbing(true);
+    try {
+      const { payload, error } = buildMcpAddPayload(form);
+      if (!payload) {
+        setFormProbe({
+          ok: false,
+          kind: "format",
+          textKey: "manage.mcp.probe.formInvalid",
+          params: { detail: error && "text" in error ? error.text : t(error?.key ?? "manage.mcp.commandOrUrl") },
+        });
+        return;
+      }
+      const res = await api.mcpProbe({
+        command: payload.command,
+        args: payload.args,
+        url: payload.url,
+        env: payload.env,
+        headers: payload.headers,
+        cwd: payload.cwd,
+      });
+      setFormProbe(describeProbeResult(res));
+    } catch (e) {
+      setFormProbe({ ok: false, kind: "unknown", textKey: "manage.mcp.probe.unknown", params: { detail: (e as Error).message } });
+    } finally {
+      setFormProbing(false);
+      setBusy(false);
+    }
+  };
+
   const submit = async () => {
     const { payload, error } = buildMcpAddPayload(form);
     if (!payload) {
@@ -109,6 +174,12 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   return (
     <div data-testid="mcp-panel">
       <OutcomeBanner outcome={outcome} />
+      {probe ? (
+        <div className={`outcome-banner ${probe.ok ? "outcome-ok" : "outcome-fail"}`} data-testid="mcp-probe-result" data-probe-kind={probe.kind}>
+          {probe.ok ? "✓ " : "✗ "}
+          {bannerT(probe.textKey, probe.params)}
+        </div>
+      ) : null}
       {notice ? (
         <div className="panel-note" data-testid="mcp-notice">
           {notice}
@@ -186,9 +257,24 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
             value={form.headers}
             onChange={(e) => setForm({ ...form, headers: e.target.value })}
           />
-          <button className="btn btn-send" data-testid="mcp-add-submit" onClick={() => void submit()}>
-            {t("manage.mcp.add")}
-          </button>
+          <div className="panel-form-actions">
+            <button className="btn btn-send" data-testid="mcp-add-submit" onClick={() => void submit()}>
+              {t("manage.mcp.add")}
+            </button>
+            <button className="btn" data-testid="mcp-probe-form" onClick={() => void testForm()} disabled={formProbing}>
+              {formProbing ? t("manage.mcp.probe.testing") : t("manage.mcp.probe.runForm")}
+            </button>
+          </div>
+          {formProbe ? (
+            <div
+              className={`outcome-banner ${formProbe.ok ? "outcome-ok" : "outcome-fail"}`}
+              data-testid="mcp-probe-form-result"
+              data-probe-kind={formProbe.kind}
+            >
+              {formProbe.ok ? "✓ " : "✗ "}
+              {bannerT(formProbe.textKey, formProbe.params)}
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -251,6 +337,15 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
                 onClick={() => void toggle({ name, scope, enabled: !enabled, wasConnected: s.state === "connected" })}
               >
                 {enabled ? t("manage.mcp.enabled") : t("manage.mcp.disabled")}
+              </button>
+              <button
+                className="btn"
+                data-testid={`mcp-probe-${name}`}
+                onClick={() => void testRow({ name })}
+                disabled={busy || probing !== null}
+                title={t("manage.mcp.probe.title")}
+              >
+                {probing === name ? t("manage.mcp.probe.testing") : t("manage.mcp.probe.run")}
               </button>
               <button
                 className="btn"
