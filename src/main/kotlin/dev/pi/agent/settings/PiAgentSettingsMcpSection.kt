@@ -2,7 +2,6 @@ package dev.pi.agent.settings
 
 import dev.pi.agent.PiAgentBundle
 import dev.pi.agent.manage.PiMcpConfig
-import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
@@ -127,11 +126,120 @@ class PiAgentSettingsMcpSection private constructor() {
         /** Composes the MCP block; [projectPath] null means user-level only. */
         fun build(projectPath: String?, agentDir: File): JComponent =
             PiAgentSettingsMcpSection().content(projectPath, agentDir)
+
+        /**
+         * The configured servers, each with an on/off switch and a remove
+         * button. [onChanged] fires after a write so the caller can re-read
+         * the file and swap this panel for a fresh one.
+         */
+        fun serverList(
+            servers: List<PiMcpConfig.Entry>,
+            projectPath: String?,
+            agentDir: File,
+            message: JLabel,
+            onChanged: () -> Unit = {},
+        ): JPanel {
+            val panel = JPanel(GridBagLayout())
+            val c = GridBagConstraints()
+            c.weightx = 1.0
+            c.fill = GridBagConstraints.HORIZONTAL
+            c.insets = Insets(2, 0, 2, 0)
+            if (servers.isEmpty()) {
+                panel.add(JLabel(PiAgentBundle.message("settings.mcp.empty")), c)
+                return panel
+            }
+            for (server in servers) {
+                val scope = server.scope
+                val rowPanel = JPanel(GridBagLayout()).apply {
+                    val rc = GridBagConstraints()
+                    rc.insets = Insets(2, 0, 2, 0)
+                    rc.gridx = 0
+                    add(
+                        JLabel(
+                            server.name + "  " + PiAgentBundle.message(
+                                "settings.mcp.scope." + if (scope == PiMcpConfig.SCOPE_PROJECT) "project" else "user",
+                            ),
+                        ),
+                        rc,
+                    )
+                    rc.gridx = 1
+                    rc.weightx = 1.0
+                    rc.fill = GridBagConstraints.HORIZONTAL
+                    add(JLabel(if (server.enabled) "" else PiAgentBundle.message("settings.mcp.disabledNote")), rc)
+                    val toggle = JCheckBox("", server.enabled)
+                    toggle.addActionListener {
+                        val outcome = PiMcpConfig.setEnabled(
+                            server.name, scope, toggle.isSelected, projectPath, agentDir,
+                        )
+                        message.text = if (outcome.ok) {
+                            outcome.warning ?: PiAgentBundle.message(
+                                if (toggle.isSelected) "settings.mcp.enabled" else "settings.mcp.disabled",
+                                server.name,
+                            )
+                        } else {
+                            outcome.error ?: PiAgentBundle.message("settings.mcp.stateError")
+                        }
+                        onChanged()
+                    }
+                    rc.gridx = 2
+                    add(toggle, rc)
+                    val remove = JButton(PiAgentBundle.message("settings.mcp.remove")).apply {
+                        addActionListener {
+                            val result = PiMcpConfig.remove(server.name, scope, projectPath, agentDir)
+                            message.text = if (result.ok) {
+                                PiAgentBundle.message("settings.mcp.removed", server.name)
+                            } else {
+                                result.error ?: PiAgentBundle.message("settings.mcp.stateError")
+                            }
+                            onChanged()
+                        }
+                    }
+                    rc.gridx = 3
+                    add(remove, rc)
+                }
+                panel.add(rowPanel, c)
+            }
+            return panel
+        }
+
+        /**
+         * Holds the server list panel and swaps it for a freshly built one.
+         *
+         * The rows are read from the config file, so a change made through
+         * this block (or by the CLI in parallel) has to be re-read to be
+         * visible.
+         */
+        class ListHolder {
+            private var container: JPanel? = null
+            private var constraints: GridBagConstraints? = null
+            private var current: JComponent? = null
+
+            /** Puts the (still empty) holder into the layout. */
+            fun install(parent: JPanel, c: GridBagConstraints) {
+                container = parent
+                constraints = c
+            }
+
+            /** Re-reads the servers and swaps the panel in place. */
+            fun refresh(projectPath: String?, agentDir: File, message: JLabel) {
+                val parent = container ?: return
+                val c = constraints ?: return
+                val next = serverList(
+                    PiMcpConfig.servers(projectPath, agentDir),
+                    projectPath,
+                    agentDir,
+                    message,
+                ) { refresh(projectPath, agentDir, message) }
+                current?.let { parent.remove(it) }
+                parent.add(next, c)
+                current = next
+                parent.revalidate()
+                parent.repaint()
+            }
+        }
     }
 
     private fun content(projectPath: String?, agentDir: File): JComponent {
-        val servers = PiMcpConfig.servers(projectPath, agentDir)
-
         val nameField = JTextField()
         val commandField = JTextField()
         val argsField = JTextField()
@@ -143,6 +251,8 @@ class PiAgentSettingsMcpSection private constructor() {
         val exposure = JComboBox(arrayOf(PiMcpConfig.DEFAULT_EXPOSURE, "deferred", "hidden"))
         val message = JLabel(" ")
         val addButton = JButton(PiAgentBundle.message("settings.mcp.add"))
+        // Declared before the button listener so the listener can refresh it.
+        val listHolder = ListHolder()
 
         addButton.addActionListener {
             val outcome = validateAndAdd(
@@ -170,6 +280,9 @@ class PiAgentSettingsMcpSection private constructor() {
                 descriptionField.setText("")
                 envArea.setText("")
                 headersArea.setText("")
+                // The list is a snapshot of the file, so it has to be re-read
+                // for the server just added to show up.
+                listHolder.refresh(projectPath, agentDir, message)
             }
         }
 
@@ -190,8 +303,9 @@ class PiAgentSettingsMcpSection private constructor() {
             addButton,
         )
 
-        val listPanel = serverList(servers, projectPath, agentDir, message)
-
+        // The list is rebuilt from the file after every write: the settings
+        // page has no background refresh, so a snapshot taken when the page
+        // opened would keep showing the old servers after an add.
         val body = JPanel(GridBagLayout())
         val c = GridBagConstraints()
         c.weightx = 1.0
@@ -199,9 +313,10 @@ class PiAgentSettingsMcpSection private constructor() {
         c.insets = Insets(4, 0, 4, 0)
         body.add(form, c)
         c.gridy = 1
-        body.add(listPanel, c)
+        listHolder.install(body, c)
         c.gridy = 2
         body.add(message, c)
+        listHolder.refresh(projectPath, agentDir, message)
         return body
     }
 
@@ -265,74 +380,6 @@ class PiAgentSettingsMcpSection private constructor() {
         c.weightx = 1.0
         c.fill = GridBagConstraints.HORIZONTAL
         panel.add(addButton, c)
-        return panel
-    }
-
-    /** The configured servers, each with an on/off switch and a remove button. */
-    private fun serverList(
-        servers: List<PiMcpConfig.Entry>,
-        projectPath: String?,
-        agentDir: File,
-        message: JLabel,
-    ): JPanel {
-        val panel = JPanel(GridBagLayout())
-        val c = GridBagConstraints()
-        c.weightx = 1.0
-        c.fill = GridBagConstraints.HORIZONTAL
-        c.insets = Insets(2, 0, 2, 0)
-        if (servers.isEmpty()) {
-            panel.add(JLabel(PiAgentBundle.message("settings.mcp.empty")), c)
-            return panel
-        }
-        for (server in servers) {
-            val scope = server.scope
-            val rowPanel = JPanel(GridBagLayout()).apply {
-                val rc = GridBagConstraints()
-                rc.insets = Insets(2, 0, 2, 0)
-                rc.gridx = 0
-                add(
-                    JLabel(
-                        server.name + "  " + PiAgentBundle.message(
-                            "settings.mcp.scope." + if (scope == PiMcpConfig.SCOPE_PROJECT) "project" else "user",
-                        ),
-                    ),
-                    rc,
-                )
-                rc.gridx = 1
-                rc.weightx = 1.0
-                rc.fill = GridBagConstraints.HORIZONTAL
-                add(JLabel(if (server.enabled) "" else PiAgentBundle.message("settings.mcp.disabledNote")), rc)
-                val toggle = JCheckBox("", server.enabled)
-                toggle.addActionListener {
-                    val outcome = PiMcpConfig.setEnabled(
-                        server.name, scope, toggle.isSelected, projectPath, agentDir,
-                    )
-                    message.text = if (outcome.ok) {
-                        outcome.warning ?: PiAgentBundle.message(
-                            if (toggle.isSelected) "settings.mcp.enabled" else "settings.mcp.disabled",
-                            server.name,
-                        )
-                    } else {
-                        outcome.error ?: PiAgentBundle.message("settings.mcp.stateError")
-                    }
-                }
-                rc.gridx = 2
-                add(toggle, rc)
-                val remove = JButton(PiAgentBundle.message("settings.mcp.remove")).apply {
-                    addActionListener {
-                        val result = PiMcpConfig.remove(server.name, scope, projectPath, agentDir)
-                        message.text = if (result.ok) {
-                            PiAgentBundle.message("settings.mcp.removed", server.name)
-                        } else {
-                            result.error ?: PiAgentBundle.message("settings.mcp.stateError")
-                        }
-                    }
-                }
-                rc.gridx = 3
-                add(remove, rc)
-            }
-            panel.add(rowPanel, c)
-        }
         return panel
     }
 

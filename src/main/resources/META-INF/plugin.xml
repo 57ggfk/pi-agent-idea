@@ -106,6 +106,15 @@
             <action id="PiAgent.ExplainFile" class="dev.pi.agent.editor.ExplainFileWithPi"/>
         </group>
 
+        <!-- The diff editor's own popup menu. Registered separately from the
+             file groups above because the diff viewer builds it (it is not
+             the editor popup menu), and only text diff editors fill the
+             diff data keys the action reads. -->
+        <group id="PiAgent.DiffPopup" popup="true" text="Pi Agent" icon="/icons/piAgent.svg">
+            <add-to-group group-id="Diff.EditorPopupMenu" anchor="last"/>
+            <action id="PiAgent.AddDiffToContextMenu" class="dev.pi.agent.editor.AddDiffToPi"/>
+        </group>
+
         <!-- Commit panel: generate the commit message with a headless one-shot
              pi. Vcs.MessageActionGroup renders in the commit tool window
              toolbar next to the message-history button;
