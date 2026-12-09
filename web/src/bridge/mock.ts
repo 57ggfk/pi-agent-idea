@@ -497,6 +497,7 @@ export class MockBridge implements Bridge {
     { name: "docs", state: "needs-login", enabled: true, scope: "global" },
     { name: "internal-tools", state: "disabled", enabled: false, scope: "project" },
   ];
+  private readonly addedMcpVm = new Set<string>();
   /** `?mcpoverride=1` — the write lands but another layer still decides the value. */
   private readonly mcpOverride = query()?.get("mcpoverride") === "1";
   /**
@@ -1447,6 +1448,7 @@ export class MockBridge implements Bridge {
         return {
           ok: true,
           raw: { servers: this.mcpServers.map((s) => ({ ...s })), errors: [] },
+          addedClear: this.addedMcpVm,
         };
       case "manage.mcpProbe": {
         const target = String((params as { name?: string } | undefined)?.name ?? "filesystem");
@@ -1503,7 +1505,12 @@ export class MockBridge implements Bridge {
             : "",
         };
       }
-      case "manage.mcpAdd":
+      case "manage.mcpAdd": {
+        const n = String((params as { name?: string } | undefined)?.name ?? "");
+        if (n) { this.addedMcpVm.add(n); this.mcpServers = [...this.mcpServers.filter((s) => s.name !== n), { name: n, state: "connected", tools: new Array(1).fill("t"), enabled: true, scope: (params as { scope?: string })?.scope === "project" ? "project" : "global" }]; }
+        return { ok: true, output: "mock: done" };
+      }
+      case "manage.mcpRemove":
       case "manage.mcpRemove":
       case "manage.mcpLogin":
       case "manage.mcpLogout":

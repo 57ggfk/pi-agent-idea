@@ -71,21 +71,33 @@ object PiManage {
         runner: (List<String>, File?) -> CliResult = { a, d -> PiCliRunner.run(a, workingDir = d) },
     ): JsonObject {
         val name = params.string("name") ?: return error("missing name")
+        // pi's grammar is `pi mcp add <server> [options] -- <command> [args…]`:
+        // everything after the `--` separator is the server's own argv, so
+        // every option has to be emitted BEFORE it. Options appended after the
+        // command landed inside the entry's args array (measured on the real
+        // machine: --exposure deferred was written into args, and the server
+        // got pi's CLI default exposure instead of the one the form chose).
         val args = mutableListOf("mcp", "add", name)
-        params.string("url")?.let {
-            args += listOf("--url", it)
-        } ?: run {
-            val command = params.string("command") ?: return error("missing command")
-            args += listOf("--", command)
-            params.array("args")?.forEach { args += it }
-            params.objectEntries("env").forEach { (k, v) -> args += listOf("--env", "$k=$v") }
-        }
+        val url = params.string("url")
+        val command = params.string("command")
+        if (url == null && command == null) return error("missing command or url")
+
+        // Options first (both transports share these).
+        params.objectEntries("env").forEach { (k, v) -> args += listOf("--env", "$k=$v") }
         params.string("cwd")?.takeIf { it.isNotBlank() }?.let { args += listOf("--cwd", it) }
         params.objectEntries("headers").forEach { (k, v) -> args += listOf("--header", "$k=$v") }
         params.string("exposure")?.takeIf { it.isNotBlank() }?.let { args += listOf("--exposure", it) }
         params.string("description")?.takeIf { it.isNotBlank() }?.let { args += listOf("--description", it) }
         val local = params.boolean("local") == true
         if (local) args += "--local"
+
+        // Then the transport itself: a URL, or the command with its own argv.
+        if (url != null) {
+            args += listOf("--url", url)
+        } else {
+            args += listOf("--", command!!)
+            params.array("args")?.forEach { args += it }
+        }
         // `--local` writes `<cwd>/.pi/mcp.json`, so the cwd has to be the project.
         val dir = if (local) params.string("projectPath")?.let { File(it) } else null
         return cliToElement(runner(args, dir))

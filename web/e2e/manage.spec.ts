@@ -26,10 +26,13 @@ test.describe("manage view (MockBridge)", () => {
     await expect(page.getByTestId("mcp-server-row")).toHaveCount(3);
     await expect(page.getByTestId("mcp-server-row").first()).toContainText("filesystem");
 
-    // Add form submits and refreshes
+    // Add form: pick the protocol first, then fill only its fields (US2)
     await page.getByTestId("mcp-add-toggle").click();
-    await page.locator('[data-testid="mcp-add-form"] input').first().fill("tools");
-    await page.locator('[data-testid="mcp-add-form"] input').nth(1).fill("uvx");
+    await page.getByTestId("mcp-add-protocol").selectOption("stdio");
+    await page.getByTestId("mcp-add-name").fill("tools");
+    await page.getByTestId("mcp-add-command").fill("uvx");
+    // url lives in the hidden protocol's field — not rendered
+    await expect(page.getByTestId("mcp-add-url")).toHaveCount(0);
     await page.getByTestId("mcp-add-submit").click();
     await expect(page.getByTestId("outcome-banner")).toContainText("✓");
 

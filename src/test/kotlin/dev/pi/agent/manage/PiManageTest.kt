@@ -113,4 +113,77 @@ class PiManageTest {
         assertTrue(all.isNotEmpty())
         assertTrue(all.all { it["scope"] != null }, "every entry must declare user vs project scope")
     }
+
+    // -- mcpAdd argv ordering (spec 20261209-110300 Phase 2) -----------------
+    //
+    // pi's grammar is `pi mcp add <server> [options] -- <command> [args…]`.
+    // Everything after `--` is the server's own argv, so every option has to
+    // be emitted BEFORE it. A real-machine save put --exposure/--cwd/--env
+    // after the command and they landed inside the entry's args array. These
+    // tests pin the ordering so the form's advanced fields reach mcp.json as
+    // options, not as command arguments.
+
+    private fun addArgs(params: kotlinx.serialization.json.JsonObject): List<String> {
+        var captured: List<String> = emptyList()
+        PiManage.mcpAdd(params) { a, _ ->
+            captured = a
+            CliResult(0, "added", "")
+        }
+        return captured
+    }
+
+    @Test
+    fun `mcpAdd stdio puts options before the command separator`() {
+        val argv = addArgs(
+            kotlinx.serialization.json.buildJsonObject {
+                put("name", kotlinx.serialization.json.JsonPrimitive("srv"))
+                put("command", kotlinx.serialization.json.JsonPrimitive("node"))
+                put(
+                    "args",
+                    kotlinx.serialization.json.buildJsonArray { add(kotlinx.serialization.json.JsonPrimitive("server.cjs")) },
+                )
+                put("cwd", kotlinx.serialization.json.JsonPrimitive("D:/proj"))
+                put("exposure", kotlinx.serialization.json.JsonPrimitive("deferred"))
+                put(
+                    "env",
+                    kotlinx.serialization.json.buildJsonObject { put("TOKEN", kotlinx.serialization.json.JsonPrimitive("abc")) },
+                )
+            },
+        )
+        val sep = argv.indexOf("--")
+        assertTrue(sep >= 0, "stdio add must carry the -- separator, got $argv")
+        // The command and its argv come after --; options come before it.
+        assertEquals("node", argv[sep + 1])
+        assertEquals("server.cjs", argv[sep + 2])
+        val before = argv.subList(0, sep)
+        assertTrue(before.contains("--exposure"), "--exposure must precede --, got $argv")
+        assertTrue(before.contains("--cwd"), "--cwd must precede --, got $argv")
+        assertTrue(before.contains("--env"), "--env must precede --, got $argv")
+        // And crucially, none of the option VALUES may sit in the argv tail.
+        val after = argv.subList(sep, argv.size)
+        assertTrue(!after.contains("deferred"), "exposure value leaked into command argv: $after")
+        assertTrue(!after.contains("D:/proj"), "cwd value leaked into command argv: $after")
+    }
+
+    @Test
+    fun `mcpAdd http uses --url and keeps options first`() {
+        val argv = addArgs(
+            kotlinx.serialization.json.buildJsonObject {
+                put("name", kotlinx.serialization.json.JsonPrimitive("srv"))
+                put("url", kotlinx.serialization.json.JsonPrimitive("http://127.0.0.1:64342/stream"))
+                put("exposure", kotlinx.serialization.json.JsonPrimitive("direct"))
+                put(
+                    "headers",
+                    kotlinx.serialization.json.buildJsonObject { put("X-Test", kotlinx.serialization.json.JsonPrimitive("1")) },
+                )
+            },
+        )
+        val urlIdx = argv.indexOf("--url")
+        assertTrue(urlIdx >= 0, "http add must carry --url, got $argv")
+        assertEquals("http://127.0.0.1:64342/stream", argv[urlIdx + 1])
+        // No -- command separator for a URL server.
+        assertTrue(!argv.contains("--"), "http add must not emit the -- separator, got $argv")
+        val exposureIdx = argv.indexOf("--exposure")
+        assertTrue(exposureIdx in 0 until urlIdx, "--exposure must precede --url, got $argv")
+    }
 }

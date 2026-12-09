@@ -3,6 +3,7 @@ import { buildMcpAddPayload, keyValueLines, type McpAddForm } from "./mcpAddForm
 
 const baseForm: McpAddForm = {
   name: "",
+  protocol: "",
   command: "",
   args: "",
   url: "",
@@ -56,10 +57,10 @@ describe("keyValueLines", () => {
 });
 
 describe("buildMcpAddPayload", () => {
-  it("a name alone is refused — command XOR url is required", () => {
+  it("without a protocol chosen, the name alone is refused", () => {
     const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv" });
     expect(payload).toBeNull();
-    expect(reason(error)).toBe("manage.mcp.commandOrUrl");
+    expect(reason(error)).toBe("manage.mcp.protocolRequired");
   });
 
   it("an empty name is refused", () => {
@@ -68,16 +69,39 @@ describe("buildMcpAddPayload", () => {
     expect(reason(error)).toBe("manage.mcp.nameRequired");
   });
 
-  it("both command and url is refused", () => {
-    const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv", command: "npx", url: "http://x" });
+  it("stdio with an empty command is refused", () => {
+    const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv", protocol: "stdio" });
     expect(payload).toBeNull();
-    expect(reason(error)).toBe("manage.mcp.commandAndUrl");
+    expect(reason(error)).toBe("manage.mcp.commandRequired");
+  });
+
+  it("http with an empty URL is refused", () => {
+    const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv", protocol: "http" });
+    expect(payload).toBeNull();
+    expect(reason(error)).toBe("manage.mcp.urlRequired");
+  });
+
+  it("http with a non-http(s) URL is refused", () => {
+    const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv", protocol: "http", url: "ftp://x" });
+    expect(payload).toBeNull();
+    expect(reason(error)).toBe("manage.mcp.urlFormat");
+  });
+
+  it("stdio carries only its own fields — a stray URL value is not written", () => {
+    const { payload, error } = buildMcpAddPayload({
+      ...baseForm, name: "srv", protocol: "stdio", command: "npx",
+      url: "http://x", headers: "A: 1",
+    });
+    expect(error).toBeNull();
+    expect(payload!.url).toBeUndefined();
+    expect(payload!.headers).toBeUndefined();
+    expect(payload!.command).toBe("npx");
   });
 
   it("defaults exposure to deferred when the field is blank", () => {
     // deferred keeps the server's tool declarations out of every system
     // prompt; direct is opt-in.
-    const { payload } = buildMcpAddPayload({ ...baseForm, name: "srv", command: "npx" });
+    const { payload } = buildMcpAddPayload({ ...baseForm, name: "srv", protocol: "stdio", command: "npx" });
     expect(payload!["exposure"]).toBe("deferred");
   });
 
@@ -85,6 +109,7 @@ describe("buildMcpAddPayload", () => {
     const { payload } = buildMcpAddPayload({
       ...baseForm,
       name: "srv",
+      protocol: "stdio",
       command: "npx",
       args: "-y  @scope/pkg",
       cwd: "D:/proj",
@@ -104,6 +129,7 @@ describe("buildMcpAddPayload", () => {
     const { payload } = buildMcpAddPayload({
       ...baseForm,
       name: "srv",
+      protocol: "http",
       url: "http://127.0.0.1:64342/sse",
       headers: "Authorization: Bearer x\nX-Test: 1",
       exposure: "hidden",
@@ -114,20 +140,26 @@ describe("buildMcpAddPayload", () => {
   });
 
   it("an unknown exposure is refused", () => {
-    const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv", command: "npx", exposure: "banana" });
+    const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv", protocol: "stdio", command: "npx", exposure: "banana" });
     expect(payload).toBeNull();
     expect(reason(error)).toBe("manage.mcp.badExposure");
   });
 
   it("a bad env line blocks the payload and names the line", () => {
-    const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv", command: "npx", env: "nonsense" });
+    const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv", protocol: "stdio", command: "npx", env: "nonsense" });
     expect(payload).toBeNull();
     expect(reason(error)).toContain("nonsense");
   });
 
   it("a bad header line blocks the payload too", () => {
-    const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv", url: "http://x", headers: "nonsense" });
+    const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv", protocol: "http", url: "http://x", headers: "nonsense" });
     expect(payload).toBeNull();
     expect(reason(error)).toContain("nonsense");
+  });
+
+  it("a bad env line does not block an HTTP save (only its own protocol's line is parsed)", () => {
+    const { payload, error } = buildMcpAddPayload({ ...baseForm, name: "srv", protocol: "http", url: "http://x", env: "nonsense" });
+    expect(error).toBeNull();
+    expect(payload!.url).toBe("http://x");
   });
 });

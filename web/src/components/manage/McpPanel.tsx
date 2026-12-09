@@ -3,6 +3,7 @@ import { OutcomeBanner } from "../ManageView";
 import type { manageApi, McpListResult, McpToolsResult } from "../../manage";
 import { useT } from "../../i18n/useT";
 import { buildMcpAddPayload, type McpAddForm } from "../../lib/mcpAddForm";
+import { isFieldRequired, isFieldVisible, type McpProtocol } from "../../lib/mcpProtocol";
 import { describeProbeResult, type ProbeLine } from "../../lib/mcpProbe";
 import { McpToolCatalog } from "./McpToolCatalog";
 
@@ -29,6 +30,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   const [toolBusy, setToolBusy] = useState<string | null>(null);
   const [form, setForm] = useState<McpAddForm>({
     name: "",
+    protocol: "",
     command: "",
     args: "",
     url: "",
@@ -183,12 +185,12 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
       // A field-level refusal carries a translation key; a bad line carries
       // text that already names the offending line — translating it would
       // throw the evidence away.
-      setOutcome({ ok: false, error: error && "text" in error ? error.text : t(error?.key ?? "manage.mcp.commandOrUrl") });
+      setOutcome({ ok: false, error: error && "text" in error ? error.text : bannerT(error?.key ?? "manage.mcp.protocolRequired") });
       return;
     }
     await act(api.mcpAdd(payload));
     setShowForm(false);
-    setForm({ name: "", command: "", args: "", url: "", cwd: "", headers: "", env: "", description: "", exposure: "" });
+    setForm({ name: "", protocol: "", command: "", args: "", url: "", cwd: "", headers: "", env: "", description: "", exposure: "" });
   };
 
   return (
@@ -216,36 +218,63 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
 
       {showForm ? (
         <div className="panel-form" data-testid="mcp-add-form">
+          {/* Protocol first: it decides which transport fields show (US2). */}
+          <select
+            className="select"
+            data-testid="mcp-add-protocol"
+            value={form.protocol}
+            onChange={(e) => setForm({ ...form, protocol: e.target.value as McpProtocol })}
+          >
+            <option value="">${t("manage.mcp.protocol.pick")}</option>
+            <option value="stdio">${t("manage.mcp.protocol.stdio")}</option>
+            <option value="http">${t("manage.mcp.protocol.http")}</option>
+          </select>
           <input
             className="select"
+            data-testid="mcp-add-name"
+            data-required="true"
             placeholder={t("manage.mcp.ph.name")}
             value={form.name}
             onChange={(e) => setForm({ ...form, name: e.target.value })}
           />
-          <input
-            className="select"
-            placeholder={t("manage.mcp.ph.command")}
-            value={form.command}
-            onChange={(e) => setForm({ ...form, command: e.target.value })}
-          />
-          <input
-            className="select"
-            placeholder={t("manage.mcp.ph.args")}
-            value={form.args}
-            onChange={(e) => setForm({ ...form, args: e.target.value })}
-          />
-          <input
-            className="select"
-            placeholder={t("manage.mcp.ph.url")}
-            value={form.url}
-            onChange={(e) => setForm({ ...form, url: e.target.value })}
-          />
-          <input
-            className="select"
-            placeholder={t("manage.mcp.ph.cwd")}
-            value={form.cwd}
-            onChange={(e) => setForm({ ...form, cwd: e.target.value })}
-          />
+          {isFieldVisible(form.protocol, "command") ? (
+            <input
+              className="select"
+              data-testid="mcp-add-command"
+              data-required={String(isFieldRequired(form.protocol, "command"))}
+              placeholder={t("manage.mcp.ph.command")}
+              value={form.command}
+              onChange={(e) => setForm({ ...form, command: e.target.value })}
+            />
+          ) : null}
+          {isFieldVisible(form.protocol, "args") ? (
+            <input
+              className="select"
+              data-testid="mcp-add-args"
+              placeholder={t("manage.mcp.ph.args")}
+              value={form.args}
+              onChange={(e) => setForm({ ...form, args: e.target.value })}
+            />
+          ) : null}
+          {isFieldVisible(form.protocol, "url") ? (
+            <input
+              className="select"
+              data-testid="mcp-add-url"
+              data-required={String(isFieldRequired(form.protocol, "url"))}
+              placeholder={t("manage.mcp.ph.url")}
+              value={form.url}
+              onChange={(e) => setForm({ ...form, url: e.target.value })}
+            />
+          ) : null}
+          {isFieldVisible(form.protocol, "cwd") ? (
+            <input
+              className="select"
+              data-testid="mcp-add-cwd"
+              placeholder={t("manage.mcp.ph.cwd")}
+              value={form.cwd}
+              onChange={(e) => setForm({ ...form, cwd: e.target.value })}
+            />
+          ) : null}
           <select
             className="select"
             data-testid="mcp-add-exposure"
@@ -263,20 +292,26 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
             value={form.description}
             onChange={(e) => setForm({ ...form, description: e.target.value })}
           />
-          <textarea
-            className="select"
-            rows={2}
-            placeholder={t("manage.mcp.ph.env")}
-            value={form.env}
-            onChange={(e) => setForm({ ...form, env: e.target.value })}
-          />
-          <textarea
-            className="select"
-            rows={2}
-            placeholder={t("manage.mcp.ph.headers")}
-            value={form.headers}
-            onChange={(e) => setForm({ ...form, headers: e.target.value })}
-          />
+          {isFieldVisible(form.protocol, "env") ? (
+            <textarea
+              className="select"
+              rows={2}
+              data-testid="mcp-add-env"
+              placeholder={t("manage.mcp.ph.env")}
+              value={form.env}
+              onChange={(e) => setForm({ ...form, env: e.target.value })}
+            />
+          ) : null}
+          {isFieldVisible(form.protocol, "headers") ? (
+            <textarea
+              className="select"
+              rows={2}
+              data-testid="mcp-add-headers"
+              placeholder={t("manage.mcp.ph.headers")}
+              value={form.headers}
+              onChange={(e) => setForm({ ...form, headers: e.target.value })}
+            />
+          ) : null}
           <div className="panel-form-actions">
             <button className="btn btn-send" data-testid="mcp-add-submit" onClick={() => void submit()}>
               {t("manage.mcp.add")}
