@@ -80,8 +80,8 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
     }
 
     private fun content(agentDir: File): JComponent {
-        val settings = PiAgentSettings.getInstance()
-        val detected = JetBrainsMcpServer.defaultEndpoint()
+        val ideState = JetBrainsMcpServer.readIdeState()
+        val detected = ideState.endpoint
 
         val nameField = JTextField(JetBrainsMcpServer.SERVER_NAME)
         val portField = JTextField(detected?.port?.toString() ?: "")
@@ -121,9 +121,14 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         /** The block is usable only with an endpoint. */
         fun refreshEnabled() {
             val endpoint = currentEndpoint()
-            addButton.isEnabled = endpoint != null && !JetBrainsMcpServer.isConfigured(agentDir)
-            if (endpoint == null) {
-                message.text = PiAgentBundle.message("settings.jetbrainsMcp.portRequired")
+            val already = JetBrainsMcpServer.isConfigured(agentDir)
+            addButton.isEnabled = endpoint != null && !already
+            // The message follows the state: a typed port clears the
+            // "fill in the port" complaint, and a registered server says so.
+            message.text = when {
+                endpoint == null -> PiAgentBundle.message("settings.jetbrainsMcp.portRequired")
+                already -> PiAgentBundle.message("settings.jetbrainsMcp.alreadyConfigured")
+                else -> " "
             }
         }
 
@@ -208,11 +213,17 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
 
         c.gridy = row++
         c.gridwidth = 2
+        // Three states, told apart because the user's next step differs:
+        // the port is known, the IDE is on but the port is not written down,
+        // or the IDE's server is off altogether.
         val hint = JLabel(
-            if (detected != null) {
-                PiAgentBundle.message("settings.jetbrainsMcp.detected", detected.port)
-            } else {
-                PiAgentBundle.message("settings.jetbrainsMcp.notDetected")
+            when {
+                detected != null ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.detected", detected.port)
+                ideState.enabled ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.enabledPortUnknown")
+                else ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.notDetected")
             }
         )
         panel.add(hint, c)

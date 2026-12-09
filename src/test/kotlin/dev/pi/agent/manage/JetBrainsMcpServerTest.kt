@@ -15,11 +15,11 @@ import kotlin.test.assertTrue
 /**
  * The JetBrains-side MCP server registration.
  *
- * Three things are pinned here: how the IDE's port is read out of the IDE's
- * own settings file (the only place it is written down), that the port is
- * NEVER guessed when the file is absent, and that the exposure defaults to
- * deferred (the mode that does not put the IDE's tool declarations into
- * every system prompt).
+ * Four things are pinned here: that the IDE's "server is on" flag is read
+ * from the IDE's own settings file, that the port is NEVER guessed when the
+ * file does not carry one (the IDE does not persist its port on 2026.2.3),
+ * that a typed port wins over anything else, and that the exposure defaults
+ * to deferred.
  */
 class JetBrainsMcpServerTest {
 
@@ -33,11 +33,75 @@ class JetBrainsMcpServerTest {
         tempDirs.forEach { runCatching { it.deleteRecursively() } }
     }
 
-    @Test
-    fun `the port is read out of the IDE settings file`() {
-        val root = tempDir()
+    /** Writes an mcpServer.xml the way the IDE writes one. */
+    private fun writeIdeConfig(root: File, xml: String) {
         File(root, "options").mkdirs()
-        File(root, "options/mcpServer.xml").writeText(
+        File(root, "options/mcpServer.xml").writeText(xml)
+    }
+
+    @Test
+    fun `the IDE's enabled flag is read out of its settings file`() {
+        val root = tempDir()
+        writeIdeConfig(
+            root,
+            """
+            <application>
+              <component name="McpServerSettings">
+                <option name="enableMcpServer" value="true" />
+              </component>
+            </application>
+            """.trimIndent(),
+        )
+
+        val state = JetBrainsMcpServer.readIdeState(listOf(root))
+
+        assertTrue(state.enabled)
+        // 2026.2.3 does not persist the port, so there is no endpoint yet.
+        assertNull(state.port)
+        assertNull(state.endpoint)
+    }
+
+    @Test
+    fun `an IDE with the server off is reported as off`() {
+        val root = tempDir()
+        writeIdeConfig(
+            root,
+            """
+            <application>
+              <component name="McpServerSettings">
+                <option name="enableMcpServer" value="false" />
+              </component>
+            </application>
+            """.trimIndent(),
+        )
+
+        val state = JetBrainsMcpServer.readIdeState(listOf(root))
+
+        assertFalse(state.enabled)
+        assertNull(state.endpoint)
+    }
+
+    @Test
+    fun `a config file without the flag counts as off`() {
+        val root = tempDir()
+        writeIdeConfig(root, "<application/>")
+
+        assertFalse(JetBrainsMcpServer.readIdeState(listOf(root)).enabled)
+    }
+
+    @Test
+    fun `a config root without the file yields no state`() {
+        val state = JetBrainsMcpServer.readIdeState(listOf(tempDir()))
+
+        assertFalse(state.enabled)
+        assertNull(state.endpoint)
+    }
+
+    @Test
+    fun `a port written in the settings file is used`() {
+        val root = tempDir()
+        writeIdeConfig(
+            root,
             """
             <application>
               <component name="McpServerSettings">
@@ -53,20 +117,6 @@ class JetBrainsMcpServerTest {
         assertEquals(64352, endpoint!!.port)
         assertEquals("http://127.0.0.1:64352/stream", endpoint.url)
         assertTrue(endpoint.detected)
-    }
-
-    @Test
-    fun `a config root without the file yields no endpoint`() {
-        assertNull(JetBrainsMcpServer.detectEndpoint(listOf(tempDir())))
-    }
-
-    @Test
-    fun `a file without the port option yields no endpoint`() {
-        val root = tempDir()
-        File(root, "options").mkdirs()
-        File(root, "options/mcpServer.xml").writeText("<application/>")
-
-        assertNull(JetBrainsMcpServer.detectEndpoint(listOf(root)))
     }
 
     @Test
@@ -100,7 +150,7 @@ class JetBrainsMcpServerTest {
         )
 
         assertEquals(64342, PiAgentSettingsJetBrainsMcp.resolveEndpoint(detected, null)!!.port)
-        // A blank or zero port is not a port.
+        // A zero port is not a port.
         assertEquals(64342, PiAgentSettingsJetBrainsMcp.resolveEndpoint(detected, 0)!!.port)
     }
 

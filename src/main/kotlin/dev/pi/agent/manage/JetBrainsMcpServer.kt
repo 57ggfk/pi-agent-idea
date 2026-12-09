@@ -19,15 +19,17 @@ import java.io.File
  *  1. The IDE's server classes live in a bundled plugin, not in the
  *     platform, and that plugin does not exist in the 2024.3.1 release this
  *     plugin compiles against (nor in 2023.3, our floor). So there is no
- *     API to ask the running IDE for its port - the endpoint has to be
- *     discovered from the IDE's own settings file or configured by hand.
- *  2. The port is not fixed: the IDE computes it from a base (64342) plus
- *     a per-product offset, so two IDEs can listen on different ports at
- *     the same time.
+ *     API to ask the running IDE for its port.
+ *  2. The port is not fixed AND not persisted: the IDE computes it from a
+ *     base (64342) plus a per-product offset, and on 2026.2.3 the
+ *     `<config>/options/mcpServer.xml` it writes carries only
+ *     `enableMcpServer` — the port it settled on is not written down
+ *     anywhere in the config directory.
  *
- * So the settings page reads the port from the IDE's own configuration
- * file, and when that file is absent the block stays disabled until the
- * user types the port themselves. The port is never guessed.
+ * So the settings page can tell the user WHETHER the IDE's server is
+ * switched on (read from that file), but it cannot know the port: the
+ * feature stays disabled until the user types the port, which they can
+ * read off the IDE's own settings page. The port is never guessed.
  */
 object JetBrainsMcpServer {
 
@@ -64,7 +66,7 @@ object JetBrainsMcpServer {
      * Measured on IntelliJ IDEA 2026.2.3 against its own MCP server: 59
      * tools, whose name + description + inputSchema together are 92,658
      * characters. At roughly 4 characters per token that is about 23,000
-     * tokens of tool documentation - which is why `deferred` is the
+     * tokens of tool documentation — which is why `deferred` is the
      * default and why `direct` carries a warning in the settings UI.
      */
     const val TOOL_COUNT = 59
@@ -90,27 +92,64 @@ object JetBrainsMcpServer {
     }
 
     /**
-     * The endpoint of the running IDE, or null when it cannot be told.
+     * What the IDE's own settings file says about its MCP server.
      *
-     * The IDE persists its port in <config>/options/mcpServer.xml; that
-     * file is the only place the port is written down, so it is read from
-     * there. A missing file means the server was never enabled (or the
-     * config lives elsewhere).
-     *
-     * There is deliberately NO fallback to a default port here: the IDE
-     * derives its port from a base plus a per-product offset, so a guessed
-     * port would silently point at the wrong server (or at nothing). The
-     * caller disables the feature instead and lets the user type the port.
+     * `enabled` is read from `enableMcpServer` — that IS written down,
+     * so the settings page can tell the user whether the switch in the IDE
+     * is on. `port` is whatever the file happens to carry: on 2026.2.3 it
+     * carries none, so the port stays unknown and the user types it.
      */
-    fun detectEndpoint(configRoots: List<File> = ideConfigRoots()): Endpoint? {
+    data class IdeState(
+        /** True when the IDE's MCP server is switched on. */
+        val enabled: Boolean = false,
+        /** The port, when the file happens to record one. */
+        val port: Int? = null,
+    ) {
+        /** The endpoint, or null when the port is not known. */
+        val endpoint: Endpoint?
+            get() = port?.let { Endpoint("http://127.0.0.1:$it$DEFAULT_PATH", it, DEFAULT_PATH) }
+    }
+
+    /**
+     * Reads the IDE's MCP server state from its own settings file.
+     *
+     * The file lives in <config>/options/mcpServer.xml. A missing file
+     * means the server was never enabled — that is the normal state, not
+     * an error.
+     */
+    fun readIdeState(configRoots: List<File> = ideConfigRoots()): IdeState {
         for (root in configRoots) {
             val file = File(root, "options/mcpServer.xml")
             if (!file.isFile) continue
-            val port = readPort(file.readText()) ?: continue
-            return Endpoint("http://127.0.0.1:$port$DEFAULT_PATH", port, DEFAULT_PATH)
+            val xml = file.readText()
+            return IdeState(
+                enabled = isEnabled(xml),
+                port = readPort(xml),
+            )
         }
-        return null
+        return IdeState()
     }
+
+    /**
+     * The endpoint of the running IDE, or null when the port is not known.
+     *
+     * There is deliberately NO fallback to a default port: the IDE derives
+     * its port from a base plus a per-product offset and does not record it,
+     * so a guessed port would silently point at the wrong server (or at
+     * nothing). The caller disables the feature instead and lets the user
+     * type the port they can read off the IDE's settings page.
+     */
+    fun detectEndpoint(configRoots: List<File> = ideConfigRoots()): Endpoint? =
+        readIdeState(configRoots).endpoint
+
+    /**
+     * Whether the IDE's MCP server is switched on.
+     *
+     * The IDE writes `<option name="enableMcpServer" value="true" />`;
+     * anything other than an explicit "true" counts as off.
+     */
+    internal fun isEnabled(xml: String): Boolean =
+        Regex("name=\"enableMcpServer\"\\s+value=\"true\"").containsMatchIn(xml)
 
     /**
      * Reads mcpServerPort out of the IDE's settings XML.
@@ -158,17 +197,7 @@ object JetBrainsMcpServer {
     }
 
     /**
-     * The endpoint the settings page starts from.
-     *
-     * The detected one when the IDE's own settings file told us the port;
-     * null when it did not. A null endpoint means the block stays disabled
-     * until the user types a port themselves - the port is never guessed.
-     */
-    fun defaultEndpoint(): Endpoint? = detectEndpoint()
-
-    /**
-     * The endpoint for a port the user typed, or null when the input is not
-     * a usable port number.
+     * The endpoint for a port the user typed.
      */
     fun endpointForPort(port: Int): Endpoint =
         Endpoint("http://127.0.0.1:$port$DEFAULT_PATH", port, DEFAULT_PATH, detected = false)
