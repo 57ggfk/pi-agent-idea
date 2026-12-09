@@ -69,6 +69,23 @@ class PiAgentBundleTextTest {
     }
 
     @Test
+    fun `the port source is named in both languages`() {
+        // The UI has to say where the port came from: the IDE's settings
+        // file, a running IDE, or the user.
+        val en = bundle("PiAgentBundle.properties")
+        val zh = bundle("PiAgentBundle_zh_CN.properties")
+
+        for (key in listOf(
+            "settings.jetbrainsMcp.portFromConfig",
+            "settings.jetbrainsMcp.portFromRunning",
+            "settings.jetbrainsMcp.portFromManual",
+        )) {
+            assertTrue(value(en, key).isNotBlank(), "English $key is empty")
+            assertTrue(value(zh, key).isNotBlank(), "Chinese $key is empty")
+        }
+    }
+
+    @Test
     fun `the direct warning quotes the measured token cost`() {
         val en = bundle("PiAgentBundle.properties")
         val zh = bundle("PiAgentBundle_zh_CN.properties")

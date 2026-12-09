@@ -125,11 +125,30 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             }
         }
 
+        val hint = JLabel(" ")
+        fun refreshHint() {
+            val endpoint = currentEndpoint()
+            hint.text = when {
+                endpoint == null && ideState.enabled ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.enabledPortUnknown")
+                endpoint == null ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.notDetected")
+                endpoint.source == JetBrainsMcpServer.SOURCE_MANUAL ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.portFromManual", endpoint.port)
+                endpoint.source == JetBrainsMcpServer.SOURCE_CONFIG ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.portFromConfig", endpoint.port)
+                else ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.portFromRunning", endpoint.port)
+            }
+        }
+
+
         /** The block is usable only with an endpoint. */
         fun refreshEnabled() {
             val endpoint = currentEndpoint()
             val already = JetBrainsMcpServer.isConfigured(agentDir)
             addButton.isEnabled = endpoint != null && !already
+            refreshHint()
             // The message follows the state: a typed port clears the
             // "fill in the port" complaint, and a registered server says so.
             message.text = when {
@@ -220,20 +239,8 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
 
         c.gridy = row++
         c.gridwidth = 2
-        // The port's provenance: read from the IDE's settings file, read
-        // from a running IDE, or typed by the user.
-        val hint = JLabel(
-            when {
-                detected == null && ideState.enabled ->
-                    PiAgentBundle.message("settings.jetbrainsMcp.enabledPortUnknown")
-                detected == null ->
-                    PiAgentBundle.message("settings.jetbrainsMcp.notDetected")
-                detected.source == JetBrainsMcpServer.SOURCE_CONFIG ->
-                    PiAgentBundle.message("settings.jetbrainsMcp.portFromConfig", detected.port)
-                else ->
-                    PiAgentBundle.message("settings.jetbrainsMcp.portFromRunning", detected.port)
-            }
-        )
+        // The port's provenance label is declared above; here it goes into
+        // the layout.
         panel.add(hint, c)
         c.gridwidth = 1
 
@@ -269,6 +276,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
 
         refreshExposure()
         refreshEnabled()
+        refreshHint()
         if (JetBrainsMcpServer.isConfigured(agentDir)) {
             message.text = PiAgentBundle.message("settings.jetbrainsMcp.alreadyConfigured")
         }
