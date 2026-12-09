@@ -505,6 +505,12 @@ export class MockBridge implements Bridge {
    * success, matching the real IDE server probe (59 tools, ~40ms).
    */
   private readonly mcpProbeKnob = query()?.get("mcpprobe") ?? "";
+  /**
+   * `?mcptools=deferred|direct|rich|empty` — the tool catalog shape the tab
+   * renders (spec 20261209-110300 US5). "rich" ships three tools with nested
+   * schemas so the param table has rows; deferred/direct drive the hint bar.
+   */
+  private readonly mcpToolsKnob = query()?.get("mcptools") ?? "";
   /** Reported by manage.env; bumped by a successful manage.envUpdate. */
   private piVersion = "1.4.0-mock";
   /** Installed packages as `pi list` source lines; the structured entries the
@@ -1460,6 +1466,17 @@ export class MockBridge implements Bridge {
           default:
             return { ok: true, state: "connected", toolCount: 11, durationMs: 42, target };
         }
+      }
+      case "manage.mcpTools": {
+        const exposure = this.mcpToolsKnob === "direct" ? "direct" : "deferred";
+        const tools = this.mcpToolsKnob === "rich"
+          ? [
+              { name: "search_files", description: "Search project files by glob", inputSchema: { type: "object", properties: { pattern: { type: "string", description: "glob pattern" }, maxResults: { type: "integer", description: "cap" } }, required: ["pattern"] } },
+              { name: "read_file", description: "Read one file", inputSchema: { type: "object", properties: { path: { type: "string" }, startLine: { type: "integer" }, endLine: { type: "integer" } }, required: ["path"] } },
+              { name: "list_dir", description: "List a directory", inputSchema: { type: "object", properties: { path: { type: "string" }, recursive: { type: "boolean" } }, required: [] } },
+            ]
+          : this.mcpToolsKnob === "empty" ? [] : [];
+        return { ok: true, state: "connected", durationMs: 37, exposure, tools };
       }
       case "manage.mcpSetEnabled": {
         const p = (params ?? {}) as { name?: string; scope?: string; enabled?: boolean };

@@ -209,7 +209,11 @@ try {
     state: "connected",
     toolCount: Array.isArray(tools) ? tools.length : 0,
     durationMs,
-    tools: Array.isArray(tools) ? tools.map((t) => ({ name: t?.name, description: t?.description })) : [],
+    // inputSchema rides along so the tool catalog can render each tool's
+    // parameters (name / type / required) without a second handshake.
+    tools: Array.isArray(tools)
+      ? tools.map((t) => ({ name: t?.name, description: t?.description, inputSchema: t?.inputSchema ?? null }))
+      : [],
   });
 } catch (error) {
   const kind = classify(error);

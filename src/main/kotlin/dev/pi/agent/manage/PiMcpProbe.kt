@@ -8,6 +8,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -125,6 +126,37 @@ object PiMcpProbe {
             put("state", "error")
             put("errorKind", "format")
             put("error", "connection test produced no result" + if (tail.isBlank()) "" else ": $tail")
+        }
+    }
+
+    /**
+     * The tool catalog for one saved server (spec 20261209-110300 US5): the same
+     * probe channel as [probe], addressed by name+scope, with the entry's own
+     * exposure riding along so the UI can show the deferred hint.
+     */
+    fun mcpTools(params: JsonObject): JsonObject {
+        val name = (params["name"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+            ?: return error("a server name is required")
+        val scope = (params["scope"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+            ?: PiMcpConfig.SCOPE_GLOBAL
+        val projectPath = (params["projectPath"] as? JsonPrimitive)?.content
+        val entry = PiMcpConfig.entryConfig(name, scope, projectPath)
+            ?: return error("no MCP server named \"$name\" in scope \"$scope\"")
+        val result = probe(buildJsonObject {
+            entry.forEach { (k, v) -> if (v is JsonPrimitive || v is JsonArray || v is JsonObject) put(k, v) }
+            put("timeoutMs", 15_000L)
+        })
+        val exposure = entry["exposure"]?.let { it as? JsonPrimitive }?.content
+        return buildJsonObject {
+            // Only relay the keys the probe actually answered with: a
+            // JsonElement? would silently widen put() to the Any overload.
+            result["ok"]?.let { put("ok", it) }
+            result["state"]?.let { put("state", it) }
+            result["errorKind"]?.let { put("errorKind", it) }
+            result["error"]?.let { put("error", it) }
+            result["durationMs"]?.let { put("durationMs", it) }
+            put("exposure", exposure ?: "")
+            put("tools", result["tools"] ?: buildJsonArray { })
         }
     }
 

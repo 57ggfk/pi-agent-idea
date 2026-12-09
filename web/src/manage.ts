@@ -74,6 +74,21 @@ export interface McpProbeResult extends CliOutcome {
   error?: string;
 }
 
+export interface McpToolInfo {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown> | null;
+}
+
+export interface McpToolsResult extends CliOutcome {
+  ok: boolean;
+  state?: string;
+  errorKind?: "timeout" | "auth" | "format" | "spawn" | "protocol" | "unknown";
+  durationMs?: number;
+  exposure?: string;
+  tools?: McpToolInfo[];
+}
+
 export interface McpListResult extends CliOutcome {
   raw?: { servers?: McpServerInfo[]; errors?: unknown[]; note?: string };
   text?: string;
@@ -461,6 +476,9 @@ export function manageApi(bridge: Bridge) {
     /** spec 20261209-110300 US4: one-shot connection test; never writes mcp.json. */
     mcpProbe: (p: { name?: string; command?: string; args?: string[]; url?: string; env?: Record<string, string>; headers?: Record<string, string>; cwd?: string; timeoutMs?: number }) =>
       call<McpProbeResult>("manage.mcpProbe", p),
+    /** spec 20261209-110300 US5: the saved entry's tool catalog (schema included). */
+    mcpTools: (p: { name: string; scope?: string }) =>
+      call<McpToolsResult>("manage.mcpTools", p),
     mcpAdd: (p: { name: string; command?: string; args?: string[]; url?: string; env?: Record<string, string>; headers?: Record<string, string>; cwd?: string; description?: string; exposure?: string; local?: boolean }) =>
       call<CliOutcome>("manage.mcpAdd", p),
     mcpRemove: (p: { name: string; local?: boolean }) => call<CliOutcome>("manage.mcpRemove", p),

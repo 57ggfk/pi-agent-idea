@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { OutcomeBanner } from "../ManageView";
-import type { manageApi, McpListResult } from "../../manage";
+import type { manageApi, McpListResult, McpToolsResult } from "../../manage";
 import { useT } from "../../i18n/useT";
 import { buildMcpAddPayload, type McpAddForm } from "../../lib/mcpAddForm";
 import { describeProbeResult, type ProbeLine } from "../../lib/mcpProbe";
+import { McpToolCatalog } from "./McpToolCatalog";
 
 export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> }) {
   const { t } = useT();
   // The probe banner's key is a runtime string from the helper result, not a
   // literal locale key — react-i18next types keys as a literal union, so
   // widen once here instead of at both call sites.
-  const bannerT = (key: string, params?: Record<string, string | number>): string =>
+  const bannerT = (key: string, params?: Record<string, unknown>): string =>
     (t as unknown as (k: string, o?: Record<string, unknown>) => string)(key, params);
   const [result, setResult] = useState<McpListResult | null>(null);
   const [outcome, setOutcome] = useState<{ ok: boolean; error?: string; output?: string } | null>(null);
@@ -23,6 +24,9 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   const [probing, setProbing] = useState<string | null>(null);
   const [formProbe, setFormProbe] = useState<ProbeLine | null>(null);
   const [formProbing, setFormProbing] = useState(false);
+  // Tool catalog (spec 20261209-110300 US5): one open catalog per server row.
+  const [toolCatalogs, setToolCatalogs] = useState<Record<string, McpToolsResult | null>>({});
+  const [toolBusy, setToolBusy] = useState<string | null>(null);
   const [form, setForm] = useState<McpAddForm>({
     name: "",
     command: "",
@@ -154,6 +158,22 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
     } finally {
       setFormProbing(false);
       setBusy(false);
+    }
+  };
+
+  /** Loads one server's tool catalog; the saved entry is probed by name+scope. */
+  const loadTools = async (args: { name: string; scope: string }) => {
+    setToolBusy(args.name);
+    try {
+      const res = await api.mcpTools({ name: args.name, scope: args.scope });
+      setToolCatalogs((cur) => ({ ...cur, [args.name]: res }));
+    } catch (e) {
+      setToolCatalogs((cur) => ({
+        ...cur,
+        [args.name]: { ok: false, error: (e as Error).message } as McpToolsResult,
+      }));
+    } finally {
+      setToolBusy(null);
     }
   };
 
@@ -294,9 +314,9 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
         const scope = s.scope === "project" ? "project" : "global";
         const scopeLabel = scope === "project" ? t("manage.mcp.scopeProject") : t("manage.mcp.scopeUser");
         return (
+          <React.Fragment key={name + i}>
           <div
             className={`panel-row ${enabled ? "" : "mcp-row-disabled"}`}
-            key={name + i}
             data-testid="mcp-server-row"
             data-enabled={enabled ? "true" : "false"}
           >
@@ -318,7 +338,17 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
               </span>
               <span className="panel-row-sub">
                 {enabled
-                  ? [s.state ? String(s.state) : "", typeof s["toolCount"] === "number" ? t("manage.mcp.toolCount", { count: s["toolCount"] }) : ""]
+                  ? [
+                      s.state ? String(s.state) : "",
+                      // pi mcp list reports the tools array, not toolCount —
+                      // reading the missing key is why the count never showed.
+                      // Only a connected server's count means anything: a
+                      // failed one carries an empty array, and "0 tools" would
+                      // hide the real reason (US6 scenario 2).
+                      s.state === "connected" && Array.isArray(s.tools)
+                        ? t("manage.mcp.toolCount", { count: s.tools.length })
+                        : "",
+                    ]
                       .filter(Boolean)
                       .join(" · ")
                   : t("manage.mcp.disabledKept")}
@@ -349,6 +379,15 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
               </button>
               <button
                 className="btn"
+                data-testid={`mcp-tools-${name}`}
+                onClick={() => void loadTools({ name, scope })}
+                disabled={busy || toolBusy !== null}
+                title={t("manage.mcp.viewToolsTitle")}
+              >
+                {toolBusy === name ? t("manage.mcp.loadingTools") : t("manage.mcp.viewTools")}
+              </button>
+              <button
+                className="btn"
                 onClick={() => void act(api.mcpLogin({ name }))}
                 title={t("manage.mcp.loginTitle")}
                 disabled={!enabled}
@@ -367,6 +406,10 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
               </button>
             </div>
           </div>
+          {toolCatalogs[name] ? (
+            <McpToolCatalog result={toolCatalogs[name]} t={bannerT} />
+          ) : null}
+          </React.Fragment>
         );
       })}
 

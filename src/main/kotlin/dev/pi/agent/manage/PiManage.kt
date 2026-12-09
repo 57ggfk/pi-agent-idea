@@ -35,6 +35,11 @@ object PiManage {
     fun mcpList(projectPath: String? = null): JsonObject {
         val result = PiCliRunner.run(
             listOf("mcp", "list", "--json"),
+            // pi really connects every enabled server to list its tools, so an
+            // unreachable one (a hung npx) pushes the whole command past the
+            // 60s CLI default. The list is only as slow as its slowest server;
+            // give it room rather than returning a killed half-result.
+            timeoutSeconds = 120,
             workingDir = projectPath?.takeIf { it.isNotBlank() }?.let { File(it) },
         )
         val parsed = PiCliRunner.parseJsonOrNull(result)
