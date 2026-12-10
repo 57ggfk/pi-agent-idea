@@ -4,6 +4,7 @@ import type { manageApi, McpListResult, McpToolsResult } from "../../manage";
 import { useT } from "../../i18n/useT";
 import { buildMcpAddPayload, type McpAddForm } from "../../lib/mcpAddForm";
 import { isFieldRequired, isFieldVisible, type McpProtocol } from "../../lib/mcpProtocol";
+import { showsEmptyState, showsLoadingState } from "../../lib/mcpPanelStates";
 import { describeProbeResult, type ProbeLine } from "../../lib/mcpProbe";
 import { McpToolCatalog } from "./McpToolCatalog";
 
@@ -15,6 +16,11 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   const bannerT = (key: string, params?: Record<string, unknown>): string =>
     (t as unknown as (k: string, o?: Record<string, unknown>) => string)(key, params);
   const [result, setResult] = useState<McpListResult | null>(null);
+  // pi mcp list really connects every enabled server, so the first open of the
+  // tab waits ~60s for the command. Without a loading state the panel
+  // renders the empty state during that fetch — the user reads "no servers
+  // configured" and closes the tab before the data arrives.
+  const [loading, setLoading] = useState(true);
   const [outcome, setOutcome] = useState<{ ok: boolean; error?: string; output?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -43,6 +49,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
 
   const refresh = useCallback(async () => {
     setBusy(true);
+    setLoading(true);
     // A list refresh means the user is looking at fresh data: a probe banner
     // left over from the previous list (or the previous add attempt) reads as
     // if it described the servers now on screen. It does not — drop it.
@@ -53,6 +60,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
       setOutcome({ ok: false, error: (e as Error).message });
     } finally {
       setBusy(false);
+      setLoading(false);
     }
   }, [api]);
 
@@ -343,7 +351,13 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
         </div>
       ) : null}
 
-      {servers.length === 0 && !showForm ? (
+      {showsLoadingState(loading) ? (
+        <div className="panel-loading" data-testid="mcp-loading">
+          <span className="panel-loading-spinner" aria-hidden="true" />
+          {t("manage.mcp.loading")}
+        </div>
+      ) : null}
+      {showsEmptyState(loading, servers.length) && !showForm ? (
         <div className="panel-empty" data-testid="mcp-empty">
           {t("manage.mcp.empty")}
         </div>

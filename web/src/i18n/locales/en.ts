@@ -785,6 +785,7 @@ export const en = {
   "manage.mcp.cancel": "Cancel",
   "manage.mcp.add": "Add",
   "manage.mcp.empty": "No MCP servers configured.",
+  "manage.mcp.loading": "Loading servers… (pi connects each enabled server to list its tools)",
   "manage.mcp.protocol.pick": "Protocol (stdio / Streamable HTTP)",
   "manage.mcp.protocol.stdio": "stdio — a local command",
   "manage.mcp.protocol.http": "Streamable HTTP — a URL",

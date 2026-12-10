@@ -773,6 +773,7 @@ export const zh: Dict = {
   "manage.mcp.cancel": "取消",
   "manage.mcp.add": "添加",
   "manage.mcp.empty": "尚未配置任何 MCP 服务器。",
+  "manage.mcp.loading": "正在加载服务器…（pi 会连接每个启用的服务器以列出工具）",
   "manage.mcp.protocol.pick": "协议（stdio / Streamable HTTP）",
   "manage.mcp.protocol.stdio": "stdio — 本地命令",
   "manage.mcp.protocol.http": "Streamable HTTP — URL",
