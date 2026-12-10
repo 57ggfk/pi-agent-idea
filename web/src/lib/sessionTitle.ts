@@ -100,5 +100,20 @@ export function sanitizeLlmTitle(raw: string): string | null {
       t = t.slice(1, -1).trim();
     }
   }
+  // A model may answer a garbled first message with a comment about the input
+  // ("您输入的内容…似乎不太清晰，可能存在误输入…") instead of a title. That is
+  // meta-commentary, not a name — reject it so A's truncation of the user's own
+  // words (already short and recognisable) stays as the title.
+  if (META_COMMENTARY.some((re) => re.test(t))) return null;
   return capTitle(flatten(t));
 }
+
+/**
+ * Phrases a title must never contain: they describe the input's clarity rather
+ * than name its subject. Matched against the already-trimmed single line, in
+ * either language the prompt allows.
+ */
+const META_COMMENTARY: RegExp[] = [
+  /不太清晰|不清晰|不够清晰|不明确|无法识别|难以识别|存在误输入|疑似误输入|可能有误输入|误输入的情况|无法理解|看不懂|无法解析|无法判断/,
+  /not (?:very )?clear|unclear|seems? unclear|possible (?:typo|mis-?input)|mis-?input|can(?:'|no)t (?:understand|parse|recogni[sz]e)|couldn'?t understand|please rephrase|rephrase your/i,
+];

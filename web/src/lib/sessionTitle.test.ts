@@ -130,6 +130,22 @@ describe("sanitizeLlmTitle (B stage)", () => {
     expect(sanitizeLlmTitle("  \n \n ")).toBeNull();
   });
 
+  test("meta-commentary about unclear input is rejected (garbled-message regression)", () => {
+    // Repro: user typed "莫骄傲普票美国"; model returned the meta sentence.
+    expect(
+      sanitizeLlmTitle("您输入的内容「莫骄傲普票美国」似乎不太清晰，可能存在误输入的情况。请重新输入。"),
+    ).toBeNull();
+    expect(sanitizeLlmTitle("输入不清晰，请重新描述您的需求。")).toBeNull();
+    expect(sanitizeLlmTitle("The input seems unclear, possible typo. Please rephrase.")).toBeNull();
+    expect(sanitizeLlmTitle("Cannot understand the message.")).toBeNull();
+  });
+
+  test("a legitimate title naming a subject is not over-rejected", () => {
+    // A normal title with no meta-commentary phrase passes through untouched.
+    expect(sanitizeLlmTitle("Fix the login bug")).toBe("Fix the login bug");
+    expect(sanitizeLlmTitle("重构登录模块")).toBe("重构登录模块");
+  });
+
   test("clipTitleInput clips per code point", () => {
     expect(clipTitleInput("中".repeat(5), 3)).toBe("中".repeat(3));
     expect(clipTitleInput("abc", 10)).toBe("abc");
