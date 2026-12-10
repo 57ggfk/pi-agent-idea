@@ -340,4 +340,37 @@ object JetBrainsMcpServer {
             servers?.containsKey(SERVER_NAME) == true
         }.getOrDefault(false)
     }
+
+    /**
+     * What pi has for the IDE's server right now, or null when nothing is
+     * registered yet.
+     *
+     * The settings page compares this against the form's current values:
+     * matching means "already registered" (button greyed out), anything
+     * different — changed port, changed exposure, new name — means "the
+     * parameters changed: press the button to re-register", which
+     * overwrites the old entry in place.
+     */
+    fun registeredEntry(agentDir: File = PiCliRunner.agentDir()): RegisteredEntry? {
+        val file = PiMcpConfig.fileFor(PiMcpConfig.SCOPE_GLOBAL, null, agentDir) ?: return null
+        if (!file.isFile) return null
+        return runCatching {
+            val root = Json.parseToJsonElement(file.readText()).jsonObject
+            val entry = root["mcpServers"]?.jsonObject?.get(SERVER_NAME) ?: return null
+            val obj = entry.jsonObject
+            val url = obj["url"]?.jsonPrimitive?.content ?: return null
+            val exposure = obj["exposure"]?.jsonPrimitive?.content ?: DEFAULT_EXPOSURE
+            RegisteredEntry(name = SERVER_NAME, url = url, exposure = exposure)
+        }.getOrNull()
+    }
+
+    /** One registered server as pi's mcp.json holds it. */
+    data class RegisteredEntry(
+        /** The name the entry lives under in mcp.json. */
+        val name: String,
+        /** The endpoint URL registered with pi. */
+        val url: String,
+        /** The exposure registered with pi (defaulted when absent). */
+        val exposure: String,
+    )
 }

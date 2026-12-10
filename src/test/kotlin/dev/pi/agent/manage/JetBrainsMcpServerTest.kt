@@ -340,4 +340,90 @@ class JetBrainsMcpServerTest {
         assertEquals("deferred", server["exposure"]!!.jsonPrimitive.content)
         assertTrue(JetBrainsMcpServer.isConfigured(agent))
     }
+
+    // -- the re-register state (registeredEntry) ----------------------------
+
+    @Test
+    fun `registeredEntry reads back what pi has for the IDE server`() {
+        val agent = tempDir()
+        val written = PiMcpConfig.addServer(
+            JetBrainsMcpServer.Endpoint(
+                "http://127.0.0.1:64342/stream", 64342, "/stream",
+            ).asServerEntry(JetBrainsMcpServer.DEFERRED_EXPOSURE),
+            PiMcpConfig.SCOPE_GLOBAL,
+            null,
+            agent,
+        )
+
+        assertTrue(written.ok, written.error)
+        val entry = JetBrainsMcpServer.registeredEntry(agent)
+
+        assertEquals("jetbrains-mcp", entry!!.name)
+        assertEquals("http://127.0.0.1:64342/stream", entry.url)
+        assertEquals("deferred", entry.exposure)
+    }
+
+    @Test
+    fun `registeredEntry is null while nothing is registered`() {
+        assertNull(JetBrainsMcpServer.registeredEntry(tempDir()))
+    }
+
+    @Test
+    fun `a changed port comes back as a different entry`() {
+        val agent = tempDir()
+        val first = PiMcpConfig.addServer(
+            JetBrainsMcpServer.Endpoint(
+                "http://127.0.0.1:64342/stream", 64342, "/stream",
+            ).asServerEntry(JetBrainsMcpServer.DEFERRED_EXPOSURE),
+            PiMcpConfig.SCOPE_GLOBAL,
+            null,
+            agent,
+        )
+        assertTrue(first.ok, first.error)
+        val second = PiMcpConfig.addServer(
+            JetBrainsMcpServer.Endpoint(
+                "http://127.0.0.1:70000/stream", 70000, "/stream",
+            ).asServerEntry(JetBrainsMcpServer.DEFERRED_EXPOSURE),
+            PiMcpConfig.SCOPE_GLOBAL,
+            null,
+            agent,
+        )
+        assertTrue(second.ok, second.error)
+
+        assertEquals(
+            "http://127.0.0.1:70000/stream",
+            JetBrainsMcpServer.registeredEntry(agent)!!.url,
+        )
+    }
+
+    @Test
+    fun `matching values grey the register button, changed ones re-enable it`() {
+        val endpoint = JetBrainsMcpServer.endpointForPort(64342)
+        val registered = JetBrainsMcpServer.RegisteredEntry(
+            "jetbrains-mcp", "http://127.0.0.1:64342/stream", "deferred",
+        )
+
+        // Same port + same exposure -> already registered, button greyed.
+        assertTrue(
+            PiAgentSettingsJetBrainsMcp.matchesRegistered(endpoint, "deferred", registered),
+        )
+        // A changed port breaks the match -> button comes back.
+        assertFalse(
+            PiAgentSettingsJetBrainsMcp.matchesRegistered(
+                JetBrainsMcpServer.endpointForPort(70000), "deferred", registered,
+            ),
+        )
+        // A changed exposure breaks it too.
+        assertFalse(
+            PiAgentSettingsJetBrainsMcp.matchesRegistered(endpoint, "direct", registered),
+        )
+        // Nothing registered yet -> always re-registerable.
+        assertFalse(
+            PiAgentSettingsJetBrainsMcp.matchesRegistered(endpoint, "deferred", null),
+        )
+        // No endpoint at all -> never "already registered".
+        assertFalse(
+            PiAgentSettingsJetBrainsMcp.matchesRegistered(null, "deferred", registered),
+        )
+    }
 }

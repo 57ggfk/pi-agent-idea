@@ -76,6 +76,22 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             return detected
         }
 
+        /**
+         * Whether the form's current values match what pi already has for the
+         * IDE's server. This single comparison drives the button: matching
+         * means "already registered" (greyed out), anything different — a
+         * changed port, a changed exposure, a new name — means "the
+         * parameters changed, re-register" (button available again, and the
+         * write overwrites the old entry in place).
+         */
+        fun matchesRegistered(
+            endpoint: JetBrainsMcpServer.Endpoint?,
+            exposure: String,
+            registered: JetBrainsMcpServer.RegisteredEntry?,
+        ): Boolean =
+            endpoint != null && registered != null &&
+                registered.url == endpoint.url && registered.exposure == exposure
+
         /** Composes the block; [agentDir] points at pi's config directory. */
         fun build(agentDir: File): JComponent =
             PiAgentSettingsJetBrainsMcp().content(agentDir)
@@ -94,16 +110,23 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         val portField = JTextField(detected?.port?.toString() ?: "")
         val exposure = JComboBox(EXPOSURES)
         exposure.selectedItem = JetBrainsMcpServer.DEFAULT_EXPOSURE
-        val message = JLabel(" ")
+        // The result line can be as long as the added message, so it wraps too
+        // (a plain single-line label would widen the column past the pane).
+        val message = PiAgentSettingsHtml.label(" ")
         val addButton = JButton(PiAgentBundle.message("settings.jetbrainsMcp.add"))
 
         // The exposure explanation is always on screen (one line per mode),
         // and direct adds a warning with the measured cost on top.
-        val exposureNote = JLabel(" ")
-        val directWarning = JLabel(" ")
+        val exposureNote = PiAgentSettingsHtml.label(" ")
+        val directWarning = PiAgentSettingsHtml.label(" ")
 
+
+        // True once the user types in the port field. The field is
+        // pre-filled with the detected port, so "it has a value" would
+        // wrongly claim the user typed it.
+        var portEdited = false
         fun currentEndpoint(): JetBrainsMcpServer.Endpoint? {
-            val typed = portField.getText().trim().toIntOrNull()
+            val typed = if (portEdited) portField.getText().trim().toIntOrNull() else null
             return resolveEndpoint(detected, typed)
         }
 
@@ -114,6 +137,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             } else {
                 PiAgentBundle.message("settings.jetbrainsMcp.exposure.deferred")
             }
+            PiAgentSettingsHtml.refresh(exposureNote)
             directWarning.text = if (mode == JetBrainsMcpServer.DIRECT_EXPOSURE) {
                 PiAgentBundle.message(
                     "settings.jetbrainsMcp.exposure.directWarning",
@@ -123,9 +147,10 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             } else {
                 " "
             }
+            PiAgentSettingsHtml.refresh(directWarning)
         }
 
-        val hint = JLabel(" ")
+        val hint = PiAgentSettingsHtml.label(" ")
         fun refreshHint() {
             val endpoint = currentEndpoint()
             hint.text = when {
@@ -140,36 +165,67 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
                 else ->
                     PiAgentBundle.message("settings.jetbrainsMcp.portFromRunning", endpoint.port)
             }
+            PiAgentSettingsHtml.refresh(hint)
         }
 
 
-        /** The block is usable only with an endpoint. */
-        fun refreshEnabled() {
+        /**
+         * The whole block state in one place: usable only with an endpoint,
+         * greyed out only when the form's current values are exactly what
+         * pi already has. Changed port/exposure/name re-enables the button
+         * and invites a re-register (which overwrites the old entry).
+         */
+        fun refresh() {
             val endpoint = currentEndpoint()
-            val already = JetBrainsMcpServer.isConfigured(agentDir)
-            addButton.isEnabled = endpoint != null && !already
+            val exposureMode = exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE
+            val registered = JetBrainsMcpServer.registeredEntry(agentDir)
+            val matched = matchesRegistered(endpoint, exposureMode, registered)
+            addButton.isEnabled = endpoint != null && !matched
             refreshHint()
-            // The message follows the state: a typed port clears the
-            // "fill in the port" complaint, and a registered server says so.
+            // The message follows the state: no port says fill it in;
+            // matching values say already registered (with the port, so the
+            // user can eyeball it); changed values invite a re-register.
             message.text = when {
                 endpoint == null -> PiAgentBundle.message("settings.jetbrainsMcp.portRequired")
-                already -> PiAgentBundle.message("settings.jetbrainsMcp.alreadyConfigured")
-                else -> " "
+                matched -> PiAgentBundle.message(
+                    "settings.jetbrainsMcp.registered",
+                    registered!!.name,
+                    endpoint.port,
+                )
+                else -> PiAgentBundle.message("settings.jetbrainsMcp.changed")
             }
+            PiAgentSettingsHtml.refresh(message)
         }
 
         portField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
-            override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = refreshEnabled()
-            override fun removeUpdate(e: javax.swing.event.DocumentEvent?) = refreshEnabled()
-            override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = refreshEnabled()
+            override fun insertUpdate(e: javax.swing.event.DocumentEvent?) {
+                portEdited = true
+                refresh()
+            }
+
+            override fun removeUpdate(e: javax.swing.event.DocumentEvent?) {
+                portEdited = true
+                refresh()
+            }
+
+            override fun changedUpdate(e: javax.swing.event.DocumentEvent?) {
+                portEdited = true
+                refresh()
+            }
         })
-        exposure.addActionListener { refreshExposure() }
+        exposure.addActionListener { refreshExposure(); refresh() }
+        nameField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
+            override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = refresh()
+            override fun removeUpdate(e: javax.swing.event.DocumentEvent?) = refresh()
+            override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = refresh()
+        })
 
         addButton.addActionListener {
             val endpoint = currentEndpoint()
             if (endpoint == null) {
                 message.text = PiAgentBundle.message("settings.jetbrainsMcp.portRequired")
-                return@addActionListener
+            PiAgentSettingsHtml.refresh(message)
+            return@addActionListener
             }
             val outcome = add(
                 nameField.getText(),
@@ -178,7 +234,8 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
                 agentDir,
             )
             message.text = outcome.message
-            if (outcome.ok) refreshEnabled()
+            PiAgentSettingsHtml.refresh(message)
+            if (outcome.ok) refresh()
         }
 
         val c = GridBagConstraints()
@@ -193,7 +250,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
 
         c.gridy = row++
         c.gridwidth = 2
-        val intro = JLabel(PiAgentBundle.message("settings.jetbrainsMcp.intro"))
+        val intro = PiAgentSettingsHtml.label(PiAgentBundle.message("settings.jetbrainsMcp.intro"))
         panel.add(intro, c)
         c.gridwidth = 1
 
@@ -249,7 +306,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         if (ideState.candidates.size > 1) {
             c.gridy = row++
             c.gridwidth = 2
-            val others = JLabel(
+            val others = PiAgentSettingsHtml.label(
                 PiAgentBundle.message(
                     "settings.jetbrainsMcp.multipleIdes",
                     ideState.candidates.joinToString(", ") { it.port.toString() },
@@ -261,7 +318,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
 
         c.gridy = row++
         c.gridwidth = 2
-        val where = JLabel(PiAgentBundle.message("settings.jetbrainsMcp.whereToEnable"))
+        val where = PiAgentSettingsHtml.label(PiAgentBundle.message("settings.jetbrainsMcp.whereToEnable"))
         panel.add(where, c)
         c.gridwidth = 1
 
@@ -275,11 +332,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         panel.add(message, c)
 
         refreshExposure()
-        refreshEnabled()
-        refreshHint()
-        if (JetBrainsMcpServer.isConfigured(agentDir)) {
-            message.text = PiAgentBundle.message("settings.jetbrainsMcp.alreadyConfigured")
-        }
+        refresh()
         return panel
     }
 
