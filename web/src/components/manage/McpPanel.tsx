@@ -33,6 +33,10 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   const [formProbing, setFormProbing] = useState(false);
   // Tool catalog (spec 20261209-110300 US5): one open catalog per server row.
   const [toolCatalogs, setToolCatalogs] = useState<Record<string, McpToolsResult | null>>({});
+  // Which server rows currently show their tool catalog. The "Tools" button is
+  // a two-way switch (20261210 feedback): click loads the catalog, click again
+  // collapses it back to the server row only.
+  const [toolCatalogOpen, setToolCatalogOpen] = useState<Record<string, boolean>>({});
   const [toolBusy, setToolBusy] = useState<string | null>(null);
   const [form, setForm] = useState<McpAddForm>({
     name: "",
@@ -180,6 +184,17 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
     // The catalog has its own failure banner now; a probe banner left from
     // the previous click would be read as this click's result.
     setProbe(null);
+    // Collapsed: drop the cached result with the view (the row stays; the
+    // catalog is fetched again on the next open).
+    if (toolCatalogOpen[args.name]) {
+      setToolCatalogOpen((cur) => {
+        const next = { ...cur };
+        delete next[args.name];
+        return next;
+      });
+      return;
+    }
+    setToolCatalogOpen((cur) => ({ ...cur, [args.name]: true }));
     setToolBusy(args.name);
     try {
       const res = await api.mcpTools({ name: args.name, scope: args.scope });
@@ -232,7 +247,8 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
       </div>
 
       {showForm ? (
-        <div className="panel-form" data-testid="mcp-add-form">
+        <div className="panel-section mcp-add-section" data-testid="mcp-add-form">
+          <div className="panel-section-title">{t("manage.mcp.addServerTitle")}</div>
           {/* Protocol first: it decides which transport fields show (US2). */}
           <select
             className="select"
@@ -441,9 +457,13 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
                 data-testid={`mcp-tools-${name}`}
                 onClick={() => void loadTools({ name, scope })}
                 disabled={busy || toolBusy !== null}
-                title={t("manage.mcp.viewToolsTitle")}
+                title={toolCatalogOpen[name] ? t("manage.mcp.hideToolsTitle") : t("manage.mcp.viewToolsTitle")}
               >
-                {toolBusy === name ? t("manage.mcp.loadingTools") : t("manage.mcp.viewTools")}
+                {toolBusy === name
+                  ? t("manage.mcp.loadingTools")
+                  : toolCatalogOpen[name]
+                    ? t("manage.mcp.collapseCatalog")
+                    : t("manage.mcp.viewTools")}
               </button>
               <button
                 className="btn"
@@ -465,7 +485,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
               </button>
             </div>
           </div>
-          {toolCatalogs[name] ? (
+          {toolCatalogOpen[name] && toolCatalogs[name] ? (
             <McpToolCatalog result={toolCatalogs[name]} t={bannerT} />
           ) : null}
           </React.Fragment>

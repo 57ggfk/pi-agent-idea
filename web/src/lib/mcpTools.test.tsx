@@ -89,15 +89,21 @@ describe("McpToolCatalog rendering", () => {
     expect(html).toContain("tool_search");
   });
 
-  it("starts collapsed: the summary names the count, the tool rows are not rendered", () => {
+  it("starts collapsed: the summary names the count and the tool NAMES, no descriptions", () => {
     // The audit finding: an open catalog pushed the panel to 1113% of the
-    // viewport. Collapsed by default, the catalog is one summary row.
+    // viewport. Collapsed by default, the catalog is one summary row plus a
+    // scannable line of tool names (20261210 feedback #3).
     const html = renderToStaticMarkup(<McpToolCatalog result={result} t={t} />);
     expect(html).toContain("mcp-tool-catalog-summary");
     expect(html).toContain("mcp-tool-catalog-toggle");
+    expect(html).toContain("mcp-tool-names-collapsed");
+    expect(html).toContain("mcp-tool-name-search_files");
+    expect(html).toContain("search_files");
+    // Descriptions and params tables only appear once expanded.
     expect(html).not.toContain("mcp-tool-row");
-    expect(html).not.toContain("search_files");
-    expect(html).toContain("1");
+    expect(html).not.toContain("Search by glob");
+    expect(html).not.toContain("mcp-tool-expand-search_files");
+    expect(html).not.toContain("mcp-tool-param-table");
   });
 
   it("hides the hint for direct exposure", () => {

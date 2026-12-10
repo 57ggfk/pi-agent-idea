@@ -770,6 +770,7 @@ export const zh: Dict = {
   // -- MCP 分区（此前整片硬编码英文，与同页中文文案混排）----------------------
   "manage.mcp.refresh": "刷新",
   "manage.mcp.addServer": "+ 添加服务器",
+  "manage.mcp.addServerTitle": "添加服务器",
   "manage.mcp.cancel": "取消",
   "manage.mcp.add": "添加",
   "manage.mcp.empty": "尚未配置任何 MCP 服务器。",
@@ -810,6 +811,7 @@ export const zh: Dict = {
   "manage.mcp.probe.formInvalid": "无法测试：{{detail}}",
   "manage.mcp.viewTools": "工具",
   "manage.mcp.viewToolsTitle": "查看该服务器的工具及其参数",
+  "manage.mcp.hideToolsTitle": "收起该服务器的工具列表",
   "manage.mcp.loadingTools": "加载中…",
   "manage.mcp.toolsDeferredHint": "部分工具在会话中可能需要通过 tool_search 加载（deferred 暴露的工具 Schema 不常驻上下文）。",
   "manage.mcp.toolsEmpty": "该服务器未暴露任何工具。",

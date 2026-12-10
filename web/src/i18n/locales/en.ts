@@ -782,6 +782,7 @@ export const en = {
   //    rest of the manage view is localized — same page, two languages) ------
   "manage.mcp.refresh": "Refresh",
   "manage.mcp.addServer": "+ Add server",
+  "manage.mcp.addServerTitle": "Add server",
   "manage.mcp.cancel": "Cancel",
   "manage.mcp.add": "Add",
   "manage.mcp.empty": "No MCP servers configured.",
@@ -822,6 +823,7 @@ export const en = {
   "manage.mcp.probe.formInvalid": "Cannot test: {{detail}}",
   "manage.mcp.viewTools": "Tools",
   "manage.mcp.viewToolsTitle": "List this server's tools with their parameters",
+  "manage.mcp.hideToolsTitle": "Hide this server's tool list",
   "manage.mcp.loadingTools": "Loading…",
   "manage.mcp.toolsDeferredHint": "Some tools may need to be loaded via tool_search in the session before the model can call them (deferred exposure keeps their schemas out of every conversation).",
   "manage.mcp.toolsEmpty": "The server exposed no tools.",

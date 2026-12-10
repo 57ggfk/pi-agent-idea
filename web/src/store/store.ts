@@ -727,7 +727,7 @@ interface PiStore {
   composerPreview: { images: Array<{ src: string; label: string }>; index: number } | null;
   /** Manage sub-tab, persisted across ManageView mounts (0.5.4 real-machine
    *  UX: leaving Manage and returning no longer resets to MCP). */
-  manageTab: "mcp" | "packages" | "skills" | "prompts" | "agents" | "auth" | "settings" | "diagnostics";
+  manageTab: "packages" | "skills" | "mcp" | "prompts" | "agents" | "auth" | "settings" | "diagnostics";
 
   /**
    * Per-data-source status (spec 003). "Empty" and "failed" must be
@@ -1859,7 +1859,7 @@ export const usePiStore = create<PiStore>((set, get) => {
     providerStep: "hidden",
     imagePreview: null,
     composerPreview: null,
-    manageTab: "mcp",
+    manageTab: "packages",
     sources: emptySources(),
 
     setTab(tab: Tab) {

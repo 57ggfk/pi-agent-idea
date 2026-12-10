@@ -2068,3 +2068,16 @@ describe("options switches report their failures", () => {
     expect(usePiStore.getState().settingsError).toContain("disk full");
   });
 });
+
+describe("manage tab default (20261210 feedback #4)", () => {
+  it("opens on the first tab of the new order (packages), not mcp", () => {
+    // No earlier test in this file switches the manage tab, so the value is
+    // still the store's creation-time default.
+    expect(usePiStore.getState().manageTab).toBe("packages");
+  });
+
+  it("setManageTab records the chosen tab", () => {
+    usePiStore.getState().setManageTab("mcp");
+    expect(usePiStore.getState().manageTab).toBe("mcp");
+  });
+});
