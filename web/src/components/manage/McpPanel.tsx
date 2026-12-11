@@ -280,9 +280,9 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
             value={form.protocol}
             onChange={(e) => setForm({ ...form, protocol: e.target.value as McpProtocol })}
           >
-            <option value="">${t("manage.mcp.protocol.pick")}</option>
-            <option value="stdio">${t("manage.mcp.protocol.stdio")}</option>
-            <option value="http">${t("manage.mcp.protocol.http")}</option>
+            <option value="">{t("manage.mcp.protocol.pick")}</option>
+            <option value="stdio">{t("manage.mcp.protocol.stdio")}</option>
+            <option value="http">{t("manage.mcp.protocol.http")}</option>
           </select>
           <input
             className="select"

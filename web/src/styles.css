@@ -6667,9 +6667,36 @@ button {
   flex: 0 0 auto;
 }
 
-.mcp-panel .panel-row button { font-size: var(--fs-xs, 12px); padding: 2px 8px; margin-left: 4px; } .mcp-panel .panel-row-actions { gap: 2px; }
-
-[data-testid="mcp-panel"] .panel-row button { font-size: var(--fs-xs, 12px); padding: 2px 8px; margin-left: 4px; } [data-testid="mcp-panel"] .panel-row-actions { gap: 2px; }
+/* MCP server rows: six actions never fit beside the name in a tool window.
+   Let the row wrap so the name keeps a readable width and the buttons drop
+   to their own line instead of spilling past the card edge (audit 20261212).
+   Scoped to the MCP panel so other manage panels keep their compact rows. */
+[data-testid="mcp-panel"] .panel-row {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 10px;
+}
+[data-testid="mcp-panel"] .panel-row-main {
+  flex: 1 1 160px;
+}
+[data-testid="mcp-panel"] .panel-row-title {
+  overflow-wrap: anywhere;
+}
+[data-testid="mcp-panel"] .panel-row-actions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+[data-testid="mcp-panel"] .panel-row button {
+  font-size: var(--fs-xs, 12px);
+  padding: 2px 8px;
+  margin-left: 0;
+}
+[data-testid="mcp-panel"] .panel-row-actions .panel-hint {
+  flex: 1 1 100%;
+  padding: 2px 0 0;
+}
 
 .panel-loading { display: flex; align-items: center; gap: 8px; padding: 14px 4px; color: var(--text-secondary); font-size: var(--fs-sm); } .panel-loading-spinner { width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: mcp-spin 0.8s linear infinite; } @keyframes mcp-spin { to { transform: rotate(360deg); } }
 

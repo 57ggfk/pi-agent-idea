@@ -1,0 +1,71 @@
+# JCEF UI 规范（工具窗 webview）
+
+> 状态：本文件为本仓库 UI 规范的**唯一聚合入口**，2026-12-12 立项。
+> 来源：`docs/UI_ISSUES.md`（8 条历史修复 + 验证口径）、`docs/PRODUCT_DESIGN.md` §4（布局与技术呈现原则）、`.specify/memory/constitution.md` 原则 II/III（几何断言、不依赖环境假设）。
+> 适用范围：**插件侧 JCEF UI（`web/src` 工具窗界面）**。JetBrains 设置区（Swing，`PiAgentSettings*.kt`）不在本规范范围内。
+> 维护方式：每修一处 UI 问题，必须在本文件追加一条规则（含反例与验证方法），再改实现——规范与实现一起演进。
+
+## 1. 量数据再判断（评价界面前的固定动作）
+
+任何“不好用 / 布局不合理 / 难看”的判断，先量以下数据再下结论：
+
+- 面板高 / 视口高、宽占比；
+- 内部滚动条：`scrollHeight` vs `clientHeight`；
+- 主要按钮是否首屏可达（`rect.bottom <= viewport.height`）；
+- 四边留白是否一致、内容是否越出容器边界。
+
+然后：①先用大白话写第一印象；②逐项列 尺寸失调 / 内容过载 / 操作不可达 / 留白异常 / 层级混乱 / 反馈缺失 / 语义不符 / 重复啰嗦；③命中即标问题，按“是否阻碍完成任务”定严重度（P0 阻断 / P1 明显 / P2 精致 / P3 偏好）。
+
+## 2. 几何与断言
+
+- 对齐、弹层、滚动容器改动，验收必须断言 rect 在 `.app` 内、同轴组件 left/width/中心点相等（<0.5px）、页面 `scrollWidth === clientWidth`。见 constitution 原则 II。
+- 不靠 `toBeVisible()` 证明“用户看得见”：它只证明有非空包围盒，历史上“画到窗口外”的问题全绿通过。
+- 不使用 `overflow: hidden` 掩盖溢出当修复。
+
+## 3. 布局不依赖运行时环境假设
+
+- 横向内缩写显式值，不用“滚动条刚好 N px / scrollbar-gutter 支持度”推算对齐。
+- 居中链路所有祖先补 `min-width: 0` / `max-width: 100%`，防宽子元素撑开包含块。
+- 需要按可用空间定位的弹层，打开时实测容器 rect 再决定位置。见 constitution 原则 III。
+
+## 4. 通用视觉与交互基线（来自历史修复）
+
+- 输入提示：`/` 与 `@` 菜单必须可见可达（`.composer-inner` 为包含块）；Options 菜单按实测定位、不被裁；窄窗下分段控件不溢出。
+- Sessions 卡片：`grid-template-columns: minmax(0,1fr)`，右侧操作按钮与时间在任意宽度可见；filter 输入框用专用类，不复用容器类。
+- 空态：图标与 `.composer-inner` 同轴；`.app` 只有一个实例；不要给 `html/body` 加 `overflow-x: hidden` 掩盖溢出。
+- 危险操作：AI streaming 中 `New session` 必须确认。
+- 弹层：加号菜单四边在 `.app` 内、不压输入框、窄窗不溢出；分组标题吸顶。
+- 状态反馈：每个动作有可见结果（成功/失败/加载），空态是“邀请行动”而非沉默；错误说明原因与修复方向。
+- 文案：从用户视角命名控件，按钮说清点击会发生什么（如 “Test connection” 而非 “Probe”）；同一个动作全程用同一个词。
+
+## 5. 逐处纠正沉淀（每修一处追加一条）
+
+### R1 — MCP 服务器行：按钮溢出卡片、名字竖排（2026-12-12，P0）
+
+- **问题**：MCP 面板 430px 视口下，服务器行把 6 个按钮放在同一条不换行的 `flex` 行；`Remove` 右边界到 436px，卡片右边界 420px，按钮溢出 16px；360px 下溢出 86px。服务器名 `jetbrains-mcp-iu` 被挤成 5 行（title 高 92px），只读提示右边界 561px，溢出卡片 141px，被裁成半句。
+- **规则**：含 3 个以上操作的列表行必须允许换行（`flex-wrap: wrap` + 主区 `min-width`），名称列保持可读宽度，操作区整体可 wrap；只读说明独占一行。规则只作用于该面板，不污染其他 manage 面板。
+- **验证**：360 / 430px 下，逐个断言按钮与提示的 `right <= 卡片 right + 1`，标题高度 < 40px；见 `web/e2e/mcp-layout.spec.ts`。截图：`docs/ui-audit/screenshots/before-mcp-*.png` → `after-mcp-*.png`。
+
+### R2 — MCP 新增表单：协议下拉出现字面 `$`（2026-12-12，P1）
+
+- **问题**：protocol 下拉的三个 `<option>` 写成 `${t(...)}` 字面量，渲染出 `$Protocol (stdio / Streamable HTTP)`、`$stdio — a local command`、`$Streamable HTTP — a URL`（见 before-mcp-add-form.png）。
+- **规则**：JSX 子节点中的 i18n 文本一律用 `{t("key")}`；`${...}` 只用于 JS 字符串内部，不得写在 JSX 标签之间。模板里出现字面 `$` 是渲染错误，不是样式问题。
+- **验证**：断言 option 文本不以 `$` 开头（见 `web/e2e/mcp-layout.spec.ts`）。
+
+### R3 — MCP 工具目录：默认收起为摘要行（既有规则，复核）
+
+- **规则**：工具目录默认收起，只列工具名；展开才显示每个工具的描述与参数表；deferred 提示置顶。目录打开后面板高度不得超过视口的合理比例（历史体检：展开曾达到视口 1113%）。
+- **验证**：`?mcptools=rich` 下打开目录，断言 `panel.scrollHeight` 与视口的比例、工具名在一屏内可见（见 before/after-mcp-tool-catalog.png）。2026-12-12 实测（430×760）：收起态 scrollHeight 706 / 视口 760 = 0.93，工具名首屏可见；展开态 836 / 760 = 1.10，历史 1113% 的失控已消除。
+
+### R4 — 管理页 tab 顺序与默认选中（既有规则，复核）
+
+- **规则**：tab 顺序为 packages | skills | mcp | prompts | agents | auth | settings | diagnostics，默认选中 packages；窄窗下 tab 条横向滚动、标签不换行不竖排。
+- **验证**：360px 下 `.manage-tabs` 可横向滚动（`scrollWidth 569 > clientWidth 360`），8 个标签高度均为 32px、无竖排；默认落地页为 Packages、主 tab 为 Chat（2026-12-12 实测）。
+
+## 6. 验证清单（交付前逐条过）
+
+- [ ] `npm test`（vitest）与 `npm run typecheck` 通过；
+- [ ] `npx playwright test`（含 geometry 断言）通过；
+- [ ] 真实渲染截图（360 / 430px）与量化数据留档在 `docs/ui-audit/`；
+- [ ] 每处改动都有本文件的规则条目；
+- [ ] 用户可见变化在 `changelog.d/` 留碎片。
