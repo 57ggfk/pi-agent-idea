@@ -99,6 +99,13 @@
   - JetBrains 自家：IDEA 内置 MCP 只写本 IDE `options/mcpServer.xml`；AI Assistant 配置在 per-IDE
     `options/llm.mcpServers.xml`；Junie `~/.junie/instances/<实例>_<pid>.json`；Air
     `air/session-mcp/session-mcp.json` 按 session 记录 —— 全部 per-IDE/项目级，从不写跨 IDE 全局文件。
+  - **Air 设置页实证（用户 2026-12-11 截图）**：Other settings → Agent Workbench → MCP Servers
+    明确分两组：「Your servers (0) from `~/.jetbrains/mcp/mcp.json`」（用户全局静态配置）与
+    「From plugins (1) — `jetbrains_air_ide` [Local] [Air plugin]，IDE tools of the project that
+    owns the session」（插件按 session/project 提供，勾选启用）。页首原文：
+    「Air passes the enabled servers to every **new agent session**. A change applies to the **next
+    session**.」——即 Air 把「静态用户配置」与「插件按会话提供的 MCP」彻底分开，后者不是写进全局
+    mcp.json 的。这正是我们要模仿的范式：插件在运行时把当前 IDE/project 的 MCP 提供给本次会话。
   - Claude Code / Codex / Cursor 均只有文件级作用域；pi 的 `registerMcpServer` 是少数原生会话级方案。
 - endpoint 通过临时 JSON（系统临时目录，仅含 url/exposure/serverName，无凭据）+ 环境变量
   `PI_JETBRAINS_MCP_CONFIG` 传给 extension（沿用 `PI_IDE_ENV_SNAPSHOT` 模式）。
@@ -108,7 +115,7 @@
 
 ## Dependencies / Assumptions
 
-- pi 支持某种进程级 MCP 注入（待调研确认）；若完全不支持，需回头与用户重新拍板。
+- pi 1.7.0 的 `registerMcpServer` 运行时注册路径已由本机类型定义与源码证实（见上）；T001 真机冒烟仍需做。
 - 清理全局旧条目涉及用户 `~/.pi/agent/mcp.json`，必须备份 + JSON 校验（constitution IV）。
 
 ## Out of Scope
