@@ -1,6 +1,7 @@
 package dev.pi.agent.manage
 
 import dev.pi.agent.settings.PiAgentSettingsJetBrainsMcp
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -396,11 +397,69 @@ class JetBrainsMcpServerTest {
         )
     }
 
+    // -- session-level registration (spec 20261211-104919) -------------------
+
+    @Test
+    fun `server name carries the IDE product code`() {
+        assertEquals("jetbrains-mcp-iu", JetBrainsMcpServer.serverName("IU"))
+        assertEquals("jetbrains-mcp-ws", JetBrainsMcpServer.serverName("WS"))
+        assertEquals("jetbrains-mcp-py", JetBrainsMcpServer.serverName("PY"))
+    }
+
+    @Test
+    fun `session registration matches only the same url`() {
+        val ok = JetBrainsMcpServer.SessionRegistration(
+            true, "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "deferred", "",
+        )
+        assertTrue(ok.matches("http://127.0.0.1:64342/stream", "deferred"))
+        assertFalse(ok.matches("http://127.0.0.1:70000/stream", "deferred"))
+        assertTrue(
+            PiAgentSettingsJetBrainsMcp.matchesRegistered(
+                JetBrainsMcpServer.endpointForPort(64342), "deferred", ok,
+            ),
+        )
+        assertFalse(
+            PiAgentSettingsJetBrainsMcp.matchesRegistered(
+                JetBrainsMcpServer.endpointForPort(70000), "deferred", ok,
+            ),
+        )
+        val failed = JetBrainsMcpServer.SessionRegistration(
+            false, "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "deferred", "unsupported",
+        )
+        assertFalse(failed.matches("http://127.0.0.1:64342/stream", "deferred"))
+    }
+
+    @Test
+    fun `legacy global entries are removed but unrelated servers survive`() {
+        val agent = tempDir()
+        File(agent, "mcp.json").writeText(
+            """
+            { "mcpServers": {
+                "keep": { "command": "a" },
+                "jetbrains-mcp": { "url": "http://127.0.0.1:64342/stream" },
+                "jetbrains-mcp-idea": { "url": "http://127.0.0.1:64342/stream" },
+                "jetbrains-mcp-ws": { "url": "http://127.0.0.1:64342/stream" }
+            } }
+            """.trimIndent(),
+        )
+        val outcome = PiMcpConfig.removeLegacyJetbrainsEntries(agent)
+        assertTrue(outcome.ok, outcome.error)
+        val names = Json.parseToJsonElement(File(agent, "mcp.json").readText())
+            .jsonObject["mcpServers"]!!.jsonObject.keys.toList()
+        assertEquals(listOf("keep"), names)
+        // A backup was made before editing (constitution IV).
+        assertTrue(File(agent, "mcp.json.bak").isFile)
+    }
+
     @Test
     fun `matching values grey the register button, changed ones re-enable it`() {
         val endpoint = JetBrainsMcpServer.endpointForPort(64342)
-        val registered = JetBrainsMcpServer.RegisteredEntry(
-            "jetbrains-mcp", "http://127.0.0.1:64342/stream", "deferred",
+        val registered = JetBrainsMcpServer.SessionRegistration(
+            ok = true,
+            serverName = "jetbrains-mcp-iu",
+            url = "http://127.0.0.1:64342/stream",
+            exposure = "deferred",
+            message = "",
         )
 
         // Same port + same exposure -> already registered, button greyed.

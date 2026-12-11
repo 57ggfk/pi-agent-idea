@@ -373,4 +373,73 @@ object JetBrainsMcpServer {
         /** The exposure registered with pi (defaulted when absent). */
         val exposure: String,
     )
+
+    // -- session-level registration (spec 20261211-104919) --------------------
+
+    /**
+     * This IDE's product code (IU / WS / PY …), or null when it cannot be
+     * told. Used for the per-IDE server name and the session config files.
+     */
+    fun ideProductCode(): String? = runCatching {
+        com.intellij.openapi.application.ApplicationInfo.getInstance().build.productCode
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    /**
+     * The server name this IDE registers under: `jetbrains-mcp-<ideCode>`
+     * (IU / WS / PY …). Distinct per IDE so two IDEs running the same project
+     * never overwrite each other's registration (FR-003).
+     */
+    fun serverName(ideCode: String): String =
+        "$SERVER_NAME-${ideCode.lowercase()}".trimEnd('-')
+
+    /**
+     * The per-session config the extension reads: a small JSON in the system
+     * temp dir (url / exposure / serverName / markerPath — no credentials).
+     * The IDE writes it when the user registers; pi reads it on every start.
+     */
+    fun sessionConfigFile(ideCode: String): File =
+        File(File(System.getProperty("java.io.tmpdir")), "pi-jetbrains-mcp-$ideCode.json")
+
+    /** Where the extension reports what happened (registered / unsupported / error). */
+    fun sessionMarkerFile(ideCode: String): File =
+        File(File(System.getProperty("java.io.tmpdir")), "pi-jetbrains-mcp-$ideCode.marker.json")
+
+    /**
+     * What the extension reported for the last start of this IDE's pi, or null
+     * when nothing has been reported yet (fresh start, or no registration
+     * requested). The settings page uses it to show the session-level state
+     * instead of the global mcp.json (FR-005).
+     */
+    fun sessionRegistration(ideCode: String): SessionRegistration? {
+        val file = sessionMarkerFile(ideCode)
+        if (!file.isFile) return null
+        return runCatching {
+            val root = Json.parseToJsonElement(file.readText()).jsonObject
+            SessionRegistration(
+                ok = root["ok"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false,
+                serverName = root["serverName"]?.jsonPrimitive?.content ?: serverName(ideCode),
+                url = root["url"]?.jsonPrimitive?.content ?: "",
+                exposure = root["exposure"]?.jsonPrimitive?.content ?: "",
+                message = root["message"]?.jsonPrimitive?.content ?: "",
+            )
+        }.getOrNull()
+    }
+
+    /** One extension-reported registration outcome. */
+    data class SessionRegistration(
+        /** True when the MCP server was registered in the pi process. */
+        val ok: Boolean,
+        /** The server name the extension used. */
+        val serverName: String,
+        /** The endpoint URL the extension registered. */
+        val url: String = "",
+        /** The exposure the extension registered. */
+        val exposure: String = "",
+        /** Why it failed (unsupported pi / error), empty when registered. */
+        val message: String,
+    ) {
+        /** Whether this registration matches the form's current values. */
+        fun matches(url: String, exposure: String): Boolean =
+            ok && url.isNotEmpty() && this.url == url && this.exposure == exposure
+    }
 }

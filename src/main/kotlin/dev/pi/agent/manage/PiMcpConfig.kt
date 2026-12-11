@@ -423,6 +423,39 @@ object PiMcpConfig {
     const val DEFAULT_EXPOSURE = "deferred"
 
     /**
+     * One-time migration (spec 20261211-104919): remove every legacy global
+     * `jetbrains-mcp*` entry from ~/.pi/agent/mcp.json. pi gives mcp.json
+     * precedence over extension-registered servers, so leaving an old entry
+     * would shadow the session-level registration. Uses the same backup +
+     * validate + atomic-move path as [remove]; no-op when no such entry exists.
+     */
+    fun removeLegacyJetbrainsEntries(
+        agentDir: File = PiCliRunner.agentDir(),
+    ): Outcome {
+        val file = fileFor(SCOPE_GLOBAL, null, agentDir) ?: return Outcome(false, "agent dir is unknown")
+        if (!file.isFile) return Outcome(true)
+        val root = try {
+            parseObject(file.readText())
+        } catch (e: Exception) {
+            return Outcome(false, refuseMessage(file, e))
+        }
+        val servers = root[SERVERS_KEY] as? JsonObject ?: return Outcome(true)
+        val legacy = servers.keys.filter {
+            it == JetBrainsMcpServer.SERVER_NAME || it.startsWith(JetBrainsMcpServer.SERVER_NAME + "-")
+        }
+        if (legacy.isEmpty()) return Outcome(true)
+        val updatedServers = buildJsonObject {
+            servers.forEach { (name, entry) -> if (name !in legacy) put(name, entry) }
+        }
+        val updatedRoot = buildJsonObject {
+            root.forEach { (k, v) -> if (k != SERVERS_KEY) put(k, v) else put(SERVERS_KEY, updatedServers) }
+        }
+        val failure = commit(file, updatedRoot)
+        if (failure != null) return Outcome(false, failure)
+        return Outcome(true)
+    }
+
+    /**
      * env/headers arrive from forms as JSON string maps; anything that is not
      * a string→string map (or holds a blank key) is refused rather than
      * silently dropped — a typo'd env var just looks like a broken server.

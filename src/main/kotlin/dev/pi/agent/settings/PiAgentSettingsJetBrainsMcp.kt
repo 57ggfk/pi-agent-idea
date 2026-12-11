@@ -87,10 +87,9 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         fun matchesRegistered(
             endpoint: JetBrainsMcpServer.Endpoint?,
             exposure: String,
-            registered: JetBrainsMcpServer.RegisteredEntry?,
+            registered: JetBrainsMcpServer.SessionRegistration?,
         ): Boolean =
-            endpoint != null && registered != null &&
-                registered.url == endpoint.url && registered.exposure == exposure
+            endpoint != null && registered != null && registered.matches(endpoint.url, exposure)
 
         /** Composes the block; [agentDir] points at pi's config directory. */
         fun build(agentDir: File): JComponent =
@@ -106,7 +105,8 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         val ideState = JetBrainsMcpServer.readIdeState(projectPath = projectPath)
         val detected = ideState.endpoint
 
-        val nameField = JTextField(JetBrainsMcpServer.SERVER_NAME)
+        val ideCode = JetBrainsMcpServer.ideProductCode() ?: "unknown"
+        val nameField = JTextField(JetBrainsMcpServer.serverName(ideCode))
         val portField = JTextField(detected?.port?.toString() ?: "")
         val exposure = JComboBox(EXPOSURES)
         exposure.selectedItem = JetBrainsMcpServer.DEFAULT_EXPOSURE
@@ -178,18 +178,21 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         fun refresh() {
             val endpoint = currentEndpoint()
             val exposureMode = exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE
-            val registered = JetBrainsMcpServer.registeredEntry(agentDir)
-            val matched = matchesRegistered(endpoint, exposureMode, registered)
-            addButton.isEnabled = endpoint != null && !matched
+            val session = JetBrainsMcpServer.sessionRegistration(ideCode)
+            addButton.isEnabled = endpoint != null && (session == null || !session.matches(endpoint.url, exposureMode))
             refreshHint()
             // The message follows the state: no port says fill it in;
-            // matching values say already registered (with the port, so the
-            // user can eyeball it); changed values invite a re-register.
+            // a session registration that matches says registered (with the
+            // port, so the user can eyeball it); a failed registration says
+            // why (old pi / error); changed values invite a re-register.
             message.text = when {
                 endpoint == null -> PiAgentBundle.message("settings.jetbrainsMcp.portRequired")
-                matched -> PiAgentBundle.message(
+                session != null && !session.ok -> PiAgentBundle.message(
+                    "settings.jetbrainsMcp.sessionFailed", session.message,
+                )
+                session != null && session.matches(endpoint.url, exposureMode) -> PiAgentBundle.message(
                     "settings.jetbrainsMcp.registered",
-                    registered!!.name,
+                    session.serverName,
                     endpoint.port.toString(),
                 )
                 else -> PiAgentBundle.message("settings.jetbrainsMcp.changed")
@@ -227,11 +230,11 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             PiAgentSettingsHtml.refresh(message)
             return@addActionListener
             }
-            val outcome = add(
+            val outcome = registerSession(
                 nameField.getText(),
                 endpoint.url,
                 exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE,
-                agentDir,
+                ideCode,
             )
             message.text = outcome.message
             PiAgentSettingsHtml.refresh(message)
@@ -337,10 +340,14 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
     }
 
     /**
-     * Registers the IDE's server with pi. The fields stay filled after a
-     * successful add so the user can see exactly what was written.
+     * Registers the IDE's server with pi for THIS session only: writes the
+     * small temp-dir JSON the extension reads (serverName / url / exposure /
+     * markerPath — no credentials), and removes any legacy global
+     * `jetbrains-mcp*` entries so they cannot shadow the session registration
+     * (pi gives mcp.json precedence over extension registration). Nothing is
+     * written to ~/.pi/agent/mcp.json anymore.
      */
-    private fun add(name: String, url: String, exposure: String, agentDir: File): Outcome {
+    private fun registerSession(name: String, url: String, exposure: String, ideCode: String): Outcome {
         val trimmedUrl = url.trim()
         if (trimmedUrl.isEmpty()) {
             return Outcome(false, PiAgentBundle.message("settings.jetbrainsMcp.urlRequired"))
@@ -348,16 +355,27 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
             return Outcome(false, PiAgentBundle.message("settings.jetbrainsMcp.urlInvalid"))
         }
-        val written = PiMcpConfig.addServer(
-            buildParams(name, trimmedUrl, exposure),
-            scope = PiMcpConfig.SCOPE_GLOBAL,
-            projectPath = null,
-            agentDir = agentDir,
-        )
-        if (!written.ok) {
-            return Outcome(false, written.error ?: PiAgentBundle.message("settings.jetbrainsMcp.addFailed"))
+        val serverName = JetBrainsMcpServer.serverName(ideCode)
+        val config = JetBrainsMcpServer.sessionConfigFile(ideCode)
+        val migration = PiMcpConfig.removeLegacyJetbrainsEntries()
+        if (!migration.ok) {
+            return Outcome(false, migration.error ?: PiAgentBundle.message("settings.jetbrainsMcp.addFailed"))
         }
-        return Outcome(true, PiAgentBundle.message("settings.jetbrainsMcp.added", trimmedUrl))
+        val written = runCatching {
+            config.writeText(
+                buildJsonObject {
+                    put("serverName", serverName)
+                    put("url", trimmedUrl)
+                    put("exposure", exposure)
+                    put("markerPath", JetBrainsMcpServer.sessionMarkerFile(ideCode).absolutePath)
+                }.toString(),
+            )
+            true
+        }.getOrDefault(false)
+        if (!written) {
+            return Outcome(false, PiAgentBundle.message("settings.jetbrainsMcp.addFailed"))
+        }
+        return Outcome(true, PiAgentBundle.message("settings.jetbrainsMcp.sessionRegistered", serverName, trimmedUrl))
     }
 
     /** The result of one add: ok plus the message to show. */

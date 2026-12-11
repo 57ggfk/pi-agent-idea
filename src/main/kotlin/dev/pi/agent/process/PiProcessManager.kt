@@ -256,6 +256,7 @@ class PiProcessManager(private val project: Project) : Disposable {
                     PiApprovalSupport.ensureExtensionInstalled()?.absolutePath,
                     PiModelReload.ensureExtensionInstalled()?.absolutePath,
                     PiIdeEnvExtension.ensureExtensionInstalled()?.absolutePath,
+                    PiJetbrainsMcpExtension.ensureExtensionInstalled()?.absolutePath,
                 ),
                 approveProjectFiles = consumeApproveOnNextStart(slot),
             )
@@ -280,6 +281,17 @@ class PiProcessManager(private val project: Project) : Disposable {
                 System.getenv(),
                 dev.pi.agent.manage.PiIdeEnv.snapshotFile().absolutePath,
             )
+            // 20261211-104919: session-level MCP registration. The extension
+            // reads PI_JETBRAINS_MCP_CONFIG (a small temp-dir JSON the IDE
+            // writes when the user registers) and calls
+            // pi.registerMcpServer() — registered in this pi process only,
+            // never written to mcp.json. No entry when the file is absent.
+            dev.pi.agent.manage.JetBrainsMcpServer.ideProductCode()?.let { code ->
+                val config = dev.pi.agent.manage.JetBrainsMcpServer.sessionConfigFile(code)
+                if (config.isFile) {
+                    pb.environment()["PI_JETBRAINS_MCP_CONFIG"] = config.absolutePath
+                }
+            }
 
             val process: Process = try {
                 pb.start()
