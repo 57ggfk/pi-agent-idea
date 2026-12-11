@@ -57,7 +57,7 @@
 - 两个 IDE 同时运行、同时注册：各自进程注入各自的临时配置，互不干扰。
 - pi 会话结束/崩溃：临时配置文件随会话销毁，不留残留。
 - 旧版本遗留的全局 `jetbrains-mcp` 条目：迁移时清理一次，之后不再写全局。
-- pi 版本不支持临时 MCP 配置注入方式时：明确告知用户，不静默失败。
+- pi < 0.99.0（无 `registerMcpServer`）：不注册 + marker + 设置页明示版本要求（FR-009）。
 
 ## Requirements *(mandatory)*
 
@@ -71,6 +71,12 @@
 - **FR-006**: 未信任项目 MUST 仍能注册（会话级配置不经过 trust 门禁）。
 - **FR-007**: 注册/清理操作 MUST 可回滚：清理全局旧条目前备份，注入失败要原样呈现错误。
 - **FR-008**: 端口文案 MUST 不加千分位分隔符（延续已定事项）。
+- **FR-009**: 旧版 pi 降级 MUST 显式：**pi < 0.99.0 没有 `registerMcpServer`**（查证：0.99.0
+  release notes 原文「MCP servers … come from mcp.json … or pi.registerMcpServer()」，该包
+  自 2026-09-29 起存在）。extension 加载时做运行时特征检测（`typeof pi.registerMcpServer
+  === "function"`），缺失则**不注册任何 MCP**、写 marker 文件，插件侧在设置页明示
+  「当前 pi 版本不支持会话级注册（需 pi ≥ 0.99.0），本次注册未生效，请升级 pi」——
+  **不静默失败、不退回写全局**（用户已拒绝全局写入；旧版做不到隔离就不做，而不是污染）。
 
 ### Key Decisions（用户已拍板 2026-12-11）
 

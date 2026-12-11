@@ -54,6 +54,9 @@ extension 在加载时调 `pi.registerMcpServer("jetbrains-mcp-<ideCode>", { url
 
 ## Risks / Mitigations
 
+- **旧版 pi**：`registerMcpServer` 自 pi 0.99.0（2026-09-29）起存在；更早版本（尤其已废弃的
+  `@mariozechner/pi-coding-agent` ≤ 0.73.1）没有。extension 用运行时特征检测降级（见 T002 / FR-009），
+  不静默失败、不退回写全局。
 - **extension 加载顺序**：`registerMcpServer` 在 extensions 绑定阶段调用，pi 在 `session_start` 用
   `getMcpServers()` 读取 —— 查证类型定义已确认这条路径，实现后真机验证 `mcp list`。
 - **session_shutdown 兜底注销**：进程退出本就清空内存注册，兜底 `unregisterMcpServer` 仅防 reload 残留。

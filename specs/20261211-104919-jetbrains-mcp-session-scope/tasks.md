@@ -4,7 +4,7 @@
 
 ## Phase 1: 可行性验证（先做）
 
-- [ ] T001 用最小 extension 验证 `pi.registerMcpServer({url, exposure})` 在 pi 1.7.0 真机能连上 `/stream`；确认 `mcp list` 可见、会话结束失效。
+- [ ] T001 用最小 extension 验证 `pi.registerMcpServer({url, exposure})` 在 pi ≥ 0.99.0 真机能连上 `/stream`（0.99.0 release notes 证实 API 存在）；确认 `mcp list` 可见、会话结束失效；并实测 pi < 0.99.0（如旧 `@mariozechner/pi-coding-agent`）下特征检测正确跳过注册。
 
 ## Phase 2: extension 与会话状态（P1）
 
