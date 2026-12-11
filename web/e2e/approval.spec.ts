@@ -3,9 +3,18 @@ import { expect, test } from "@playwright/test";
 // The mock gates its bash tool call behind an approval dialog only when the
 // page is loaded with ?approval=1 (mirrors the pi-approve extension in ask
 // mode); the other specs keep the ungated timing.
+//
+// ?pistate=1 makes the mock report starting → running, which the store needs
+// before it will send anything: sendImages refuses every prompt while pi is
+// still `notStarted` (the guard that keeps a dead instance from being used).
+// Without it this spec's prompts were dropped before the mock run ever began,
+// so neither the approval card nor the tool card could appear.
 test.beforeEach(async ({ page }) => {
-  await page.goto("/?approval=1");
+  await page.goto("/?approval=1&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
+  // Wait for the observable pi lifecycle state, not a fixed delay: a prompt
+  // sent while pi is still `starting` would be refused by the same guard.
+  await expect(page.getByTestId("status-dot")).toHaveClass(/running/);
 });
 
 async function send(page: import("@playwright/test").Page, text: string) {
