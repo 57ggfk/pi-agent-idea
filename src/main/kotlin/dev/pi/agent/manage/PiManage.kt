@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
+import dev.pi.agent.settings.PiAgentSettings
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -46,16 +47,58 @@ object PiManage {
         if (parsed is JsonObject && parsed.containsKey("servers")) {
             return buildJsonObject {
                 put("ok", result.success)
-                put("raw", parsed)
+                put("raw", withSessionServer(parsed))
                 put("error", result.stderr.takeIf { it.isNotBlank() && !result.success } ?: "")
             }
         }
         // Non-JSON output (older pi): surface raw text.
         return buildJsonObject {
             put("ok", result.success)
-            put("raw", buildJsonObject { put("servers", JsonArray(emptyList())); put("errors", JsonArray(emptyList())) })
+            put("raw", withSessionServer(
+                buildJsonObject { put("servers", JsonArray(emptyList())); put("errors", JsonArray(emptyList())) },
+            ))
             put("text", (result.stdout + "\n" + result.stderr).trim())
             put("error", if (result.success) "" else result.stderr)
+        }
+    }
+
+    /**
+     * Adds this IDE's own session-level MCP server to pi's list.
+     *
+     * The server is registered at runtime by the pi extension, so it lives in
+     * no mcp.json and pi's own list never reports it — the panel would
+     * otherwise leave the user in the dark about what the session carries
+     * (FR-015). The row is read-only: its lifecycle belongs to the IDE's
+     * switch, not to pi's config files (FR-016).
+     *
+     * Nothing is written anywhere: the entry is a projection of the session
+     * state, and the isolation invariant (no global / project mcp.json
+     * entries) stays intact (FR-019).
+     */
+    internal fun withSessionServer(raw: JsonObject): JsonObject {
+        val settings = runCatching { PiAgentSettings.getInstance() }.getOrNull()
+        val enabled = runCatching { settings?.jetbrainsMcpEnabled() }.getOrNull() ?: false
+        val entry = JetBrainsMcpServer.sessionEntry(
+            enabled = enabled,
+            // The temp session config may have been cleared by the OS; the
+            // endpoint and the exposure the user picked are still known, so
+            // the row keeps working (its read-only probes need the URL).
+            endpointUrl = runCatching { JetBrainsMcpServer.currentIdeEndpoint().endpoint?.url }.getOrNull(),
+            exposureOverride = runCatching { settings?.jetbrainsMcpExposure() }.getOrNull(),
+        ) ?: return raw
+        val servers = raw["servers"] as? JsonArray ?: return raw
+        // pi already lists a server of this name only if a stale config file
+        // says so; the session entry is the truth for this IDE, so it wins
+        // over the file-based one instead of showing the user two rows.
+        val kept = servers.filterNot { server ->
+            (server as? JsonObject)?.get("name")?.jsonPrimitive?.content == entry["name"]?.jsonPrimitive?.content
+        }
+        return buildJsonObject {
+            raw.forEach { (key, value) -> if (key != "servers") put(key, value) }
+            put("servers", buildJsonArray {
+                kept.forEach { add(it) }
+                add(entry)
+            })
         }
     }
 

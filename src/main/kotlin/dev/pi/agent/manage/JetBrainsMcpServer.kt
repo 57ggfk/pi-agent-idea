@@ -510,6 +510,124 @@ object JetBrainsMcpServer {
         File(File(System.getProperty("java.io.tmpdir")), "pi-jetbrains-mcp-$ideCode.marker.json")
 
     /**
+     * The scope the manage panel shows for a server the plugin provides at
+     * runtime: it lives in no mcp.json, so it is neither user nor project.
+     */
+    const val SCOPE_SESSION = "session"
+
+    /**
+     * The session config the extension reads, as data.
+     *
+     * The file itself is the plugin's own bookkeeping (url / exposure /
+     * serverName / markerPath); this is the part the manage panel needs.
+     */
+    data class SessionConfig(
+        val serverName: String,
+        val url: String,
+        val exposure: String,
+    )
+
+    /**
+     * Reads the session config, or null when the file is gone.
+     *
+     * The file lives in the system temp dir, which the OS may clear at any
+     * time; a missing file is a normal state, not an error.
+     */
+    internal fun readSessionConfig(file: File): SessionConfig? {
+        if (!file.isFile) return null
+        return runCatching {
+            val root = Json.parseToJsonElement(file.readText()).jsonObject
+            SessionConfig(
+                serverName = root["serverName"]?.jsonPrimitive?.content ?: "",
+                url = root["url"]?.jsonPrimitive?.content ?: "",
+                exposure = root["exposure"]?.jsonPrimitive?.content ?: "",
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Reads the marker the extension wrote, or null when it wrote none.
+     */
+    internal fun readSessionRegistration(markerFile: File, fallbackName: String): SessionRegistration? {
+        if (!markerFile.isFile) return null
+        return runCatching {
+            val root = Json.parseToJsonElement(markerFile.readText()).jsonObject
+            SessionRegistration(
+                ok = root["ok"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false,
+                serverName = root["serverName"]?.jsonPrimitive?.content ?: fallbackName,
+                url = root["url"]?.jsonPrimitive?.content ?: "",
+                exposure = root["exposure"]?.jsonPrimitive?.content ?: "",
+                message = root["message"]?.jsonPrimitive?.content ?: "",
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * The plugin's own MCP server as the manage panel shows it.
+     *
+     * This server is registered at runtime by the pi extension, so pi's own
+     * list never reports it — the panel would otherwise leave the user in the
+     * dark about what this session carries (FR-015).
+     *
+     * It is a READ-ONLY row (FR-016): its lifecycle belongs to the IDE (the
+     * switch in Settings), not to pi's mcp.json. So it carries no removal,
+     * disable or sign-in action — only the two read-only probes.
+     *
+     * Null when the user has not enabled it (FR-021): an empty row would
+     * claim the session carries something it does not.
+     */
+    fun sessionEntry(
+        enabled: Boolean,
+        ideCode: String = ideCodeOrUnknown(),
+        configFile: File = sessionConfigFile(ideCode),
+        markerFile: File = sessionMarkerFile(ideCode),
+        endpointUrl: String? = null,
+        exposureOverride: String? = null,
+    ): JsonObject? {
+        if (!enabled) return null
+        val config = readSessionConfig(configFile)
+        val marker = readSessionRegistration(markerFile, serverName(ideCode))
+        val name = config?.serverName?.takeIf { it.isNotBlank() }
+            ?: marker?.serverName?.takeIf { it.isNotBlank() }
+            ?: serverName(ideCode)
+        // The endpoint comes from the session config, else from what the
+        // extension registered, else from this IDE's live endpoint: the
+        // config file lives in the temp dir, which the OS may clear at any
+        // time — and a row without an endpoint cannot do its read-only
+        // probes at all (FR-017).
+        val url = config?.url?.takeIf { it.isNotBlank() }
+            ?: marker?.url?.takeIf { it.isNotBlank() }
+            ?: endpointUrl?.takeIf { it.isNotBlank() }
+            ?: runCatching { currentIdeEndpoint().endpoint?.url }.getOrNull()
+            ?: ""
+        val exposure = config?.exposure?.takeIf { it.isNotBlank() }
+            ?: marker?.exposure?.takeIf { it.isNotBlank() }
+            ?: exposureOverride?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_EXPOSURE
+        // No marker means no pi session has reported yet: the server is
+        // enabled but not yet carried by a session — say so instead of
+        // claiming a connection that was never made.
+        val state = when {
+            marker == null -> "pending"
+            marker.ok -> "connected"
+            else -> "error"
+        }
+        return buildJsonObject {
+            put("name", name)
+            put("scope", SCOPE_SESSION)
+            put("enabled", true)
+            put("state", state)
+            put("transport", "http")
+            put("url", url)
+            put("exposure", exposure)
+            put("readonly", true)
+            put("source", "JetBrains IDE (this session)")
+            val message = marker?.message?.takeIf { it.isNotBlank() }
+            if (message != null) put("error", message)
+        }
+    }
+
+    /**
      * What the extension reported for the last start of this IDE's pi, or null
      * when nothing has been reported yet (fresh start, or no registration
      * requested). The settings page uses it to show the session-level state

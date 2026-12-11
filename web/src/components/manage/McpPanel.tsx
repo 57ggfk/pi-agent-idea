@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { OutcomeBanner } from "../ManageView";
-import type { manageApi, McpListResult, McpToolsResult } from "../../manage";
+import type { manageApi, McpListResult, McpServerInfo, McpToolsResult } from "../../manage";
 import { useT } from "../../i18n/useT";
 import { buildMcpAddPayload, type McpAddForm } from "../../lib/mcpAddForm";
 import { isFieldRequired, isFieldVisible, type McpProtocol } from "../../lib/mcpProtocol";
-import { showsEmptyState, showsLoadingState } from "../../lib/mcpPanelStates";
+import { isSessionServer, rowActions, scopeTag, showsEmptyState, showsLoadingState } from "../../lib/mcpPanelStates";
 import { describeProbeResult, type ProbeLine } from "../../lib/mcpProbe";
 import { McpToolCatalog } from "./McpToolCatalog";
 
@@ -179,8 +179,27 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
     }
   };
 
+  /**
+   * The status line of the plugin's session-level row.
+   *
+   * pi never listed this server, so there is no pi state word to show: the
+   * row says what the plugin knows — registered in a session, waiting for
+   * one, or failed (with the reason the extension reported).
+   */
+  const sessionStatus = (s: McpServerInfo): string => {
+    const state = String(s.state ?? "");
+    if (state === "connected") return t("manage.mcp.sessionActive");
+    if (state === "error") {
+      const detail = typeof s.error === "string" ? s.error : "";
+      return detail
+        ? t("manage.mcp.sessionFailed", { detail })
+        : t("manage.mcp.sessionFailed", { detail: t("manage.mcp.sessionUnknownError") });
+    }
+    return t("manage.mcp.sessionPending");
+  };
+
   /** Loads one server's tool catalog; the saved entry is probed by name+scope. */
-  const loadTools = async (args: { name: string; scope: string }) => {
+  const loadTools = async (args: { name: string; scope: string; url?: string; exposure?: string }) => {
     // The catalog has its own failure banner now; a probe banner left from
     // the previous click would be read as this click's result.
     setProbe(null);
@@ -197,7 +216,12 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
     setToolCatalogOpen((cur) => ({ ...cur, [args.name]: true }));
     setToolBusy(args.name);
     try {
-      const res = await api.mcpTools({ name: args.name, scope: args.scope });
+      const res = await api.mcpTools({
+        name: args.name,
+        scope: args.scope,
+        url: args.url,
+        exposure: args.exposure,
+      });
       setToolCatalogs((cur) => ({ ...cur, [args.name]: res }));
     } catch (e) {
       setToolCatalogs((cur) => ({
@@ -382,12 +406,22 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
       {servers.map((s, i) => {
         const name = String(s.name ?? `server-${i}`);
         const enabled = s.enabled !== false;
+        // The plugin's own session-level server (spec 20261211-145322): it is
+        // registered at runtime and lives in no config file, so its row is
+        // read-only — no removal, no disable, no sign-in.
+        const session = isSessionServer(s);
+        const actions = rowActions(s);
         // pi calls the user-level file "global"; the badge says "user" because
         // that is the layer the spec talks about. The value sent back to the
         // bridge stays pi's own word — that is what PiMcpConfig accepts, and
         // translating it on the way out made every write fail as "unknown scope".
         const scope = s.scope === "project" ? "project" : "global";
-        const scopeLabel = scope === "project" ? t("manage.mcp.scopeProject") : t("manage.mcp.scopeUser");
+        const tag = scopeTag(s);
+        const scopeLabel = tag === "session"
+          ? t("manage.mcp.scopeSession")
+          : tag === "project"
+            ? t("manage.mcp.scopeProject")
+            : t("manage.mcp.scopeUser");
         return (
           <React.Fragment key={name + i}>
           <div
@@ -403,86 +437,115 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
                   data-testid={`mcp-scope-${name}`}
                   data-inert="false"
                   title={
-                    scope === "project"
-                      ? t("manage.mcp.scopeProjectTitle")
-                      : t("manage.mcp.scopeUserTitle")
+                    tag === "session"
+                      ? t("manage.mcp.scopeSessionTitle")
+                      : tag === "project"
+                        ? t("manage.mcp.scopeProjectTitle")
+                        : t("manage.mcp.scopeUserTitle")
                   }
                 >
                   {scopeLabel}
                 </span>
               </span>
               <span className="panel-row-sub">
-                {enabled
-                  ? [
-                      s.state ? String(s.state) : "",
-                      // pi mcp list reports the tools array, not toolCount —
-                      // reading the missing key is why the count never showed.
-                      // Only a connected server's count means anything: a
-                      // failed one carries an empty array, and "0 tools" would
-                      // hide the real reason (US6 scenario 2).
-                      s.state === "connected" && Array.isArray(s.tools)
-                        ? t("manage.mcp.toolCount", { count: s.tools.length })
-                        : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")
-                  : t("manage.mcp.disabledKept")}
+                {session
+                  ? sessionStatus(s)
+                  : enabled
+                    ? [
+                        s.state ? String(s.state) : "",
+                        // pi mcp list reports the tools array, not toolCount —
+                        // reading the missing key is why the count never showed.
+                        // Only a connected server's count means anything: a
+                        // failed one carries an empty array, and "0 tools" would
+                        // hide the real reason (US6 scenario 2).
+                        s.state === "connected" && Array.isArray(s.tools)
+                          ? t("manage.mcp.toolCount", { count: s.tools.length })
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : t("manage.mcp.disabledKept")}
                 {s.override ? ` ${t("manage.mcp.overridden")}` : ""}
               </span>
             </div>
             <div className="panel-row-actions">
-              <button
-                type="button"
-                role="switch"
-                aria-checked={enabled}
-                aria-label={`${enabled ? t("manage.mcp.disable") : t("manage.mcp.enable")} ${name}`}
-                className={`btn mcp-toggle ${enabled ? "mcp-toggle-on" : "mcp-toggle-off"}`}
-                data-testid={`mcp-toggle-${name}`}
-                disabled={busy}
-                onClick={() => void toggle({ name, scope, enabled: !enabled, wasConnected: s.state === "connected" })}
-              >
-                {enabled ? t("manage.mcp.enabled") : t("manage.mcp.disabled")}
-              </button>
-              <button
-                className="btn"
-                data-testid={`mcp-probe-${name}`}
-                onClick={() => void testRow({ name })}
-                disabled={busy || probing !== null}
-                title={t("manage.mcp.probe.title")}
-              >
-                {probing === name ? t("manage.mcp.probe.testing") : t("manage.mcp.probe.run")}
-              </button>
-              <button
-                className="btn"
-                data-testid={`mcp-tools-${name}`}
-                onClick={() => void loadTools({ name, scope })}
-                disabled={busy || toolBusy !== null}
-                title={toolCatalogOpen[name] ? t("manage.mcp.hideToolsTitle") : t("manage.mcp.viewToolsTitle")}
-              >
-                {toolBusy === name
-                  ? t("manage.mcp.loadingTools")
-                  : toolCatalogOpen[name]
-                    ? t("manage.mcp.collapseCatalog")
-                    : t("manage.mcp.viewTools")}
-              </button>
-              <button
-                className="btn"
-                onClick={() => void act(api.mcpLogin({ name }))}
-                title={t("manage.mcp.loginTitle")}
-                disabled={!enabled}
-              >
-                {t("manage.mcp.login")}
-              </button>
-              <button className="btn" onClick={() => void act(api.mcpLogout({ name }))} disabled={!enabled}>
-                {t("manage.mcp.logout")}
-              </button>
-              <button
-                className="btn btn-abort"
-                data-testid={`mcp-remove-${name}`}
-                onClick={() => void act(api.mcpRemove({ name }))}
-              >
-                {t("manage.mcp.remove")}
-              </button>
+              {/* The session-level row offers only the two read-only probes:
+                  every write action (toggle / sign-in / remove) belongs to
+                  the IDE's switch, not to this panel (FR-016). */}
+              {actions.toggle ? (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enabled}
+                  aria-label={`${enabled ? t("manage.mcp.disable") : t("manage.mcp.enable")} ${name}`}
+                  className={`btn mcp-toggle ${enabled ? "mcp-toggle-on" : "mcp-toggle-off"}`}
+                  data-testid={`mcp-toggle-${name}`}
+                  disabled={busy}
+                  onClick={() => void toggle({ name, scope, enabled: !enabled, wasConnected: s.state === "connected" })}
+                >
+                  {enabled ? t("manage.mcp.enabled") : t("manage.mcp.disabled")}
+                </button>
+              ) : null}
+              {actions.probe ? (
+                <button
+                  className="btn"
+                  data-testid={`mcp-probe-${name}`}
+                  onClick={() => void testRow({ name, url: session ? s.url : undefined })}
+                  disabled={busy || probing !== null}
+                  title={t("manage.mcp.probe.title")}
+                >
+                  {probing === name ? t("manage.mcp.probe.testing") : t("manage.mcp.probe.run")}
+                </button>
+              ) : null}
+              {actions.tools ? (
+                <button
+                  className="btn"
+                  data-testid={`mcp-tools-${name}`}
+                  onClick={() => void loadTools({
+                    name,
+                    scope: session ? "session" : scope,
+                    url: session ? s.url : undefined,
+                    exposure: session ? s.exposure : undefined,
+                  })}
+                  disabled={busy || toolBusy !== null}
+                  title={toolCatalogOpen[name] ? t("manage.mcp.hideToolsTitle") : t("manage.mcp.viewToolsTitle")}
+                >
+                  {toolBusy === name
+                    ? t("manage.mcp.loadingTools")
+                    : toolCatalogOpen[name]
+                      ? t("manage.mcp.collapseCatalog")
+                      : t("manage.mcp.viewTools")}
+                </button>
+              ) : null}
+              {actions.login ? (
+                <button
+                  className="btn"
+                  onClick={() => void act(api.mcpLogin({ name }))}
+                  title={t("manage.mcp.loginTitle")}
+                  disabled={!enabled}
+                >
+                  {t("manage.mcp.login")}
+                </button>
+              ) : null}
+              {actions.logout ? (
+                <button className="btn" onClick={() => void act(api.mcpLogout({ name }))} disabled={!enabled}>
+                  {t("manage.mcp.logout")}
+                </button>
+              ) : null}
+              {actions.remove ? (
+                <button
+                  className="btn btn-abort"
+                  data-testid={`mcp-remove-${name}`}
+                  onClick={() => void act(api.mcpRemove({ name }))}
+                >
+                  {t("manage.mcp.remove")}
+                </button>
+              ) : null}
+              {session ? (
+                <span className="panel-hint" data-testid={`mcp-readonly-${name}`}>
+                  {t("manage.mcp.sessionReadonly")}
+                </span>
+              ) : null}
             </div>
           </div>
           {toolCatalogOpen[name] && toolCatalogs[name] ? (

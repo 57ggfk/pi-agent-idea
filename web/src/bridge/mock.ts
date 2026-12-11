@@ -496,6 +496,19 @@ export class MockBridge implements Bridge {
     { name: "filesystem", state: "connected", toolCount: 11, enabled: true, scope: "global" },
     { name: "docs", state: "needs-login", enabled: true, scope: "global" },
     { name: "internal-tools", state: "disabled", enabled: false, scope: "project" },
+    // The plugin's own session-level server (spec 20261211-145322): read-only,
+    // provided by the running IDE, so it is in no config file.
+    {
+      name: "jetbrains-mcp-iu",
+      state: "connected",
+      enabled: true,
+      scope: "session",
+      transport: "http",
+      url: "http://127.0.0.1:64342/stream",
+      exposure: "deferred",
+      readonly: true,
+      source: "JetBrains IDE (this session)",
+    },
   ];
   private readonly addedMcpVm = new Set<string>();
   /** `?mcpoverride=1` — the write lands but another layer still decides the value. */
@@ -1451,7 +1464,8 @@ export class MockBridge implements Bridge {
           addedClear: this.addedMcpVm,
         };
       case "manage.mcpProbe": {
-        const target = String((params as { name?: string } | undefined)?.name ?? "filesystem");
+        const p = (params ?? {}) as { name?: string; url?: string };
+        const target = String(p.name ?? p.url ?? "filesystem");
         switch (this.mcpProbeKnob) {
           case "timeout":
             return { ok: false, state: "error", errorKind: "timeout", target, durationMs: 15000, error: "connect timed out after 15000ms" };
@@ -1470,7 +1484,8 @@ export class MockBridge implements Bridge {
         }
       }
       case "manage.mcpTools": {
-        const exposure = this.mcpToolsKnob === "direct" ? "direct" : "deferred";
+        const p = (params ?? {}) as { exposure?: string };
+        const exposure = p.exposure ?? (this.mcpToolsKnob === "direct" ? "direct" : "deferred");
         const tools = this.mcpToolsKnob === "rich"
           ? [
               { name: "search_files", description: "Search project files by glob", inputSchema: { type: "object", properties: { pattern: { type: "string", description: "glob pattern" }, maxResults: { type: "integer", description: "cap" } }, required: ["pattern"] } },

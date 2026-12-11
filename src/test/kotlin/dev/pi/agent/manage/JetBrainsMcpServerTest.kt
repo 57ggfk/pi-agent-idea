@@ -564,4 +564,90 @@ class JetBrainsMcpServerTest {
             ),
         )
     }
+    // -- the manage panel row (spec 20261211-145322) -------------------------
+
+    /** Writes the session config the extension reads. */
+    private fun writeSessionConfig(file: File, serverName: String, url: String, exposure: String) {
+        file.writeText(
+            """{"serverName":"$serverName","url":"$url","exposure":"$exposure","markerPath":"${file.absolutePath}.marker"}"""
+        )
+    }
+
+    /** Writes the marker the extension reports back. */
+    private fun writeMarker(file: File, ok: Boolean, serverName: String, url: String, message: String = "") {
+        file.writeText(
+            """{"ok":$ok,"serverName":"$serverName","url":"$url","exposure":"deferred","message":"$message"}"""
+        )
+    }
+
+    @Test
+    fun `a disabled IDE has no session entry at all`() {
+        val dir = tempDir()
+
+        val entry = JetBrainsMcpServer.sessionEntry(
+            enabled = false,
+            ideCode = "IU",
+            configFile = File(dir, "config.json"),
+            markerFile = File(dir, "marker.json"),
+        )
+
+        // An empty row would claim the session carries something it does not.
+        assertNull(entry)
+    }
+
+    @Test
+    fun `the session entry is a read-only row for this IDE`() {
+        val dir = tempDir()
+        writeSessionConfig(File(dir, "config.json"), "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "deferred")
+        writeMarker(File(dir, "marker.json"), true, "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream")
+
+        val entry = JetBrainsMcpServer.sessionEntry(
+            enabled = true,
+            ideCode = "IU",
+            configFile = File(dir, "config.json"),
+            markerFile = File(dir, "marker.json"),
+        )!!
+
+        assertEquals("jetbrains-mcp-iu", entry["name"]!!.jsonPrimitive.content)
+        // Its own scope — it is in no config file.
+        assertEquals(JetBrainsMcpServer.SCOPE_SESSION, entry["scope"]!!.jsonPrimitive.content)
+        // Read-only: the panel may not remove, disable or sign in to it.
+        assertTrue(entry["readonly"]!!.jsonPrimitive.content.toBooleanStrictOrNull()!!)
+        assertEquals("http://127.0.0.1:64342/stream", entry["url"]!!.jsonPrimitive.content)
+        assertEquals("deferred", entry["exposure"]!!.jsonPrimitive.content)
+        assertEquals("connected", entry["state"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a session without a marker is pending, not connected`() {
+        val dir = tempDir()
+        writeSessionConfig(File(dir, "config.json"), "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "deferred")
+
+        val entry = JetBrainsMcpServer.sessionEntry(
+            enabled = true,
+            ideCode = "IU",
+            configFile = File(dir, "config.json"),
+            markerFile = File(dir, "marker.json"),
+        )!!
+
+        // No pi session has reported yet: claiming a connection would be a lie.
+        assertEquals("pending", entry["state"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a failed registration is shown with its reason`() {
+        val dir = tempDir()
+        writeSessionConfig(File(dir, "config.json"), "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "deferred")
+        writeMarker(File(dir, "marker.json"), false, "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "unsupported pi version")
+
+        val entry = JetBrainsMcpServer.sessionEntry(
+            enabled = true,
+            ideCode = "IU",
+            configFile = File(dir, "config.json"),
+            markerFile = File(dir, "marker.json"),
+        )!!
+
+        assertEquals("error", entry["state"]!!.jsonPrimitive.content)
+        assertEquals("unsupported pi version", entry["error"]!!.jsonPrimitive.content)
+    }
 }

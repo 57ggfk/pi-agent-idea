@@ -135,6 +135,19 @@ object PiMcpProbe {
      * exposure riding along so the UI can show the deferred hint.
      */
     fun mcpTools(params: JsonObject): JsonObject {
+        // A direct url means the entry lives in no config file: the plugin's
+        // own session-level MCP server is registered at runtime, so the only
+        // way to list its tools is to connect to the endpoint directly
+        // (FR-017). Nothing is written; this is a read-only probe.
+        val directUrl = (params["url"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+        if (directUrl != null) {
+            val exposure = (params["exposure"] as? JsonPrimitive)?.content
+            val result = probe(buildJsonObject {
+                put("url", directUrl)
+                put("timeoutMs", 15_000L)
+            })
+            return toolsResult(result, exposure)
+        }
         val name = (params["name"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
             ?: return error("a server name is required")
         val scope = (params["scope"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
@@ -147,7 +160,12 @@ object PiMcpProbe {
             put("timeoutMs", 15_000L)
         })
         val exposure = entry["exposure"]?.let { it as? JsonPrimitive }?.content
-        return buildJsonObject {
+        return toolsResult(result, exposure)
+    }
+
+    /** Relays a probe answer as a tool catalog (the shape the panel renders). */
+    private fun toolsResult(result: JsonObject, exposure: String?): JsonObject =
+        buildJsonObject {
             // Only relay the keys the probe actually answered with: a
             // JsonElement? would silently widen put() to the Any overload.
             result["ok"]?.let { put("ok", it) }
@@ -158,7 +176,6 @@ object PiMcpProbe {
             put("exposure", exposure ?: "")
             put("tools", result["tools"] ?: buildJsonArray { })
         }
-    }
 
     private fun error(message: String): JsonObject = buildJsonObject {
         put("ok", false)
