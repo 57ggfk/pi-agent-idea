@@ -65,8 +65,9 @@ class PiMcpConfigAddRemoveTest {
         assertEquals("1", entry["env"]!!.jsonObject["A"]!!.jsonPrimitive.content)
         assertEquals("D:/proj", entry["cwd"]!!.jsonPrimitive.content)
         assertEquals("does things", entry["description"]!!.jsonPrimitive.content)
-        // The plugin's口径: new servers are directly callable, and exposure
-        // is written even when it equals the default so intent survives.
+        // The plugin's口径: a new server defaults to deferred (its tool
+        // declarations stay out of every system prompt), and exposure is
+        // written even when it equals the default so the intent survives.
         assertEquals(PiMcpConfig.DEFAULT_EXPOSURE, entry["exposure"]!!.jsonPrimitive.content)
     }
 

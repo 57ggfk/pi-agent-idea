@@ -65,7 +65,7 @@ class PiAgentSettingsMcpSectionTest {
         assertEquals("1", params["env"]!!.jsonObject["A"]!!.jsonPrimitive.content)
         assertNull(params["headers"])
         assertNull(params["url"])
-        // Blank exposure falls back to the direct default.
+        // Blank exposure falls back to the plugin's default (deferred).
         assertEquals(dev.pi.agent.manage.PiMcpConfig.DEFAULT_EXPOSURE, params["exposure"]!!.jsonPrimitive.content)
     }
 

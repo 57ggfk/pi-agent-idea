@@ -496,9 +496,35 @@ export class MockBridge implements Bridge {
     { name: "filesystem", state: "connected", toolCount: 11, enabled: true, scope: "global" },
     { name: "docs", state: "needs-login", enabled: true, scope: "global" },
     { name: "internal-tools", state: "disabled", enabled: false, scope: "project" },
+    // The plugin's own session-level server (spec 20261211-145322): read-only,
+    // provided by the running IDE, so it is in no config file.
+    {
+      name: "jetbrains-mcp-iu",
+      state: "connected",
+      enabled: true,
+      scope: "session",
+      transport: "http",
+      url: "http://127.0.0.1:64342/stream",
+      exposure: "deferred",
+      readonly: true,
+      source: "JetBrains IDE (this session)",
+    },
   ];
+  private readonly addedMcpVm = new Set<string>();
   /** `?mcpoverride=1` — the write lands but another layer still decides the value. */
   private readonly mcpOverride = query()?.get("mcpoverride") === "1";
+  /**
+   * `?mcpprobe=timeout|auth|format|spawn|protocol|unknown` — the shape the
+   * connection test reports (spec 20261209-110300 US4). Empty/unset = a clean
+   * success, matching the real IDE server probe (59 tools, ~40ms).
+   */
+  private readonly mcpProbeKnob = query()?.get("mcpprobe") ?? "";
+  /**
+   * `?mcptools=deferred|direct|rich|empty` — the tool catalog shape the tab
+   * renders (spec 20261209-110300 US5). "rich" ships three tools with nested
+   * schemas so the param table has rows; deferred/direct drive the hint bar.
+   */
+  private readonly mcpToolsKnob = query()?.get("mcptools") ?? "";
   /** Reported by manage.env; bumped by a successful manage.envUpdate. */
   private piVersion = "1.4.0-mock";
   /** Installed packages as `pi list` source lines; the structured entries the
@@ -1435,7 +1461,40 @@ export class MockBridge implements Bridge {
         return {
           ok: true,
           raw: { servers: this.mcpServers.map((s) => ({ ...s })), errors: [] },
+          addedClear: this.addedMcpVm,
         };
+      case "manage.mcpProbe": {
+        const p = (params ?? {}) as { name?: string; url?: string };
+        const target = String(p.name ?? p.url ?? "filesystem");
+        switch (this.mcpProbeKnob) {
+          case "timeout":
+            return { ok: false, state: "error", errorKind: "timeout", target, durationMs: 15000, error: "connect timed out after 15000ms" };
+          case "auth":
+            return { ok: false, state: "error", errorKind: "auth", target, durationMs: 80, error: "MCP server requires authentication (headers sent: Authorization)" };
+          case "format":
+            return { ok: false, state: "error", errorKind: "format", target, durationMs: 12, error: "Invalid MCP tools/list result" };
+          case "spawn":
+            return { ok: false, state: "error", errorKind: "spawn", target, durationMs: 0, error: "spawn npx ENOENT" };
+          case "protocol":
+            return { ok: false, state: "error", errorKind: "protocol", target, durationMs: 30, error: "MCP server returned a JSON-RPC error" };
+          case "unknown":
+            return { ok: false, state: "error", errorKind: "unknown", target, durationMs: 5, error: "something went sideways" };
+          default:
+            return { ok: true, state: "connected", toolCount: 11, durationMs: 42, target };
+        }
+      }
+      case "manage.mcpTools": {
+        const p = (params ?? {}) as { exposure?: string };
+        const exposure = p.exposure ?? (this.mcpToolsKnob === "direct" ? "direct" : "deferred");
+        const tools = this.mcpToolsKnob === "rich"
+          ? [
+              { name: "search_files", description: "Search project files by glob", inputSchema: { type: "object", properties: { pattern: { type: "string", description: "glob pattern" }, maxResults: { type: "integer", description: "cap" } }, required: ["pattern"] } },
+              { name: "read_file", description: "Read one file", inputSchema: { type: "object", properties: { path: { type: "string" }, startLine: { type: "integer" }, endLine: { type: "integer" } }, required: ["path"] } },
+              { name: "list_dir", description: "List a directory", inputSchema: { type: "object", properties: { path: { type: "string" }, recursive: { type: "boolean" } }, required: [] } },
+            ]
+          : this.mcpToolsKnob === "empty" ? [] : [];
+        return { ok: true, state: "connected", durationMs: 37, exposure, tools };
+      }
       case "manage.mcpSetEnabled": {
         const p = (params ?? {}) as { name?: string; scope?: string; enabled?: boolean };
         if (this.shouldFail("mcp")) {
@@ -1461,7 +1520,12 @@ export class MockBridge implements Bridge {
             : "",
         };
       }
-      case "manage.mcpAdd":
+      case "manage.mcpAdd": {
+        const n = String((params as { name?: string } | undefined)?.name ?? "");
+        if (n) { this.addedMcpVm.add(n); this.mcpServers = [...this.mcpServers.filter((s) => s.name !== n), { name: n, state: "connected", tools: new Array(1).fill("t"), enabled: true, scope: (params as { scope?: string })?.scope === "project" ? "project" : "global" }]; }
+        return { ok: true, output: "mock: done" };
+      }
+      case "manage.mcpRemove":
       case "manage.mcpRemove":
       case "manage.mcpLogin":
       case "manage.mcpLogout":

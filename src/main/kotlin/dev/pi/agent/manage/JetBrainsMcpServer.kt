@@ -1,9 +1,13 @@
 package dev.pi.agent.manage
 
+import com.intellij.openapi.application.PathManager
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.io.File
 
 /**
@@ -14,49 +18,88 @@ import java.io.File
  * an MCP endpoint over streamable HTTP on http://127.0.0.1:<port>/stream
  * (the older SSE route is /sse).
  *
- * Two hard facts shape this file:
+ * Where the port comes from — three sources, in this order:
  *
- *  1. The IDE's server classes live in a bundled plugin, not in the
- *     platform, and that plugin does not exist in the 2024.3.1 release this
- *     plugin compiles against (nor in 2023.3, our floor). So there is no
- *     API to ask the running IDE for its port - the endpoint has to be
- *     discovered from the IDE's own settings file or configured by hand.
- *  2. The port is not fixed: the IDE computes it from a base (64342) plus
- *     a per-product offset, so two IDEs can listen on different ports at
- *     the same time.
+ *  1. [SOURCE_CONFIG]: the IDE's own settings file
+ *     `<config>/options/mcpServer.xml`. When it carries an
+ *     `mcpServerPort` option, that is the port. (On 2026.2.3 it does not
+ *     carry one, but a future version may.)
+ *  2. [SOURCE_RUNNING]: the running IDE's discovery record,
+ *     `<APPDATA>/JetBrains/discovery/<pid>-ide-instance.json`, whose
+ *     `properties.mcpServerUrl` carries the full endpoint URL. This is
+ *     where the port actually lives on 2026.2.3 — the IDE writes it there
+ *     when the MCP server starts.
+ *  3. [SOURCE_MANUAL]: what the user types into the settings page.
+ *     Always wins over the others: a typed value is an explicit
+ *     instruction.
  *
- * So the settings page offers the endpoint as a detected best guess with
- * an editable port and path, and never pretends to know more than it does.
+ * When none of the three yields a port the feature stays disabled and
+ * the user is asked for the port. The port is never guessed.
  */
 object JetBrainsMcpServer {
 
     /** The name the IDE's server is registered under in pi's mcp.json. */
     const val SERVER_NAME = "jetbrains-mcp"
 
-    /** The base port the IDE derives its port from (product offset aside). */
-    const val DEFAULT_PORT = 64342
-
     /** The streamable-HTTP route the IDE serves (the SSE route is /sse). */
     const val DEFAULT_PATH = "/stream"
 
+    /** The port came from the IDE's own settings file. */
+    const val SOURCE_CONFIG = "config"
+
+    /** The port came from a running IDE's discovery record. */
+    const val SOURCE_RUNNING = "running"
+
+    /** The port was typed by the user. */
+    const val SOURCE_MANUAL = "manual"
+
     /**
-     * "The model calls it directly" - pi's direct exposure declares the
-     * server's tools to the model like built-in tools (pi docs/mcp.md).
-     * The IDE's tool set is large, so this is a deliberate trade-off and
-     * is spelled out in the settings UI.
+     * pi's `deferred` exposure: the tools are not written into every
+     * system prompt; the model loads them when it needs them.
+     */
+    const val DEFERRED_EXPOSURE = "deferred"
+
+    /**
+     * pi's `direct` exposure: every tool is declared to the model like a
+     * built-in tool. Fastest, but the declarations ride along in every
+     * conversation.
      */
     const val DIRECT_EXPOSURE = "direct"
+
+    /**
+     * The exposure the plugin writes when the user has not chosen one.
+     *
+     * `deferred` is the default: the IDE's tool set is large, and its
+     * declarations would otherwise be paid for in every conversation.
+     */
+    const val DEFAULT_EXPOSURE = DEFERRED_EXPOSURE
+
+    /**
+     * How much of the prompt the IDE's tool declarations cost, measured.
+     *
+     * Measured on IntelliJ IDEA 2026.2.3 against its own MCP server: 59
+     * tools, whose name + description + inputSchema together are 92,658
+     * characters. At roughly 4 characters per token that is about 23,000
+     * tokens of tool documentation — which is why `deferred` is the
+     * default and why `direct` carries a warning in the settings UI.
+     */
+    const val TOOL_COUNT = 59
+
+    /** The measured size of the tool declarations, in tokens (estimated). */
+    const val DIRECT_TOKEN_COST = 23000
 
     /** What the settings page shows and writes: where the IDE's server is. */
     data class Endpoint(
         val url: String,
         val port: Int,
         val path: String,
-        /** False when the port is the guessed default rather than detected. */
+        /** Where the port came from: config / running / manual. */
+        val source: String = SOURCE_RUNNING,
+        /** False when the port was typed rather than read from the IDE. */
         val detected: Boolean = true,
     ) {
         /** The endpoint as pi's mcp.json wants it. */
-        fun asServerEntry(exposure: String = DIRECT_EXPOSURE): JsonObject = buildJsonObject {
+        fun asServerEntry(exposure: String = DEFAULT_EXPOSURE): JsonObject = buildJsonObject {
             put("name", JsonPrimitive(SERVER_NAME))
             put("url", JsonPrimitive(url))
             put("exposure", JsonPrimitive(exposure))
@@ -65,23 +108,263 @@ object JetBrainsMcpServer {
     }
 
     /**
-     * The endpoint of the running IDE, or null when it cannot be told.
+     * What the plugin could learn about the IDE's MCP server.
      *
-     * The IDE persists its port in <config>/options/mcpServer.xml; that
-     * file is the only place the port is written down, so it is read from
-     * there. A missing file means the server was never enabled (or the
-     * config lives elsewhere) - the caller then falls back to the default
-     * port and says so.
+     * [enabled] is whether the IDE's own settings file says the server is
+     * switched on. [endpoint] is the endpoint when a port was found —
+     * from the settings file or from a running IDE's discovery record.
+     * [candidates] holds every endpoint found, so a machine with several
+     * IDEs running can offer the user a choice instead of silently
+     * picking one.
      */
-    fun detectEndpoint(configRoots: List<File> = ideConfigRoots()): Endpoint? {
+    data class IdeState(
+        /** True when the IDE's MCP server is switched on. */
+        val enabled: Boolean = false,
+        /** The endpoint, or null when no port could be found. */
+        val endpoint: Endpoint? = null,
+        /** Every endpoint that was found, in discovery order. */
+        val candidates: List<Endpoint> = emptyList(),
+    )
+
+    /**
+     * Reads what the plugin can learn about the IDE's MCP server.
+     *
+     * The settings file is consulted first, then the discovery records of
+     * the IDEs that are currently running. A discovery record only counts
+     * when it carries `properties.mcpServerUrl` — an IDE whose MCP server
+     * is off does not write that key, so PyCharm's record (no MCP server)
+     * never competes with IDEA's.
+     *
+     * [projectPath] narrows the choice to the IDE that has the project
+     * open, when that IDE is among the candidates.
+     */
+    fun readIdeState(
+        configRoots: List<File> = ideConfigRoots(),
+        discoveryDir: File = discoveryDir(),
+        projectPath: String? = null,
+    ): IdeState {
+        var enabled = false
+        val fromConfig = mutableListOf<Endpoint>()
         for (root in configRoots) {
             val file = File(root, "options/mcpServer.xml")
             if (!file.isFile) continue
-            val port = readPort(file.readText()) ?: continue
-            return Endpoint("http://127.0.0.1:$port$DEFAULT_PATH", port, DEFAULT_PATH)
+            val xml = file.readText()
+            if (isEnabled(xml)) enabled = true
+            val port = readPort(xml) ?: continue
+            fromConfig += Endpoint(
+                url = "http://127.0.0.1:$port$DEFAULT_PATH",
+                port = port,
+                path = DEFAULT_PATH,
+                source = SOURCE_CONFIG,
+            )
         }
-        return null
+
+        val fromRunning = runningEndpoints(discoveryDir, projectPath)
+        val candidates = fromConfig + fromRunning
+        if (candidates.isEmpty()) return IdeState(enabled = enabled)
+        // Prefer the endpoint of the IDE that has this project open; among
+        // equals, the settings file wins (it is the IDE's own declaration).
+        val preferred = candidates.firstOrNull { it.source == SOURCE_CONFIG }
+            ?: candidates.first()
+        return IdeState(
+            enabled = enabled || fromRunning.isNotEmpty(),
+            endpoint = preferred,
+            candidates = candidates,
+        )
     }
+
+    /**
+     * THIS IDE's own MCP endpoint, or null when it has none.
+     *
+     * The plugin runs inside the IDE process, so `ProcessHandle.current().pid()`
+     * IS this IDE's pid — and the discovery record is named after it
+     * (`<pid>-ide-instance.json`), carrying `properties.mcpServerUrl` =
+     * this IDE's own MCP endpoint (measured: IDEA pid 31808 -> 64342,
+     * WebStorm pid 19928 -> 64542). So the current IDE never has to guess
+     * which running IDE it is, and never sees another IDE's port.
+     *
+     * Falls back to this IDE's own `options/mcpServer.xml` (its config dir
+     * only) for the port, and reports whether its MCP server is switched on
+     * at all — an IDE with the server off writes no `mcpServerUrl`, so the
+     * answer is "not open yet", not "unknown port".
+     */
+    fun currentIdeEndpoint(
+        configDir: File = PathManager.getConfigDir().toFile(),
+        discoveryDir: File = discoveryDir(),
+        pid: Long = ProcessHandle.current().pid(),
+    ): IdeState {
+        val record = File(discoveryDir, "$pid-ide-instance.json")
+        var enabled = false
+        var fromConfig: Endpoint? = null
+        val configFile = File(configDir, "options/mcpServer.xml")
+        if (configFile.isFile) {
+            val xml = runCatching { configFile.readText() }.getOrDefault("")
+            if (isEnabled(xml)) enabled = true
+            readPort(xml)?.let { port ->
+                fromConfig = Endpoint(
+                    url = "http://127.0.0.1:$port$DEFAULT_PATH",
+                    port = port,
+                    path = DEFAULT_PATH,
+                    source = SOURCE_CONFIG,
+                )
+            }
+        }
+        val fromRunning = if (record.isFile) {
+            val url = runCatching { readMcpServerUrl(record.readText()) }.getOrNull()
+            url?.let { endpointFromUrl(it) }
+        } else {
+            null
+        }
+        val endpoint = fromRunning ?: fromConfig
+        return IdeState(
+            enabled = enabled || fromRunning != null,
+            endpoint = endpoint,
+            candidates = listOfNotNull(endpoint),
+        )
+    }
+
+    /**
+     * Writes (or removes) the session config the pi extension reads, so
+     * this IDE's pi sessions carry the IDE's MCP server — or don't, when the
+     * user turned it off.
+     *
+     * Called before every pi start: the config lives in the system temp dir,
+     * which the OS may clear between runs, so it is rebuilt from the
+     * detected endpoint rather than trusted to still be there (FR-011).
+     *
+     * @param enabled the user's switch state
+     * @param serverName the name to register under
+     * @param exposure deferred / direct
+     * @param pid the IDE process to look up (this one by default)
+     * @return the outcome plus the endpoint that was used (null when the
+     *   IDE's MCP server is off — the caller says so instead of guessing)
+     */
+    fun syncSessionConfig(
+        enabled: Boolean,
+        serverName: String,
+        exposure: String,
+        configDir: File = PathManager.getConfigDir().toFile(),
+        discoveryDir: File = discoveryDir(),
+        pid: Long = ProcessHandle.current().pid(),
+    ): Pair<Boolean, Endpoint?> {
+        val config = sessionConfigFile(ideCodeOrUnknown())
+        val marker = sessionMarkerFile(ideCodeOrUnknown())
+        if (!enabled) {
+            runCatching { if (config.isFile) config.delete() }
+            runCatching { if (marker.isFile) marker.delete() }
+            return false to null
+        }
+        val endpoint = currentIdeEndpoint(configDir, discoveryDir, pid).endpoint
+        if (endpoint == null) {
+            runCatching { if (config.isFile) config.delete() }
+            return false to null
+        }
+        val written = runCatching {
+            config.writeText(
+                buildJsonObject {
+                    put("serverName", serverName)
+                    put("url", endpoint.url)
+                    put("exposure", exposure)
+                    put("markerPath", marker.absolutePath)
+                }.toString(),
+            )
+            true
+        }.getOrDefault(false)
+        return written to endpoint
+    }
+
+    /** This IDE's product code, or "unknown" when it cannot be told. */
+    fun ideCodeOrUnknown(): String = ideProductCode() ?: "unknown"
+
+    /**
+     * The endpoints of the IDEs that are running with an MCP server.
+     *
+     * Each running IDE writes `<APPDATA>/JetBrains/discovery/<pid>-ide-
+     * instance.json`; the endpoint is in `properties.mcpServerUrl`. Only
+     * records that carry that key are returned — an IDE without the MCP
+     * server switched on writes no key, so it never shows up here.
+     *
+     * When [projectPath] is given, the IDE that has it open comes first:
+     * the user is editing that project's files, so that is the IDE whose
+     * tools they mean.
+     */
+    internal fun runningEndpoints(
+        discoveryDir: File,
+        projectPath: String? = null,
+    ): List<Endpoint> {
+        if (!discoveryDir.isDirectory) return emptyList()
+        val records = discoveryDir.listFiles()
+            ?.filter { it.name.endsWith("-ide-instance.json") }
+            ?.sortedByDescending { it.lastModified() }
+            ?: return emptyList()
+        // The IDE that has the project open comes first: the user is
+        // editing that project's files, so that is the IDE whose tools
+        // they mean. The rest follow, newest first.
+        val matching = mutableListOf<Endpoint>()
+        val others = mutableListOf<Endpoint>()
+        val wanted = projectPath?.replace('\\', '/')
+        for (file in records) {
+            val json = file.readText()
+            val url = readMcpServerUrl(json) ?: continue
+            val endpoint = endpointFromUrl(url) ?: continue
+            val ownsProject = wanted != null && json.contains(wanted)
+            if (ownsProject) matching += endpoint else others += endpoint
+        }
+        return matching + others
+    }
+
+    /**
+     * The `properties.mcpServerUrl` value out of a discovery record.
+     *
+     * The record is the IDE's own JSON, so this reads one key out of the
+     * `properties` object. A file we cannot parse yields null rather than
+     * an error — other IDEs write other shapes here.
+     */
+    internal fun readMcpServerUrl(json: String): String? {
+        return runCatching {
+            val root = Json.parseToJsonElement(json).jsonObject
+            root["properties"]?.jsonObject?.get("mcpServerUrl")?.jsonPrimitive?.content
+        }.getOrNull()
+    }
+
+    /**
+     * The endpoint out of an MCP server URL, or null when the URL is not one.
+     */
+    internal fun endpointFromUrl(url: String): Endpoint? {
+        val match = Regex("^https?://(?:127\\.0\\.0\\.1|localhost):(\\d+)(/.*)?$").find(url.trim())
+            ?: return null
+        val port = match.groupValues[1].toIntOrNull() ?: return null
+        val path = match.groupValues[2].ifEmpty { DEFAULT_PATH }
+        return Endpoint(
+            url = "http://127.0.0.1:$port$path",
+            port = port,
+            path = path,
+            source = SOURCE_RUNNING,
+        )
+    }
+
+    /**
+     * The endpoint of the running IDE, or null when the port is not known.
+     *
+     * There is deliberately NO fallback to a default port: the IDE derives
+     * its port from a base plus a per-product offset, so a guessed port
+     * would silently point at the wrong server (or at nothing). The caller
+     * disables the feature instead and lets the user type the port.
+     */
+    fun detectEndpoint(
+        configRoots: List<File> = ideConfigRoots(),
+        discoveryDir: File = discoveryDir(),
+        projectPath: String? = null,
+    ): Endpoint? = readIdeState(configRoots, discoveryDir, projectPath).endpoint
+
+    /**
+     * Whether the IDE's MCP server is switched on.
+     *
+     * The IDE writes `<option name="enableMcpServer" value="true" />`;
+     * anything other than an explicit "true" counts as off.
+     */
+    internal fun isEnabled(xml: String): Boolean =
+        Regex("name=\"enableMcpServer\"\\s+value=\"true\"").containsMatchIn(xml)
 
     /**
      * Reads mcpServerPort out of the IDE's settings XML.
@@ -129,20 +412,24 @@ object JetBrainsMcpServer {
     }
 
     /**
-     * The endpoint the settings page starts from: the detected one when the
-     * IDE told us, otherwise the default port with the flag off so the UI
-     * can say the value is a guess.
+     * Where the running IDEs publish their instance records.
      */
-    fun defaultEndpoint(): Endpoint {
-        val detected = detectEndpoint()
-        if (detected != null) return detected
-        return Endpoint(
-            url = "http://127.0.0.1:$DEFAULT_PORT$DEFAULT_PATH",
-            port = DEFAULT_PORT,
+    fun discoveryDir(): File {
+        val appData = System.getenv("APPDATA") ?: return File("", "discovery")
+        return File(File(appData, "JetBrains"), "discovery")
+    }
+
+    /**
+     * The endpoint for a port the user typed.
+     */
+    fun endpointForPort(port: Int): Endpoint =
+        Endpoint(
+            url = "http://127.0.0.1:$port$DEFAULT_PATH",
+            port = port,
             path = DEFAULT_PATH,
+            source = SOURCE_MANUAL,
             detected = false,
         )
-    }
 
     /**
      * True when pi already has an entry for the IDE's server. The settings
@@ -157,5 +444,225 @@ object JetBrainsMcpServer {
             val servers = root?.get("mcpServers") as? JsonObject
             servers?.containsKey(SERVER_NAME) == true
         }.getOrDefault(false)
+    }
+
+    /**
+     * What pi has for the IDE's server right now, or null when nothing is
+     * registered yet.
+     *
+     * The settings page compares this against the form's current values:
+     * matching means "already registered" (button greyed out), anything
+     * different — changed port, changed exposure, new name — means "the
+     * parameters changed: press the button to re-register", which
+     * overwrites the old entry in place.
+     */
+    fun registeredEntry(agentDir: File = PiCliRunner.agentDir()): RegisteredEntry? {
+        val file = PiMcpConfig.fileFor(PiMcpConfig.SCOPE_GLOBAL, null, agentDir) ?: return null
+        if (!file.isFile) return null
+        return runCatching {
+            val root = Json.parseToJsonElement(file.readText()).jsonObject
+            val entry = root["mcpServers"]?.jsonObject?.get(SERVER_NAME) ?: return null
+            val obj = entry.jsonObject
+            val url = obj["url"]?.jsonPrimitive?.content ?: return null
+            val exposure = obj["exposure"]?.jsonPrimitive?.content ?: DEFAULT_EXPOSURE
+            RegisteredEntry(name = SERVER_NAME, url = url, exposure = exposure)
+        }.getOrNull()
+    }
+
+    /** One registered server as pi's mcp.json holds it. */
+    data class RegisteredEntry(
+        /** The name the entry lives under in mcp.json. */
+        val name: String,
+        /** The endpoint URL registered with pi. */
+        val url: String,
+        /** The exposure registered with pi (defaulted when absent). */
+        val exposure: String,
+    )
+
+    // -- session-level registration (spec 20261211-104919) --------------------
+
+    /**
+     * This IDE's product code (IU / WS / PY …), or null when it cannot be
+     * told. Used for the per-IDE server name and the session config files.
+     */
+    fun ideProductCode(): String? = runCatching {
+        com.intellij.openapi.application.ApplicationInfo.getInstance().build.productCode
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    /**
+     * The server name this IDE registers under: `jetbrains-mcp-<ideCode>`
+     * (IU / WS / PY …). Distinct per IDE so two IDEs running the same project
+     * never overwrite each other's registration (FR-003).
+     */
+    fun serverName(ideCode: String): String =
+        "$SERVER_NAME-${ideCode.lowercase()}".trimEnd('-')
+
+    /**
+     * The per-session config the extension reads: a small JSON in the system
+     * temp dir (url / exposure / serverName / markerPath — no credentials).
+     * The IDE writes it when the user registers; pi reads it on every start.
+     */
+    fun sessionConfigFile(ideCode: String): File =
+        File(File(System.getProperty("java.io.tmpdir")), "pi-jetbrains-mcp-$ideCode.json")
+
+    /** Where the extension reports what happened (registered / unsupported / error). */
+    fun sessionMarkerFile(ideCode: String): File =
+        File(File(System.getProperty("java.io.tmpdir")), "pi-jetbrains-mcp-$ideCode.marker.json")
+
+    /**
+     * The scope the manage panel shows for a server the plugin provides at
+     * runtime: it lives in no mcp.json, so it is neither user nor project.
+     */
+    const val SCOPE_SESSION = "session"
+
+    /**
+     * The session config the extension reads, as data.
+     *
+     * The file itself is the plugin's own bookkeeping (url / exposure /
+     * serverName / markerPath); this is the part the manage panel needs.
+     */
+    data class SessionConfig(
+        val serverName: String,
+        val url: String,
+        val exposure: String,
+    )
+
+    /**
+     * Reads the session config, or null when the file is gone.
+     *
+     * The file lives in the system temp dir, which the OS may clear at any
+     * time; a missing file is a normal state, not an error.
+     */
+    internal fun readSessionConfig(file: File): SessionConfig? {
+        if (!file.isFile) return null
+        return runCatching {
+            val root = Json.parseToJsonElement(file.readText()).jsonObject
+            SessionConfig(
+                serverName = root["serverName"]?.jsonPrimitive?.content ?: "",
+                url = root["url"]?.jsonPrimitive?.content ?: "",
+                exposure = root["exposure"]?.jsonPrimitive?.content ?: "",
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Reads the marker the extension wrote, or null when it wrote none.
+     */
+    internal fun readSessionRegistration(markerFile: File, fallbackName: String): SessionRegistration? {
+        if (!markerFile.isFile) return null
+        return runCatching {
+            val root = Json.parseToJsonElement(markerFile.readText()).jsonObject
+            SessionRegistration(
+                ok = root["ok"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false,
+                serverName = root["serverName"]?.jsonPrimitive?.content ?: fallbackName,
+                url = root["url"]?.jsonPrimitive?.content ?: "",
+                exposure = root["exposure"]?.jsonPrimitive?.content ?: "",
+                message = root["message"]?.jsonPrimitive?.content ?: "",
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * The plugin's own MCP server as the manage panel shows it.
+     *
+     * This server is registered at runtime by the pi extension, so pi's own
+     * list never reports it — the panel would otherwise leave the user in the
+     * dark about what this session carries (FR-015).
+     *
+     * It is a READ-ONLY row (FR-016): its lifecycle belongs to the IDE (the
+     * switch in Settings), not to pi's mcp.json. So it carries no removal,
+     * disable or sign-in action — only the two read-only probes.
+     *
+     * Null when the user has not enabled it (FR-021): an empty row would
+     * claim the session carries something it does not.
+     */
+    fun sessionEntry(
+        enabled: Boolean,
+        ideCode: String = ideCodeOrUnknown(),
+        configFile: File = sessionConfigFile(ideCode),
+        markerFile: File = sessionMarkerFile(ideCode),
+        endpointUrl: String? = null,
+        exposureOverride: String? = null,
+    ): JsonObject? {
+        if (!enabled) return null
+        val config = readSessionConfig(configFile)
+        val marker = readSessionRegistration(markerFile, serverName(ideCode))
+        val name = config?.serverName?.takeIf { it.isNotBlank() }
+            ?: marker?.serverName?.takeIf { it.isNotBlank() }
+            ?: serverName(ideCode)
+        // The endpoint comes from the session config, else from what the
+        // extension registered, else from this IDE's live endpoint: the
+        // config file lives in the temp dir, which the OS may clear at any
+        // time — and a row without an endpoint cannot do its read-only
+        // probes at all (FR-017).
+        val url = config?.url?.takeIf { it.isNotBlank() }
+            ?: marker?.url?.takeIf { it.isNotBlank() }
+            ?: endpointUrl?.takeIf { it.isNotBlank() }
+            ?: runCatching { currentIdeEndpoint().endpoint?.url }.getOrNull()
+            ?: ""
+        val exposure = config?.exposure?.takeIf { it.isNotBlank() }
+            ?: marker?.exposure?.takeIf { it.isNotBlank() }
+            ?: exposureOverride?.takeIf { it.isNotBlank() }
+            ?: DEFAULT_EXPOSURE
+        // No marker means no pi session has reported yet: the server is
+        // enabled but not yet carried by a session — say so instead of
+        // claiming a connection that was never made.
+        val state = when {
+            marker == null -> "pending"
+            marker.ok -> "connected"
+            else -> "error"
+        }
+        return buildJsonObject {
+            put("name", name)
+            put("scope", SCOPE_SESSION)
+            put("enabled", true)
+            put("state", state)
+            put("transport", "http")
+            put("url", url)
+            put("exposure", exposure)
+            put("readonly", true)
+            put("source", "JetBrains IDE (this session)")
+            val message = marker?.message?.takeIf { it.isNotBlank() }
+            if (message != null) put("error", message)
+        }
+    }
+
+    /**
+     * What the extension reported for the last start of this IDE's pi, or null
+     * when nothing has been reported yet (fresh start, or no registration
+     * requested). The settings page uses it to show the session-level state
+     * instead of the global mcp.json (FR-005).
+     */
+    fun sessionRegistration(ideCode: String): SessionRegistration? {
+        val file = sessionMarkerFile(ideCode)
+        if (!file.isFile) return null
+        return runCatching {
+            val root = Json.parseToJsonElement(file.readText()).jsonObject
+            SessionRegistration(
+                ok = root["ok"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false,
+                serverName = root["serverName"]?.jsonPrimitive?.content ?: serverName(ideCode),
+                url = root["url"]?.jsonPrimitive?.content ?: "",
+                exposure = root["exposure"]?.jsonPrimitive?.content ?: "",
+                message = root["message"]?.jsonPrimitive?.content ?: "",
+            )
+        }.getOrNull()
+    }
+
+    /** One extension-reported registration outcome. */
+    data class SessionRegistration(
+        /** True when the MCP server was registered in the pi process. */
+        val ok: Boolean,
+        /** The server name the extension used. */
+        val serverName: String,
+        /** The endpoint URL the extension registered. */
+        val url: String = "",
+        /** The exposure the extension registered. */
+        val exposure: String = "",
+        /** Why it failed (unsupported pi / error), empty when registered. */
+        val message: String,
+    ) {
+        /** Whether this registration matches the form's current values. */
+        fun matches(url: String, exposure: String): Boolean =
+            ok && url.isNotEmpty() && this.url == url && this.exposure == exposure
     }
 }

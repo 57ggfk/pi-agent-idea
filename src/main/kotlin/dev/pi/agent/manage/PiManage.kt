@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
+import dev.pi.agent.settings.PiAgentSettings
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -35,22 +36,69 @@ object PiManage {
     fun mcpList(projectPath: String? = null): JsonObject {
         val result = PiCliRunner.run(
             listOf("mcp", "list", "--json"),
+            // pi really connects every enabled server to list its tools, so an
+            // unreachable one (a hung npx) pushes the whole command past the
+            // 60s CLI default. The list is only as slow as its slowest server;
+            // give it room rather than returning a killed half-result.
+            timeoutSeconds = 120,
             workingDir = projectPath?.takeIf { it.isNotBlank() }?.let { File(it) },
         )
         val parsed = PiCliRunner.parseJsonOrNull(result)
         if (parsed is JsonObject && parsed.containsKey("servers")) {
             return buildJsonObject {
                 put("ok", result.success)
-                put("raw", parsed)
+                put("raw", withSessionServer(parsed))
                 put("error", result.stderr.takeIf { it.isNotBlank() && !result.success } ?: "")
             }
         }
         // Non-JSON output (older pi): surface raw text.
         return buildJsonObject {
             put("ok", result.success)
-            put("raw", buildJsonObject { put("servers", JsonArray(emptyList())); put("errors", JsonArray(emptyList())) })
+            put("raw", withSessionServer(
+                buildJsonObject { put("servers", JsonArray(emptyList())); put("errors", JsonArray(emptyList())) },
+            ))
             put("text", (result.stdout + "\n" + result.stderr).trim())
             put("error", if (result.success) "" else result.stderr)
+        }
+    }
+
+    /**
+     * Adds this IDE's own session-level MCP server to pi's list.
+     *
+     * The server is registered at runtime by the pi extension, so it lives in
+     * no mcp.json and pi's own list never reports it — the panel would
+     * otherwise leave the user in the dark about what the session carries
+     * (FR-015). The row is read-only: its lifecycle belongs to the IDE's
+     * switch, not to pi's config files (FR-016).
+     *
+     * Nothing is written anywhere: the entry is a projection of the session
+     * state, and the isolation invariant (no global / project mcp.json
+     * entries) stays intact (FR-019).
+     */
+    internal fun withSessionServer(raw: JsonObject): JsonObject {
+        val settings = runCatching { PiAgentSettings.getInstance() }.getOrNull()
+        val enabled = runCatching { settings?.jetbrainsMcpEnabled() }.getOrNull() ?: false
+        val entry = JetBrainsMcpServer.sessionEntry(
+            enabled = enabled,
+            // The temp session config may have been cleared by the OS; the
+            // endpoint and the exposure the user picked are still known, so
+            // the row keeps working (its read-only probes need the URL).
+            endpointUrl = runCatching { JetBrainsMcpServer.currentIdeEndpoint().endpoint?.url }.getOrNull(),
+            exposureOverride = runCatching { settings?.jetbrainsMcpExposure() }.getOrNull(),
+        ) ?: return raw
+        val servers = raw["servers"] as? JsonArray ?: return raw
+        // pi already lists a server of this name only if a stale config file
+        // says so; the session entry is the truth for this IDE, so it wins
+        // over the file-based one instead of showing the user two rows.
+        val kept = servers.filterNot { server ->
+            (server as? JsonObject)?.get("name")?.jsonPrimitive?.content == entry["name"]?.jsonPrimitive?.content
+        }
+        return buildJsonObject {
+            raw.forEach { (key, value) -> if (key != "servers") put(key, value) }
+            put("servers", buildJsonArray {
+                kept.forEach { add(it) }
+                add(entry)
+            })
         }
     }
 
@@ -66,21 +114,33 @@ object PiManage {
         runner: (List<String>, File?) -> CliResult = { a, d -> PiCliRunner.run(a, workingDir = d) },
     ): JsonObject {
         val name = params.string("name") ?: return error("missing name")
+        // pi's grammar is `pi mcp add <server> [options] -- <command> [args…]`:
+        // everything after the `--` separator is the server's own argv, so
+        // every option has to be emitted BEFORE it. Options appended after the
+        // command landed inside the entry's args array (measured on the real
+        // machine: --exposure deferred was written into args, and the server
+        // got pi's CLI default exposure instead of the one the form chose).
         val args = mutableListOf("mcp", "add", name)
-        params.string("url")?.let {
-            args += listOf("--url", it)
-        } ?: run {
-            val command = params.string("command") ?: return error("missing command")
-            args += listOf("--", command)
-            params.array("args")?.forEach { args += it }
-            params.objectEntries("env").forEach { (k, v) -> args += listOf("--env", "$k=$v") }
-        }
+        val url = params.string("url")
+        val command = params.string("command")
+        if (url == null && command == null) return error("missing command or url")
+
+        // Options first (both transports share these).
+        params.objectEntries("env").forEach { (k, v) -> args += listOf("--env", "$k=$v") }
         params.string("cwd")?.takeIf { it.isNotBlank() }?.let { args += listOf("--cwd", it) }
         params.objectEntries("headers").forEach { (k, v) -> args += listOf("--header", "$k=$v") }
         params.string("exposure")?.takeIf { it.isNotBlank() }?.let { args += listOf("--exposure", it) }
         params.string("description")?.takeIf { it.isNotBlank() }?.let { args += listOf("--description", it) }
         val local = params.boolean("local") == true
         if (local) args += "--local"
+
+        // Then the transport itself: a URL, or the command with its own argv.
+        if (url != null) {
+            args += listOf("--url", url)
+        } else {
+            args += listOf("--", command!!)
+            params.array("args")?.forEach { args += it }
+        }
         // `--local` writes `<cwd>/.pi/mcp.json`, so the cwd has to be the project.
         val dir = if (local) params.string("projectPath")?.let { File(it) } else null
         return cliToElement(runner(args, dir))

@@ -1,0 +1,2 @@
+修复：JetBrains IDE MCP「注册到 pi」按钮不再一次性置灰——只有当当前参数（端口/暴露方式）与已注册值一致时才置灰，改参数后按钮恢复，可重新注册并覆盖旧注册；区块去掉折叠，改标题+分割线。
+fix: the JetBrains IDE MCP "Register with pi" button no longer greys out forever — it stays greyed only while the form still matches what is registered; change the port or exposure and the button comes back to re-register (overwriting the old entry); the block uses a title + separator instead of a collapse toggle.

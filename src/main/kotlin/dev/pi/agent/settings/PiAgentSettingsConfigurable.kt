@@ -8,9 +8,11 @@ import com.intellij.ui.components.JBCheckBox
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.Insets
+import java.awt.Font
 import javax.swing.JComponent
 import javax.swing.JLabel
 import javax.swing.JPanel
+import javax.swing.JSeparator
 
 /**
  * Settings → Tools → Pi Agent: explicit pi executable path, explicit Node
@@ -75,27 +77,19 @@ class PiAgentSettingsConfigurable : Configurable {
         // tab's MCP panel can resolve a real trusted project).
         val agentDir = dev.pi.agent.manage.PiCliRunner.agentDir()
         c.gridy = 4
-        panel.add(JLabel(dev.pi.agent.PiAgentBundle.message("settings.jetbrainsMcpTitle")), c)
+        // The JetBrains IDE MCP server block is a full section, not a
+        // collapsible detail: the user changes its port/exposure often
+        // (the IDE picks its own port per product), and a hidden form
+        // would hide exactly what needs editing. Title + separator, like
+        // the IDE's own settings sections.
+        val title = JLabel(dev.pi.agent.PiAgentBundle.message("settings.jetbrainsMcpTitle"))
+        title.font = title.font.deriveFont(Font.BOLD)
+        panel.add(title, c)
         c.gridy = 5
-        c.gridwidth = 2
-        panel.add(
-            MutableCollapsiblePanel(
-                PiAgentSettingsJetBrainsMcp.build(agentDir),
-                dev.pi.agent.PiAgentBundle.message("settings.jetbrainsMcp"),
-            ),
-            c,
-        )
+        panel.add(JSeparator(), c)
         c.gridy = 6
-        panel.add(JLabel(dev.pi.agent.PiAgentBundle.message("settings.mcpTitle")), c)
-        c.gridy = 7
         c.gridwidth = 2
-        panel.add(
-            MutableCollapsiblePanel(
-                PiAgentSettingsMcpSection.build(null, agentDir),
-                dev.pi.agent.PiAgentBundle.message("settings.mcp"),
-            ),
-            c,
-        )
+        panel.add(PiAgentSettingsJetBrainsMcp.build(), c)
         return panel
     }
 

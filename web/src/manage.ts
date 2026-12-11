@@ -51,7 +51,7 @@ export interface McpServerInfo {
    */
   enabled?: boolean;
   state?: string;
-  /** `global` (the user file) or `project` (`.pi/mcp.json`). */
+  /** `global` (the user file), `project` (`.pi/mcp.json`) or `session`. */
   scope?: string;
   /** File that defines the server. */
   source?: string;
@@ -60,7 +60,43 @@ export interface McpServerInfo {
   transport?: string;
   tools?: unknown[];
   error?: string;
+  /**
+   * The plugin's own session-level server (spec 20261211-145322): it is
+   * registered at runtime and lives in no mcp.json, so the row is read-only —
+   * no removal, no disable, no sign-in. Only the read-only probes apply.
+   */
+  readonly?: boolean;
+  /** The endpoint of a session-level server; the direct-probe target. */
+  url?: string;
+  /** The exposure a session-level server was registered with. */
+  exposure?: string;
   [key: string]: unknown;
+}
+
+export interface McpProbeResult extends CliOutcome {
+  ok: boolean;
+  state?: string;
+  /** Failure class from the helper: timeout | auth | format | spawn | protocol | unknown. */
+  errorKind?: "timeout" | "auth" | "format" | "spawn" | "protocol" | "unknown";
+  toolCount?: number;
+  durationMs?: number;
+  target?: string;
+  error?: string;
+}
+
+export interface McpToolInfo {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown> | null;
+}
+
+export interface McpToolsResult extends CliOutcome {
+  ok: boolean;
+  state?: string;
+  errorKind?: "timeout" | "auth" | "format" | "spawn" | "protocol" | "unknown";
+  durationMs?: number;
+  exposure?: string;
+  tools?: McpToolInfo[];
 }
 
 export interface McpListResult extends CliOutcome {
@@ -447,6 +483,16 @@ export function manageApi(bridge: Bridge) {
     /** 028: the explicit Node interpreter; empty clears back to discovery. */
     envSetNodePath: (p: { path: string }) => call<EnvInstallResult>("manage.envSetNodePath", p),
     mcpList: () => call<McpListResult>("manage.mcpList"),
+    /** spec 20261209-110300 US4: one-shot connection test; never writes mcp.json. */
+    mcpProbe: (p: { name?: string; command?: string; args?: string[]; url?: string; env?: Record<string, string>; headers?: Record<string, string>; cwd?: string; timeoutMs?: number }) =>
+      call<McpProbeResult>("manage.mcpProbe", p),
+    /**
+     * spec 20261209-110300 US5: the saved entry's tool catalog (schema
+     * included). A session-level server (spec 20261211-145322) is not in any
+     * config file, so it is addressed by its endpoint instead.
+     */
+    mcpTools: (p: { name: string; scope?: string; url?: string; exposure?: string }) =>
+      call<McpToolsResult>("manage.mcpTools", p),
     mcpAdd: (p: { name: string; command?: string; args?: string[]; url?: string; env?: Record<string, string>; headers?: Record<string, string>; cwd?: string; description?: string; exposure?: string; local?: boolean }) =>
       call<CliOutcome>("manage.mcpAdd", p),
     mcpRemove: (p: { name: string; local?: boolean }) => call<CliOutcome>("manage.mcpRemove", p),

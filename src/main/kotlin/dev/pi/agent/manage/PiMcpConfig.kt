@@ -122,10 +122,26 @@ object PiMcpConfig {
         return raw.toBooleanStrictOrNull() ?: true
     }
 
-    // -- write ---------------------------------------------------------------
-
     /**
-     * Enables or disables [name] in the file that defines it.
+     * The raw entry one server defines, as a JSON object (command/url/…).
+     * Read-only; used by the connection test to probe a saved entry without
+     * touching the file. Null when the entry does not exist in that scope.
+     */
+    fun entryConfig(
+        name: String,
+        scope: String,
+        projectPath: String?,
+        agentDir: File = PiCliRunner.agentDir(),
+    ): JsonObject? {
+        if (scope != SCOPE_GLOBAL && scope != SCOPE_PROJECT) return null
+        val file = fileFor(scope, projectPath, agentDir) ?: return null
+        val servers = runCatching { readServers(file) }.getOrNull() ?: return null
+        return servers[name] as? JsonObject
+    }
+
+    // -- write ---------------------------------------------------------------
+    
+    /**
      *
      * `enabled = true` removes the field rather than writing `true`: pi treats a
      * missing field as enabled, so removing keeps the file free of noise and
@@ -233,8 +249,9 @@ object PiMcpConfig {
      * [params] carries the form's fields, all optional except [name] and one
      * transport:
      *  - name, command XOR url, args (string array), env / headers (string
-     *    maps), cwd, exposure (default "direct" — the plugin's口径 is that a
-     *    newly added server is directly callable by the model), description,
+     *    maps), cwd, exposure (default "deferred" — the plugin's口径 is that
+     *    a newly added server's tools stay out of every system prompt until
+     *    the model asks for them), description,
      *    enabled (default true → field omitted, exactly like `pi mcp add`).
      *
      * Writing directly (instead of spawning `pi mcp add`) keeps the settings
@@ -396,8 +413,47 @@ object PiMcpConfig {
         return Outcome(true)
     }
 
-    /** The exposure new servers get unless the form says otherwise. */
-    const val DEFAULT_EXPOSURE = "direct"
+    /**
+     * The exposure new servers get unless the form says otherwise.
+     *
+     * `deferred`: the server's tools are not written into every system
+     * prompt; the model loads them when it needs them. That is the cheaper
+     * default, and the settings page says what turning it to `direct` costs.
+     */
+    const val DEFAULT_EXPOSURE = "deferred"
+
+    /**
+     * One-time migration (spec 20261211-104919): remove every legacy global
+     * `jetbrains-mcp*` entry from ~/.pi/agent/mcp.json. pi gives mcp.json
+     * precedence over extension-registered servers, so leaving an old entry
+     * would shadow the session-level registration. Uses the same backup +
+     * validate + atomic-move path as [remove]; no-op when no such entry exists.
+     */
+    fun removeLegacyJetbrainsEntries(
+        agentDir: File = PiCliRunner.agentDir(),
+    ): Outcome {
+        val file = fileFor(SCOPE_GLOBAL, null, agentDir) ?: return Outcome(false, "agent dir is unknown")
+        if (!file.isFile) return Outcome(true)
+        val root = try {
+            parseObject(file.readText())
+        } catch (e: Exception) {
+            return Outcome(false, refuseMessage(file, e))
+        }
+        val servers = root[SERVERS_KEY] as? JsonObject ?: return Outcome(true)
+        val legacy = servers.keys.filter {
+            it == JetBrainsMcpServer.SERVER_NAME || it.startsWith(JetBrainsMcpServer.SERVER_NAME + "-")
+        }
+        if (legacy.isEmpty()) return Outcome(true)
+        val updatedServers = buildJsonObject {
+            servers.forEach { (name, entry) -> if (name !in legacy) put(name, entry) }
+        }
+        val updatedRoot = buildJsonObject {
+            root.forEach { (k, v) -> if (k != SERVERS_KEY) put(k, v) else put(SERVERS_KEY, updatedServers) }
+        }
+        val failure = commit(file, updatedRoot)
+        if (failure != null) return Outcome(false, failure)
+        return Outcome(true)
+    }
 
     /**
      * env/headers arrive from forms as JSON string maps; anything that is not

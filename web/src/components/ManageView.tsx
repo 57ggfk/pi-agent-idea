@@ -16,10 +16,14 @@ import DiagnosticsPanel from "./manage/DiagnosticsPanel";
 
 export type ManageTab = "mcp" | "packages" | "skills" | "prompts" | "agents" | "auth" | "settings" | "diagnostics";
 
+// 20261210 real-machine feedback: MCP is a configuration surface like the
+// others, not the first thing a user lands on. The order moved to
+// packages | skills | mcp | prompts | agents | auth | settings | diagnostics,
+// and the default tab follows the new first entry (packages).
 const TABS: Array<{ id: ManageTab; labelKey: "manage.tab.mcp" | "manage.tab.packages" | "manage.tab.skills" | "manage.tab.prompts" | "manage.tab.agents" | "manage.tab.auth" | "manage.tab.settings" | "manage.tab.diagnostics" }> = [
-  { id: "mcp", labelKey: "manage.tab.mcp" },
   { id: "packages", labelKey: "manage.tab.packages" },
   { id: "skills", labelKey: "manage.tab.skills" },
+  { id: "mcp", labelKey: "manage.tab.mcp" },
   { id: "prompts", labelKey: "manage.tab.prompts" },
   { id: "agents", labelKey: "manage.tab.agents" },
   { id: "auth", labelKey: "manage.tab.auth" },

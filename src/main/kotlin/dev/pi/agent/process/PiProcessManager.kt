@@ -256,6 +256,7 @@ class PiProcessManager(private val project: Project) : Disposable {
                     PiApprovalSupport.ensureExtensionInstalled()?.absolutePath,
                     PiModelReload.ensureExtensionInstalled()?.absolutePath,
                     PiIdeEnvExtension.ensureExtensionInstalled()?.absolutePath,
+                    PiJetbrainsMcpExtension.ensureExtensionInstalled()?.absolutePath,
                 ),
                 approveProjectFiles = consumeApproveOnNextStart(slot),
             )
@@ -280,6 +281,31 @@ class PiProcessManager(private val project: Project) : Disposable {
                 System.getenv(),
                 dev.pi.agent.manage.PiIdeEnv.snapshotFile().absolutePath,
             )
+            // 20261211-104919: session-level MCP registration. The extension
+            // reads PI_JETBRAINS_MCP_CONFIG (a small temp-dir JSON) and calls
+            // pi.registerMcpServer() — registered in this pi process only,
+            // never written to mcp.json. The config is REBUILT here on every
+            // start: it lives in the system temp dir, which the OS may clear,
+            // and the port comes from the running IDE's own discovery record.
+            dev.pi.agent.manage.JetBrainsMcpServer.ideProductCode()?.let { code ->
+                val settings = dev.pi.agent.settings.PiAgentSettings.getInstance()
+                val enabled = settings.jetbrainsMcpEnabled()
+                val name = settings.jetbrainsMcpName()
+                    ?: dev.pi.agent.manage.JetBrainsMcpServer.serverName(code)
+                val exposure = settings.jetbrainsMcpExposure()
+                    ?: dev.pi.agent.manage.JetBrainsMcpServer.DEFAULT_EXPOSURE
+                val (ok, _) = dev.pi.agent.manage.JetBrainsMcpServer.syncSessionConfig(
+                    enabled = enabled,
+                    serverName = name,
+                    exposure = exposure,
+                )
+                if (ok) {
+                    val config = dev.pi.agent.manage.JetBrainsMcpServer.sessionConfigFile(code)
+                    if (config.isFile) {
+                        pb.environment()["PI_JETBRAINS_MCP_CONFIG"] = config.absolutePath
+                    }
+                }
+            }
 
             val process: Process = try {
                 pb.start()

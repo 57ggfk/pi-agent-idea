@@ -7,8 +7,12 @@
  * fields dropped) are exactly the kind that regress silently.
  */
 
+import { PROTOCOL_HTTP, PROTOCOL_STDIO, type McpProtocol } from "./mcpProtocol";
+
 export interface McpAddForm {
   name: string;
+  /** The transport chosen first; "" until the user picks one (US2). */
+  protocol: McpProtocol;
   command: string;
   args: string;
   url: string;
@@ -39,8 +43,11 @@ export type McpAddPayload = {
  */
 export type McpAddErrorKey =
   | "manage.mcp.nameRequired"
-  | "manage.mcp.commandAndUrl"
-  | "manage.mcp.commandOrUrl"
+  | "manage.mcp.nameInvalid"
+  | "manage.mcp.protocolRequired"
+  | "manage.mcp.commandRequired"
+  | "manage.mcp.urlRequired"
+  | "manage.mcp.urlFormat"
   | "manage.mcp.badExposure";
 
 /**
@@ -82,40 +89,70 @@ export function keyValueLines(
 }
 
 /**
- * Builds the bridge payload from the form's grammar. Returns null when the
- * form is invalid (caller then shows the message); a payload with only the
- * name is never produced — command XOR url is required.
+ * Builds the bridge payload from the form's grammar, protocol-aware (US2).
+ *
+ * The protocol is chosen first and decides which fields the payload carries:
+ * stdio writes command/args/env/cwd, Streamable HTTP writes url/headers —
+ * never both, so the pi validator's command-XOR-url rule cannot be tripped
+ * by a stale value in the field the form just hid. Values typed under the
+ * other protocol stay in the form (switching back does not lose them) but are
+ * not written: pi decides the transport by which key the entry carries.
+ *
+ * args is NOT required: a stdio server with no arguments (uvx some-tool,
+ * node server.cjs) is valid pi config, and refusing it would make such
+ * servers unaddable from the UI while the CLI adds them fine.
  */
 export function buildMcpAddPayload(
   form: McpAddForm,
 ): { payload: McpAddPayload | null; error: McpAddError | null } {
   const name = form.name.trim();
   if (name.length === 0) return { payload: null, error: { key: "manage.mcp.nameRequired" } };
-  const hasCommand = form.command.trim().length > 0;
-  const hasUrl = form.url.trim().length > 0;
-  if (hasCommand && hasUrl) return { payload: null, error: { key: "manage.mcp.commandAndUrl" } };
-  if (!hasCommand && !hasUrl) return { payload: null, error: { key: "manage.mcp.commandOrUrl" } };
+  // pi's SERVER_NAME regex: [A-Za-z0-9_-]+. A server name is also an
+  // mcp.json key, so whitespace/dots/unicode must be refused here instead of
+  // dying with pi's CLI error at save time (T013).
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+    return { payload: null, error: { key: "manage.mcp.nameInvalid" } };
+  }
 
+  const protocol = form.protocol;
+  if (protocol !== PROTOCOL_STDIO && protocol !== PROTOCOL_HTTP) {
+    return { payload: null, error: { key: "manage.mcp.protocolRequired" } };
+  }
+
+  const command = form.command.trim();
+  const url = form.url.trim();
+  if (protocol === PROTOCOL_STDIO && command.length === 0) {
+    return { payload: null, error: { key: "manage.mcp.commandRequired" } };
+  }
+  if (protocol === PROTOCOL_HTTP) {
+    if (url.length === 0) return { payload: null, error: { key: "manage.mcp.urlRequired" } };
+    if (!/^https?:\/\//i.test(url)) return { payload: null, error: { key: "manage.mcp.urlFormat" } };
+  }
+
+  // Only the chosen protocol's line fields are parsed and carried: a broken
+  // env line must not block an HTTP save, and vice versa.
   const env = keyValueLines(form.env);
-  if (env.error) return { payload: null, error: { text: env.error } };
+  if (protocol === PROTOCOL_STDIO && env.error) return { payload: null, error: { text: env.error } };
   const headers = keyValueLines(form.headers, true);
-  if (headers.error) return { payload: null, error: { text: headers.error } };
+  if (protocol === PROTOCOL_HTTP && headers.error) return { payload: null, error: { text: headers.error } };
 
-  const exposure = (form.exposure || "direct").trim();
+  // The default is deferred, matching the IDE-side default: a new server's
+  // tool declarations must not ride along in every system prompt.
+  const exposure = (form.exposure || "deferred").trim();
   if (!EXPOSURES.has(exposure)) return { payload: null, error: { key: "manage.mcp.badExposure" } };
 
   const payload: McpAddPayload = { name };
-  if (hasCommand) {
-    payload["command"] = form.command.trim();
+  if (protocol === PROTOCOL_STDIO) {
+    payload["command"] = command;
     const args = form.args.trim();
     if (args.length > 0) payload["args"] = args.split(/\s+/);
+    if (Object.keys(env.values).length > 0) payload["env"] = env.values;
+    if (form.cwd.trim().length > 0) payload["cwd"] = form.cwd.trim();
   } else {
-    payload["url"] = form.url.trim();
+    payload["url"] = url;
+    if (Object.keys(headers.values).length > 0) payload["headers"] = headers.values;
   }
-  if (form.cwd.trim().length > 0) payload["cwd"] = form.cwd.trim();
   if (form.description.trim().length > 0) payload["description"] = form.description.trim();
-  if (Object.keys(env.values).length > 0) payload["env"] = env.values;
-  if (Object.keys(headers.values).length > 0) payload["headers"] = headers.values;
   payload["exposure"] = exposure;
   return { payload, error: null };
 }
