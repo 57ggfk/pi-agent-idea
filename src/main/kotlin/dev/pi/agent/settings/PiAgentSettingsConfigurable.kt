@@ -89,7 +89,7 @@ class PiAgentSettingsConfigurable : Configurable {
         panel.add(JSeparator(), c)
         c.gridy = 6
         c.gridwidth = 2
-        panel.add(PiAgentSettingsJetBrainsMcp.build(agentDir), c)
+        panel.add(PiAgentSettingsJetBrainsMcp.build(), c)
         return panel
     }
 

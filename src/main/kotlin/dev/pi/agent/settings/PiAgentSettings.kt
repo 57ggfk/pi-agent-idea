@@ -51,6 +51,45 @@ class PiAgentSettings private constructor() {
 
     fun autoOpen(): Boolean = properties.getBoolean(AUTO_OPEN_KEY, false)
 
+    /**
+     * Whether the IDE's own MCP server is offered to this IDE's pi sessions.
+     *
+     * Replaces the old "register" button (2026-12-11): registration is now a
+     * session-scoped pi extension, so the honest control is a switch — on
+     * means this IDE's pi sessions carry the MCP, off means they do not.
+     * Default OFF: the IDE's MCP server is off by default, so enabling it
+     * without the user asking would connect pi to a server that is not there.
+     */
+    fun jetbrainsMcpEnabled(): Boolean = properties.getBoolean(JETBRAINS_MCP_KEY, false)
+
+    fun setJetbrainsMcpEnabled(value: Boolean) {
+        properties.setValue(JETBRAINS_MCP_KEY, value, false)
+    }
+
+    /** The server name registered for this IDE (default: `jetbrains-mcp-<code>`). */
+    fun jetbrainsMcpName(): String? =
+        properties.getValue(JETBRAINS_MCP_NAME_KEY)?.takeIf { it.isNotBlank() }
+
+    fun setJetbrainsMcpName(value: String?) {
+        if (value.isNullOrBlank()) {
+            properties.unsetValue(JETBRAINS_MCP_NAME_KEY)
+        } else {
+            properties.setValue(JETBRAINS_MCP_NAME_KEY, value.trim())
+        }
+    }
+
+    /** The exposure registered for this IDE (deferred / direct). */
+    fun jetbrainsMcpExposure(): String? =
+        properties.getValue(JETBRAINS_MCP_EXPOSURE_KEY)?.takeIf { it.isNotBlank() }
+
+    fun setJetbrainsMcpExposure(value: String?) {
+        if (value.isNullOrBlank()) {
+            properties.unsetValue(JETBRAINS_MCP_EXPOSURE_KEY)
+        } else {
+            properties.setValue(JETBRAINS_MCP_EXPOSURE_KEY, value.trim())
+        }
+    }
+
     fun setAutoOpen(value: Boolean) {
         properties.setValue(AUTO_OPEN_KEY, value, false)
     }
@@ -70,6 +109,9 @@ class PiAgentSettings private constructor() {
         private const val PI_PATH_KEY = "dev.pi.agent.piPath"
         private const val NODE_PATH_KEY = "dev.pi.agent.nodePath"
         private const val AUTO_OPEN_KEY = "dev.pi.agent.autoOpen"
+        private const val JETBRAINS_MCP_KEY = "dev.pi.agent.jetbrainsMcpEnabled"
+        private const val JETBRAINS_MCP_NAME_KEY = "dev.pi.agent.jetbrainsMcpName"
+        private const val JETBRAINS_MCP_EXPOSURE_KEY = "dev.pi.agent.jetbrainsMcpExposure"
         private const val ENV_CONTEXT_KEY = "dev.pi.agent.envContext"
 
         @JvmStatic

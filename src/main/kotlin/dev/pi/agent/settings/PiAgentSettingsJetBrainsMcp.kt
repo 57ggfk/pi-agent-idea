@@ -7,8 +7,7 @@ import dev.pi.agent.manage.PiMcpConfig
 import java.awt.GridBagConstraints
 import java.awt.GridBagLayout
 import java.awt.Insets
-import java.io.File
-import javax.swing.JButton
+import javax.swing.JCheckBox
 import javax.swing.JComboBox
 import javax.swing.JComponent
 import javax.swing.JLabel
@@ -31,12 +30,14 @@ import kotlinx.serialization.json.put
  *    are not written into every system prompt; the model loads them when
  *    it needs them. `direct` is one click away for when the IDE tools are
  *    used constantly, and it carries a warning with the measured cost.
- *  - The port is never guessed. It is read from the IDE (its settings file,
- *    or the running IDE's discovery record); when neither yields one the
- *    block stays disabled and the user types the port. A typed port always
- *    wins over a detected one.
- *  - The UI says where the port came from and where to turn the IDE's
- *    server on, because without that the port is nowhere to be found.
+ *  - The port is NEVER typed (FR-010): this IDE's own endpoint is read
+ *    from the running IDE's discovery record (named after this process's
+ *    pid), so the block always shows this IDE's port and nothing else. When
+ *    the IDE's MCP server is off there is no port at all — the block then
+ *    says where to switch it on instead of asking for a number.
+ *  - Enabling is a switch, not a "register" button (FR-011): registration
+ *    is now a session-scoped pi extension, so the honest control is a
+ *    checkbox that turns this IDE's MCP server on/off for its pi sessions.
  */
 class PiAgentSettingsJetBrainsMcp private constructor() {
 
@@ -62,19 +63,13 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         }
 
         /**
-         * The endpoint the block works with.
+         * The endpoint the block works with: this IDE's own, detected.
          *
-         * The user's port wins over anything the plugin found: they may be
-         * looking at a different IDE than the one we detected, and a typed
-         * value is an explicit instruction. Returns null when neither is
-         * available — the port is never guessed.
+         * There is no manual override any more (FR-010) — the port belongs to
+         * the IDE, not to the user. Returns null when this IDE's MCP server
+         * is not switched on: the block then points at the switch.
          */
-        fun resolveEndpoint(detected: JetBrainsMcpServer.Endpoint?, typedPort: Int?): JetBrainsMcpServer.Endpoint? {
-            if (typedPort != null && typedPort > 0) {
-                return JetBrainsMcpServer.endpointForPort(typedPort)
-            }
-            return detected
-        }
+        fun resolveEndpoint(detected: JetBrainsMcpServer.Endpoint?): JetBrainsMcpServer.Endpoint? = detected
 
         /**
          * Whether the form's current values match what pi already has for the
@@ -91,29 +86,37 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         ): Boolean =
             endpoint != null && registered != null && registered.matches(endpoint.url, exposure)
 
-        /** Composes the block; [agentDir] points at pi's config directory. */
-        fun build(agentDir: File): JComponent =
-            PiAgentSettingsJetBrainsMcp().content(agentDir)
+        /** Composes the block. */
+        fun build(): JComponent =
+            PiAgentSettingsJetBrainsMcp().content()
     }
 
-    private fun content(agentDir: File): JComponent {
+    private fun content(): JComponent {
         // The project the user is editing decides which running IDE's
         // endpoint is the relevant one.
-        val projectPath = ProjectManager.getInstance().openProjects
-            .firstOrNull { !it.isDisposed }
-            ?.basePath
-        val ideState = JetBrainsMcpServer.readIdeState(projectPath = projectPath)
+        // This IDE's OWN MCP endpoint — the plugin runs inside the IDE, so
+        // the current process's discovery record is exactly this IDE's port.
+        // Other IDEs' ports are deliberately not considered (FR-010).
+        val ideState = JetBrainsMcpServer.currentIdeEndpoint()
         val detected = ideState.endpoint
 
         val ideCode = JetBrainsMcpServer.ideProductCode() ?: "unknown"
         val nameField = JTextField(JetBrainsMcpServer.serverName(ideCode))
-        val portField = JTextField(detected?.port?.toString() ?: "")
+        // The port is detected, never typed: it is read-only (FR-010).
+        val portField = JTextField(detected?.port?.toString() ?: "").apply {
+            isEditable = false
+        }
         val exposure = JComboBox(EXPOSURES)
         exposure.selectedItem = JetBrainsMcpServer.DEFAULT_EXPOSURE
         // The result line can be as long as the added message, so it wraps too
         // (a plain single-line label would widen the column past the pane).
         val message = PiAgentSettingsHtml.label(" ")
-        val addButton = JButton(PiAgentBundle.message("settings.jetbrainsMcp.add"))
+        // "Register" is no longer the right word (registration is now a pi
+        // extension, session-scoped) — the honest control is a switch.
+        val enabledBox = JCheckBox(
+            PiAgentBundle.message("settings.jetbrainsMcp.enable"),
+            PiAgentSettings.getInstance().jetbrainsMcpEnabled(),
+        )
 
         // The exposure explanation is always on screen (one line per mode),
         // and direct adds a warning with the measured cost on top.
@@ -121,14 +124,10 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         val directWarning = PiAgentSettingsHtml.label(" ")
 
 
-        // True once the user types in the port field. The field is
-        // pre-filled with the detected port, so "it has a value" would
-        // wrongly claim the user typed it.
-        var portEdited = false
-        fun currentEndpoint(): JetBrainsMcpServer.Endpoint? {
-            val typed = if (portEdited) portField.getText().trim().toIntOrNull() else null
-            return resolveEndpoint(detected, typed)
-        }
+        // The port is detected, never typed (FR-010): the field is read-only
+        // and always shows this IDE's own port. Nothing to override, so the
+        // old "portEdited" latch is gone.
+        fun currentEndpoint(): JetBrainsMcpServer.Endpoint? = detected
 
         fun refreshExposure() {
             val mode = exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE
@@ -158,8 +157,6 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
                     PiAgentBundle.message("settings.jetbrainsMcp.enabledPortUnknown")
                 endpoint == null ->
                     PiAgentBundle.message("settings.jetbrainsMcp.notDetected")
-                endpoint.source == JetBrainsMcpServer.SOURCE_MANUAL ->
-                    PiAgentBundle.message("settings.jetbrainsMcp.portFromManual", endpoint.port.toString())
                 endpoint.source == JetBrainsMcpServer.SOURCE_CONFIG ->
                     PiAgentBundle.message("settings.jetbrainsMcp.portFromConfig", endpoint.port.toString())
                 else ->
@@ -170,75 +167,94 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
 
 
         /**
-         * The whole block state in one place: usable only with an endpoint,
-         * greyed out only when the form's current values are exactly what
-         * pi already has. Changed port/exposure/name re-enables the button
-         * and invites a re-register (which overwrites the old entry).
+         * The whole block state in one place: the switch says whether this
+         * IDE's MCP server is offered to its pi sessions, and the port is
+         * whatever this IDE reports. Without an endpoint there is nothing to
+         * offer, so the switch is off and disabled (FR-010/FR-011).
          */
         fun refresh() {
             val endpoint = currentEndpoint()
             val exposureMode = exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE
             val session = JetBrainsMcpServer.sessionRegistration(ideCode)
-            addButton.isEnabled = endpoint != null && (session == null || !session.matches(endpoint.url, exposureMode))
+            enabledBox.isEnabled = endpoint != null
+            exposure.isEnabled = endpoint != null
             refreshHint()
-            // The message follows the state: no port says fill it in;
-            // a session registration that matches says registered (with the
-            // port, so the user can eyeball it); a failed registration says
-            // why (old pi / error); changed values invite a re-register.
+            // The message follows the state: no endpoint says switch the
+            // IDE's MCP server on; a failed registration says why (old pi /
+            // error); a live registration says it is on (with the port).
             message.text = when {
-                endpoint == null -> PiAgentBundle.message("settings.jetbrainsMcp.portRequired")
+                endpoint == null -> PiAgentBundle.message("settings.jetbrainsMcp.ideServerOff")
                 session != null && !session.ok -> PiAgentBundle.message(
                     "settings.jetbrainsMcp.sessionFailed", session.message,
                 )
-                session != null && session.matches(endpoint.url, exposureMode) -> PiAgentBundle.message(
-                    "settings.jetbrainsMcp.registered",
+                enabledBox.isSelected && session != null &&
+                    session.matches(endpoint.url, exposureMode) -> PiAgentBundle.message(
+                    "settings.jetbrainsMcp.active",
                     session.serverName,
                     endpoint.port.toString(),
                 )
-                else -> PiAgentBundle.message("settings.jetbrainsMcp.changed")
+                enabledBox.isSelected -> PiAgentBundle.message("settings.jetbrainsMcp.enabled")
+                else -> PiAgentBundle.message("settings.jetbrainsMcp.disabled")
             }
             PiAgentSettingsHtml.refresh(message)
         }
 
-        portField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
-            override fun insertUpdate(e: javax.swing.event.DocumentEvent?) {
-                portEdited = true
-                refresh()
+        exposure.addActionListener {
+            refreshExposure()
+            // The exposure is part of the registration: a changed one must
+            // reach the running pi, so the session config is rewritten here.
+            val settings = PiAgentSettings.getInstance()
+            val mode = exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE
+            if (settings.jetbrainsMcpEnabled()) {
+                settings.setJetbrainsMcpExposure(mode)
+                settings.setJetbrainsMcpName(nameField.getText())
+                JetBrainsMcpServer.syncSessionConfig(
+                    enabled = true,
+                    serverName = nameField.getText().trim().ifBlank { JetBrainsMcpServer.serverName(ideCode) },
+                    exposure = mode,
+                )
             }
-
-            override fun removeUpdate(e: javax.swing.event.DocumentEvent?) {
-                portEdited = true
-                refresh()
-            }
-
-            override fun changedUpdate(e: javax.swing.event.DocumentEvent?) {
-                portEdited = true
-                refresh()
-            }
-        })
-        exposure.addActionListener { refreshExposure(); refresh() }
+            refresh()
+        }
         nameField.document.addDocumentListener(object : javax.swing.event.DocumentListener {
             override fun insertUpdate(e: javax.swing.event.DocumentEvent?) = refresh()
             override fun removeUpdate(e: javax.swing.event.DocumentEvent?) = refresh()
             override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = refresh()
         })
 
-        addButton.addActionListener {
+        // The switch turns this IDE's MCP server on/off for its pi sessions.
+        // Turning it on writes the session config the pi extension reads;
+        // turning it off removes it, and the running pi is restarted so the
+        // change takes effect now (FR-012).
+        enabledBox.addActionListener {
             val endpoint = currentEndpoint()
             if (endpoint == null) {
-                message.text = PiAgentBundle.message("settings.jetbrainsMcp.portRequired")
-            PiAgentSettingsHtml.refresh(message)
-            return@addActionListener
+                enabledBox.isSelected = false
+                refresh()
+                return@addActionListener
             }
-            val outcome = registerSession(
-                nameField.getText(),
-                endpoint.url,
-                exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE,
-                ideCode,
+            val on = enabledBox.isSelected
+            val settings = PiAgentSettings.getInstance()
+            settings.setJetbrainsMcpEnabled(on)
+            settings.setJetbrainsMcpName(nameField.getText())
+            val exposureMode = exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE
+            settings.setJetbrainsMcpExposure(exposureMode)
+            val (written, _) = JetBrainsMcpServer.syncSessionConfig(
+                enabled = on,
+                serverName = nameField.getText().trim().ifBlank { JetBrainsMcpServer.serverName(ideCode) },
+                exposure = exposureMode,
             )
+            val outcome = when {
+                !on -> Outcome(true, PiAgentBundle.message("settings.jetbrainsMcp.disabled"))
+                written -> Outcome(true, PiAgentBundle.message("settings.jetbrainsMcp.enabled"))
+                else -> Outcome(false, PiAgentBundle.message("settings.jetbrainsMcp.ideServerOff"))
+            }
             message.text = outcome.message
             PiAgentSettingsHtml.refresh(message)
-            if (outcome.ok) refresh()
+            refresh()
+            // FR-012: take effect now — restart this IDE's pi sessions so the
+            // MCP is added/removed from them.
+            PiAgentSettings.restartPiEverywhere()
         }
 
         val c = GridBagConstraints()
@@ -304,21 +320,6 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         panel.add(hint, c)
         c.gridwidth = 1
 
-        // More than one IDE running with an MCP server: say so instead of
-        // silently using one of them.
-        if (ideState.candidates.size > 1) {
-            c.gridy = row++
-            c.gridwidth = 2
-            val others = PiAgentSettingsHtml.label(
-                PiAgentBundle.message(
-                    "settings.jetbrainsMcp.multipleIdes",
-                    ideState.candidates.joinToString(", ") { it.port.toString() },
-                )
-            )
-            panel.add(others, c)
-            c.gridwidth = 1
-        }
-
         c.gridy = row++
         c.gridwidth = 2
         val where = PiAgentSettingsHtml.label(PiAgentBundle.message("settings.jetbrainsMcp.whereToEnable"))
@@ -327,7 +328,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
 
         c.gridy = row++
         c.gridwidth = 2
-        panel.add(addButton, c)
+        panel.add(enabledBox, c)
         c.gridwidth = 1
 
         c.gridy = row
@@ -335,49 +336,23 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         panel.add(message, c)
 
         refreshExposure()
+        // Opening the page is also a chance to heal the session config: the
+        // switch says "on", so the config the pi extension reads must exist
+        // (the temp dir may have been cleared since the last run).
+        val settings = PiAgentSettings.getInstance()
+        if (settings.jetbrainsMcpEnabled() && detected != null) {
+            JetBrainsMcpServer.syncSessionConfig(
+                enabled = true,
+                serverName = settings.jetbrainsMcpName()
+                    ?: nameField.getText().trim().ifBlank { JetBrainsMcpServer.serverName(ideCode) },
+                exposure = settings.jetbrainsMcpExposure()
+                    ?: (exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE),
+            )
+        }
         refresh()
         return panel
     }
 
-    /**
-     * Registers the IDE's server with pi for THIS session only: writes the
-     * small temp-dir JSON the extension reads (serverName / url / exposure /
-     * markerPath — no credentials), and removes any legacy global
-     * `jetbrains-mcp*` entries so they cannot shadow the session registration
-     * (pi gives mcp.json precedence over extension registration). Nothing is
-     * written to ~/.pi/agent/mcp.json anymore.
-     */
-    private fun registerSession(name: String, url: String, exposure: String, ideCode: String): Outcome {
-        val trimmedUrl = url.trim()
-        if (trimmedUrl.isEmpty()) {
-            return Outcome(false, PiAgentBundle.message("settings.jetbrainsMcp.urlRequired"))
-        }
-        if (!trimmedUrl.startsWith("http://") && !trimmedUrl.startsWith("https://")) {
-            return Outcome(false, PiAgentBundle.message("settings.jetbrainsMcp.urlInvalid"))
-        }
-        val serverName = JetBrainsMcpServer.serverName(ideCode)
-        val config = JetBrainsMcpServer.sessionConfigFile(ideCode)
-        val migration = PiMcpConfig.removeLegacyJetbrainsEntries()
-        if (!migration.ok) {
-            return Outcome(false, migration.error ?: PiAgentBundle.message("settings.jetbrainsMcp.addFailed"))
-        }
-        val written = runCatching {
-            config.writeText(
-                buildJsonObject {
-                    put("serverName", serverName)
-                    put("url", trimmedUrl)
-                    put("exposure", exposure)
-                    put("markerPath", JetBrainsMcpServer.sessionMarkerFile(ideCode).absolutePath)
-                }.toString(),
-            )
-            true
-        }.getOrDefault(false)
-        if (!written) {
-            return Outcome(false, PiAgentBundle.message("settings.jetbrainsMcp.addFailed"))
-        }
-        return Outcome(true, PiAgentBundle.message("settings.jetbrainsMcp.sessionRegistered", serverName, trimmedUrl))
-    }
-
-    /** The result of one add: ok plus the message to show. */
+    /** The result of one action: ok plus the message to show. */
     private data class Outcome(val ok: Boolean, val message: String)
 }

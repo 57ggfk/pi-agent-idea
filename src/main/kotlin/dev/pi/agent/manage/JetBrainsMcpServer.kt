@@ -1,11 +1,13 @@
 package dev.pi.agent.manage
 
+import com.intellij.openapi.application.PathManager
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.io.File
 
 /**
@@ -170,6 +172,109 @@ object JetBrainsMcpServer {
             candidates = candidates,
         )
     }
+
+    /**
+     * THIS IDE's own MCP endpoint, or null when it has none.
+     *
+     * The plugin runs inside the IDE process, so `ProcessHandle.current().pid()`
+     * IS this IDE's pid — and the discovery record is named after it
+     * (`<pid>-ide-instance.json`), carrying `properties.mcpServerUrl` =
+     * this IDE's own MCP endpoint (measured: IDEA pid 31808 -> 64342,
+     * WebStorm pid 19928 -> 64542). So the current IDE never has to guess
+     * which running IDE it is, and never sees another IDE's port.
+     *
+     * Falls back to this IDE's own `options/mcpServer.xml` (its config dir
+     * only) for the port, and reports whether its MCP server is switched on
+     * at all — an IDE with the server off writes no `mcpServerUrl`, so the
+     * answer is "not open yet", not "unknown port".
+     */
+    fun currentIdeEndpoint(
+        configDir: File = PathManager.getConfigDir().toFile(),
+        discoveryDir: File = discoveryDir(),
+        pid: Long = ProcessHandle.current().pid(),
+    ): IdeState {
+        val record = File(discoveryDir, "$pid-ide-instance.json")
+        var enabled = false
+        var fromConfig: Endpoint? = null
+        val configFile = File(configDir, "options/mcpServer.xml")
+        if (configFile.isFile) {
+            val xml = runCatching { configFile.readText() }.getOrDefault("")
+            if (isEnabled(xml)) enabled = true
+            readPort(xml)?.let { port ->
+                fromConfig = Endpoint(
+                    url = "http://127.0.0.1:$port$DEFAULT_PATH",
+                    port = port,
+                    path = DEFAULT_PATH,
+                    source = SOURCE_CONFIG,
+                )
+            }
+        }
+        val fromRunning = if (record.isFile) {
+            val url = runCatching { readMcpServerUrl(record.readText()) }.getOrNull()
+            url?.let { endpointFromUrl(it) }
+        } else {
+            null
+        }
+        val endpoint = fromRunning ?: fromConfig
+        return IdeState(
+            enabled = enabled || fromRunning != null,
+            endpoint = endpoint,
+            candidates = listOfNotNull(endpoint),
+        )
+    }
+
+    /**
+     * Writes (or removes) the session config the pi extension reads, so
+     * this IDE's pi sessions carry the IDE's MCP server — or don't, when the
+     * user turned it off.
+     *
+     * Called before every pi start: the config lives in the system temp dir,
+     * which the OS may clear between runs, so it is rebuilt from the
+     * detected endpoint rather than trusted to still be there (FR-011).
+     *
+     * @param enabled the user's switch state
+     * @param serverName the name to register under
+     * @param exposure deferred / direct
+     * @param pid the IDE process to look up (this one by default)
+     * @return the outcome plus the endpoint that was used (null when the
+     *   IDE's MCP server is off — the caller says so instead of guessing)
+     */
+    fun syncSessionConfig(
+        enabled: Boolean,
+        serverName: String,
+        exposure: String,
+        configDir: File = PathManager.getConfigDir().toFile(),
+        discoveryDir: File = discoveryDir(),
+        pid: Long = ProcessHandle.current().pid(),
+    ): Pair<Boolean, Endpoint?> {
+        val config = sessionConfigFile(ideCodeOrUnknown())
+        val marker = sessionMarkerFile(ideCodeOrUnknown())
+        if (!enabled) {
+            runCatching { if (config.isFile) config.delete() }
+            runCatching { if (marker.isFile) marker.delete() }
+            return false to null
+        }
+        val endpoint = currentIdeEndpoint(configDir, discoveryDir, pid).endpoint
+        if (endpoint == null) {
+            runCatching { if (config.isFile) config.delete() }
+            return false to null
+        }
+        val written = runCatching {
+            config.writeText(
+                buildJsonObject {
+                    put("serverName", serverName)
+                    put("url", endpoint.url)
+                    put("exposure", exposure)
+                    put("markerPath", marker.absolutePath)
+                }.toString(),
+            )
+            true
+        }.getOrDefault(false)
+        return written to endpoint
+    }
+
+    /** This IDE's product code, or "unknown" when it cannot be told. */
+    fun ideCodeOrUnknown(): String = ideProductCode() ?: "unknown"
 
     /**
      * The endpoints of the IDEs that are running with an MCP server.

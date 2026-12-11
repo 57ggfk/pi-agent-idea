@@ -128,3 +128,34 @@
 
 - 不改 release/0.5.12、不合 main（MCP 长期任务约定）。
 - 不做 IDE 关闭自动注销（生命周期定为 pi 会话结束即失效）。
+
+
+## 补充需求（2026-12-11 用户追加：全自动 + 复选框）
+
+用户在真机验证后提出两点，本节为其口径：
+
+- **端口全自动检测，不再让用户填**：当前 IDE 的 MCP 端口可 100% 自动检测到——discovery 记录
+  就是 `<本进程 PID>-ide-instance.json`，其 `properties.mcpServerUrl` 正是本 IDE 自己的端口
+  （实测：IDEA PID 31808 → 64342、WebStorm PID 19928 → 64542）。插件跑在 IDE 进程内，
+  `ProcessHandle.current().pid()` 即可锁定「我自己」，不必扫别的 IDE、也不必按项目猜。
+  **唯一检测不到的情况是本 IDE 的 MCP server 还没开**（此时 config 里只有 `enableMcpServer`，
+  端口压根不存在）→ 提示用户去 `Settings | Tools | MCP Server` 开启，而不是让用户猜数字。
+- **「注册」动作换成复选框「启用」**：注册已被改造成插件能力（pi extension 运行时注册），
+  「注册」这个词与实现不符；改为复选框「启用 IDE MCP 服务器」，勾选=本 IDE 的 pi 会话带上
+  这条 MCP，取消勾选=不帶。它天然可反复切换，不需要「已注册/参数已变更/再注册」状态机。
+- **检测范围收窄到当前 IDE**：不再关心别的 IDE（用户明确要求），`multipleIdes` 提示随之移除。
+
+### 新增功能需求
+
+- **FR-010**: 端口 MUST 自动检测当前 IDE 自己的 MCP 端口，**不提供手填入口**；检测来源为
+  本进程 PID 的 discovery 记录（`properties.mcpServerUrl`），其次为本 IDE config 的
+  `options/mcpServer.xml`（端口属性，若有）。检测不到时提示「请先在 Settings | Tools |
+  MCP Server 开启本 IDE 的 MCP 服务器」。
+- **FR-011**: 启用状态 MUST 是复选框「启用 IDE MCP 服务器」，持久化在 `PiAgentSettings`
+  （沿用 `PropertiesComponent` 范式，新增 key）。勾选=本 IDE 的 pi 会话注册该 MCP；
+  取消勾选=注销。
+- **FR-012**: 生效时机 MUST 是**立刻重启本 IDE 的 pi 会话**（用户 2026-12-11 拍板）——
+  语义最清楚，且与「启用」开关的直觉一致。
+- **FR-013**: 暴露方式（deferred/direct）保留为下拉，仍由用户选择（模型侧策略，与端口无关）。
+- **FR-014**: 端口来源标签 MUST 随检测结果实时更新（读自正在运行的 IDE / 读自本 IDE 配置）；
+  **不得**再出现「另一个 IDE 的端口」提示。

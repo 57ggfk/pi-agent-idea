@@ -228,37 +228,27 @@ class JetBrainsMcpServerTest {
     // -- source 3: the user's own port -----------------------------------
 
     @Test
-    fun `a typed port wins over the detected one`() {
+    fun `the detected endpoint is used as it is`() {
+        // FR-010: the port is never typed any more. Whatever this IDE
+        // reports is what the block works with - unchanged.
         val detected = JetBrainsMcpServer.Endpoint(
             url = "http://127.0.0.1:64342/stream",
             port = 64342,
             path = "/stream",
         )
 
-        val endpoint = PiAgentSettingsJetBrainsMcp.resolveEndpoint(detected, 70000)
+        val endpoint = PiAgentSettingsJetBrainsMcp.resolveEndpoint(detected)
 
-        assertEquals(70000, endpoint!!.port)
-        assertEquals("http://127.0.0.1:70000/stream", endpoint.url)
-        assertFalse(endpoint.detected)
-        assertEquals(JetBrainsMcpServer.SOURCE_MANUAL, endpoint.source)
+        assertEquals(64342, endpoint!!.port)
+        assertEquals("http://127.0.0.1:64342/stream", endpoint.url)
+        assertEquals(JetBrainsMcpServer.SOURCE_RUNNING, endpoint.source)
     }
 
     @Test
-    fun `without a typed port the detected one is used`() {
-        val detected = JetBrainsMcpServer.Endpoint(
-            url = "http://127.0.0.1:64342/stream",
-            port = 64342,
-            path = "/stream",
-        )
-
-        assertEquals(64342, PiAgentSettingsJetBrainsMcp.resolveEndpoint(detected, null)!!.port)
-        // A zero port is not a port.
-        assertEquals(64342, PiAgentSettingsJetBrainsMcp.resolveEndpoint(detected, 0)!!.port)
-    }
-
-    @Test
-    fun `with neither a detected nor a typed port there is no endpoint`() {
-        assertNull(PiAgentSettingsJetBrainsMcp.resolveEndpoint(null, null))
+    fun `without a detected endpoint there is none`() {
+        // The IDE's MCP server is off: no endpoint, so the switch stays
+        // off and disabled instead of guessing a port.
+        assertNull(PiAgentSettingsJetBrainsMcp.resolveEndpoint(null))
     }
 
     @Test
@@ -451,8 +441,88 @@ class JetBrainsMcpServerTest {
         assertTrue(File(agent, "mcp.json.bak").isFile)
     }
 
+    // -- current-IDE detection (FR-010) -------------------------------------
+
     @Test
-    fun `matching values grey the register button, changed ones re-enable it`() {
+    fun `only this IDE's own discovery record is used`() {
+        val discovery = tempDir()
+        // This IDE's record (pid 4242) plus another IDE's record.
+        File(discovery, "4242-ide-instance.json").writeText(
+            """{ "pid": 4242, "properties": { "mcpServerUrl": "http://127.0.0.1:64342/stream" } }""",
+        )
+        File(discovery, "5151-ide-instance.json").writeText(
+            """{ "pid": 5151, "properties": { "mcpServerUrl": "http://127.0.0.1:64542/stream" } }""",
+        )
+        val configDir = tempDir()
+
+        val state = JetBrainsMcpServer.currentIdeEndpoint(
+            configDir = configDir,
+            discoveryDir = discovery,
+            pid = 4242,
+        )
+
+        assertEquals(64342, state.endpoint!!.port)
+        assertEquals("http://127.0.0.1:64342/stream", state.endpoint!!.url)
+        // The other IDE's port is never a candidate.
+        assertEquals(1, state.candidates.size)
+    }
+
+    @Test
+    fun `an IDE without an MCP server has no endpoint`() {
+        val discovery = tempDir()
+        // The record exists but carries no mcpServerUrl: the server is off.
+        File(discovery, "4242-ide-instance.json").writeText("""{ "pid": 4242 }""")
+        val configDir = tempDir()
+        File(configDir, "options").mkdirs()
+        File(configDir, "options/mcpServer.xml").writeText(
+            """<application><component name="McpServerSettings"><option name="enableMcpServer" value="true" /></component></application>""",
+        )
+
+        val state = JetBrainsMcpServer.currentIdeEndpoint(
+            configDir = configDir,
+            discoveryDir = discovery,
+            pid = 4242,
+        )
+
+        assertNull(state.endpoint)
+        // The server IS switched on — only its port is unknown.
+        assertTrue(state.enabled)
+    }
+
+    @Test
+    fun `syncing the session config writes it and removing it clears it`() {
+        val discovery = tempDir()
+        File(discovery, "4242-ide-instance.json").writeText(
+            """{ "pid": 4242, "properties": { "mcpServerUrl": "http://127.0.0.1:64342/stream" } }""",
+        )
+        val configDir = tempDir()
+        // ideCodeOrUnknown() is the running IDE's code, so the config file
+        // name follows it; assert on the content, not the file name.
+        val (ok, endpoint) = JetBrainsMcpServer.syncSessionConfig(
+            enabled = true,
+            serverName = "jetbrains-mcp-iu",
+            exposure = "deferred",
+            configDir = configDir,
+            discoveryDir = discovery,
+            pid = 4242,
+        )
+        assertTrue(ok)
+        assertEquals(64342, endpoint!!.port)
+
+        val (off, none) = JetBrainsMcpServer.syncSessionConfig(
+            enabled = false,
+            serverName = "jetbrains-mcp-iu",
+            exposure = "deferred",
+            configDir = configDir,
+            discoveryDir = discovery,
+            pid = 4242,
+        )
+        assertFalse(off)
+        assertNull(none)
+    }
+
+    @Test
+    fun `a live registration matches the current endpoint and exposure`() {
         val endpoint = JetBrainsMcpServer.endpointForPort(64342)
         val registered = JetBrainsMcpServer.SessionRegistration(
             ok = true,
@@ -462,11 +532,11 @@ class JetBrainsMcpServerTest {
             message = "",
         )
 
-        // Same port + same exposure -> already registered, button greyed.
+        // Same port + same exposure -> this is what the pi session carries.
         assertTrue(
             PiAgentSettingsJetBrainsMcp.matchesRegistered(endpoint, "deferred", registered),
         )
-        // A changed port breaks the match -> button comes back.
+        // A changed port breaks the match.
         assertFalse(
             PiAgentSettingsJetBrainsMcp.matchesRegistered(
                 JetBrainsMcpServer.endpointForPort(70000), "deferred", registered,
@@ -476,13 +546,22 @@ class JetBrainsMcpServerTest {
         assertFalse(
             PiAgentSettingsJetBrainsMcp.matchesRegistered(endpoint, "direct", registered),
         )
-        // Nothing registered yet -> always re-registerable.
+        // Nothing registered yet -> no match.
         assertFalse(
             PiAgentSettingsJetBrainsMcp.matchesRegistered(endpoint, "deferred", null),
         )
-        // No endpoint at all -> never "already registered".
+        // No endpoint at all -> never a match.
         assertFalse(
             PiAgentSettingsJetBrainsMcp.matchesRegistered(null, "deferred", registered),
+        )
+        // A failed registration (old pi) never matches either.
+        assertFalse(
+            PiAgentSettingsJetBrainsMcp.matchesRegistered(
+                endpoint, "deferred",
+                JetBrainsMcpServer.SessionRegistration(
+                    false, "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "deferred", "unsupported",
+                ),
+            ),
         )
     }
 }
