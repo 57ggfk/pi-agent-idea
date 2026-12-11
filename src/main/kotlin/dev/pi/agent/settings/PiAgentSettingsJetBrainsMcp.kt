@@ -159,11 +159,11 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
                 endpoint == null ->
                     PiAgentBundle.message("settings.jetbrainsMcp.notDetected")
                 endpoint.source == JetBrainsMcpServer.SOURCE_MANUAL ->
-                    PiAgentBundle.message("settings.jetbrainsMcp.portFromManual", endpoint.port)
+                    PiAgentBundle.message("settings.jetbrainsMcp.portFromManual", endpoint.port.toString())
                 endpoint.source == JetBrainsMcpServer.SOURCE_CONFIG ->
-                    PiAgentBundle.message("settings.jetbrainsMcp.portFromConfig", endpoint.port)
+                    PiAgentBundle.message("settings.jetbrainsMcp.portFromConfig", endpoint.port.toString())
                 else ->
-                    PiAgentBundle.message("settings.jetbrainsMcp.portFromRunning", endpoint.port)
+                    PiAgentBundle.message("settings.jetbrainsMcp.portFromRunning", endpoint.port.toString())
             }
             PiAgentSettingsHtml.refresh(hint)
         }
@@ -190,7 +190,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
                 matched -> PiAgentBundle.message(
                     "settings.jetbrainsMcp.registered",
                     registered!!.name,
-                    endpoint.port,
+                    endpoint.port.toString(),
                 )
                 else -> PiAgentBundle.message("settings.jetbrainsMcp.changed")
             }
