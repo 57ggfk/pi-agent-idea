@@ -46,8 +46,8 @@ test("a saved server's row offers Edit, and the read-only session row does not",
   await expect(page.getByTestId("mcp-edit-docs")).toBeVisible();
   await expect(page.getByTestId("mcp-edit-internal-tools")).toBeVisible();
   // The IDE's own session-level server lives in no config file: display only.
-  await expect(page.getByTestId("mcp-edit-jetbrains-mcp-iu")).toHaveCount(0);
-  await expect(page.getByTestId("mcp-readonly-jetbrains-mcp-iu")).toBeVisible();
+  await expect(page.getByTestId("mcp-edit-jetbrains")).toHaveCount(0);
+  await expect(page.getByTestId("mcp-readonly-jetbrains")).toBeVisible();
 });
 
 test("the edit form opens prefilled with the server's current values", async ({ page }) => {

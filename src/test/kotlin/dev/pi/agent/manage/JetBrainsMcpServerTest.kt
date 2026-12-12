@@ -13,6 +13,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -280,7 +281,7 @@ class JetBrainsMcpServerTest {
             "http://127.0.0.1:64342/stream",
         )
 
-        assertEquals(JetBrainsMcpServer.SERVER_NAME, params["name"]!!.jsonPrimitive.content)
+        assertEquals("jetbrains", params["name"]!!.jsonPrimitive.content)
         assertEquals("http://127.0.0.1:64342/stream", params["url"]!!.jsonPrimitive.content)
         // The default is deferred: the IDE's tool declarations must not
         // ride along in every system prompt unless the user asks for it.
@@ -302,7 +303,7 @@ class JetBrainsMcpServerTest {
     fun `a blank name falls back to the default server name`() {
         val params = PiAgentSettingsJetBrainsMcp.buildParams("  ", "http://x/stream")
 
-        assertEquals(JetBrainsMcpServer.SERVER_NAME, params["name"]!!.jsonPrimitive.content)
+        assertEquals("jetbrains", params["name"]!!.jsonPrimitive.content)
     }
 
     @Test
@@ -390,16 +391,66 @@ class JetBrainsMcpServerTest {
     // -- session-level registration (spec 20261211-104919) -------------------
 
     @Test
-    fun `server name carries the IDE product code`() {
-        assertEquals("jetbrains-mcp-iu", JetBrainsMcpServer.serverName("IU"))
-        assertEquals("jetbrains-mcp-ws", JetBrainsMcpServer.serverName("WS"))
-        assertEquals("jetbrains-mcp-py", JetBrainsMcpServer.serverName("PY"))
+    fun `the default server name carries no product code`() {
+        // 2026-12-12: the default is plain `jetbrains` — no `-mcp`, no
+        // product code. Each IDE owns its own pi process and therefore its
+        // own in-memory registry, so equal names never collide; a name the
+        // user typed in Settings still wins over this default.
+        assertEquals("jetbrains", JetBrainsMcpServer.SERVER_NAME)
+        assertEquals("jetbrains", JetBrainsMcpServer.serverName())
+    }
+
+    @Test
+    fun `a name the user typed still wins over the default`() {
+        assertEquals("my-ide", JetBrainsMcpServer.resolveServerName("my-ide", "IU"))
+        // The new default itself is a normal value, not a legacy one.
+        assertEquals("jetbrains", JetBrainsMcpServer.resolveServerName("jetbrains", "IU"))
+        // A typed name that merely LOOKS like the old prefix is still the
+        // user's: only this IDE's exact old default is rewritten.
+        assertEquals(
+            "jetbrains-mcp-myide",
+            JetBrainsMcpServer.resolveServerName("jetbrains-mcp-myide", "IU"),
+        )
+    }
+
+    @Test
+    fun `a stored old default is not mistaken for a typed name`() {
+        // Older builds pre-filled the field with their own default and saved
+        // it whenever the switch was toggled, so an install that was ever
+        // switched on carries `jetbrains-mcp-iu` without the user typing it.
+        // Honouring that would keep the old name forever.
+        assertEquals("jetbrains", JetBrainsMcpServer.resolveServerName("jetbrains-mcp-iu", "IU"))
+        assertEquals("jetbrains", JetBrainsMcpServer.resolveServerName("jetbrains-mcp", "IU"))
+        assertEquals("jetbrains", JetBrainsMcpServer.resolveServerName("  ", "IU"))
+        assertEquals("jetbrains", JetBrainsMcpServer.resolveServerName(null, "IU"))
+        // Another product's old default is not this IDE's default: keep it.
+        assertEquals(
+            "jetbrains-mcp-ws",
+            JetBrainsMcpServer.resolveServerName("jetbrains-mcp-ws", "IU"),
+        )
+    }
+
+    @Test
+    fun `the session files are named after this IDE process`() {
+        val dir = tempDir()
+
+        // The product code alone is not enough: two instances of the same
+        // product (two IDEAs, or two versions of one IDE) used to share one
+        // pair of files and overwrite each other.
+        assertEquals(
+            "pi-jetbrains-mcp-IU-4242.json",
+            JetBrainsMcpServer.sessionConfigFile("IU", 4242, dir).name,
+        )
+        assertEquals(
+            "pi-jetbrains-mcp-IU-4242.marker.json",
+            JetBrainsMcpServer.sessionMarkerFile("IU", 4242, dir).name,
+        )
     }
 
     @Test
     fun `session registration matches only the same url`() {
         val ok = JetBrainsMcpServer.SessionRegistration(
-            true, "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "deferred", "",
+            true, "jetbrains", "http://127.0.0.1:64342/stream", "deferred", "",
         )
         assertTrue(ok.matches("http://127.0.0.1:64342/stream", "deferred"))
         assertFalse(ok.matches("http://127.0.0.1:70000/stream", "deferred"))
@@ -414,7 +465,7 @@ class JetBrainsMcpServerTest {
             ),
         )
         val failed = JetBrainsMcpServer.SessionRegistration(
-            false, "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "deferred", "unsupported",
+            false, "jetbrains", "http://127.0.0.1:64342/stream", "deferred", "unsupported",
         )
         assertFalse(failed.matches("http://127.0.0.1:64342/stream", "deferred"))
     }
@@ -490,35 +541,181 @@ class JetBrainsMcpServerTest {
     }
 
     @Test
-    fun `syncing the session config writes it and removing it clears it`() {
+    fun `syncing the session config writes this process's own file and removing it clears that one`() {
         val discovery = tempDir()
         File(discovery, "4242-ide-instance.json").writeText(
             """{ "pid": 4242, "properties": { "mcpServerUrl": "http://127.0.0.1:64342/stream" } }""",
         )
         val configDir = tempDir()
-        // ideCodeOrUnknown() is the running IDE's code, so the config file
-        // name follows it; assert on the content, not the file name.
+        val temp = tempDir()
+        // ideCodeOrUnknown() is the running IDE's code; the pid is what
+        // separates two instances of the same product.
+        val code = JetBrainsMcpServer.ideCodeOrUnknown()
+
         val (ok, endpoint) = JetBrainsMcpServer.syncSessionConfig(
             enabled = true,
-            serverName = "jetbrains-mcp-iu",
+            serverName = "jetbrains",
             exposure = "deferred",
             configDir = configDir,
             discoveryDir = discovery,
             pid = 4242,
+            tempDir = temp,
         )
         assertTrue(ok)
         assertEquals(64342, endpoint!!.port)
 
+        val config = JetBrainsMcpServer.sessionConfigFile(code, 4242, temp)
+        val marker = JetBrainsMcpServer.sessionMarkerFile(code, 4242, temp)
+        assertEquals("pi-jetbrains-mcp-$code-4242.json", config.name)
+        assertTrue(config.isFile)
+        val written = Json.parseToJsonElement(config.readText()).jsonObject
+        assertEquals("jetbrains", written["serverName"]!!.jsonPrimitive.content)
+        assertEquals("http://127.0.0.1:64342/stream", written["url"]!!.jsonPrimitive.content)
+        // The extension reports back into THIS process's marker, not a
+        // product-wide one another instance could overwrite.
+        assertEquals(marker.absolutePath, written["markerPath"]!!.jsonPrimitive.content)
+
         val (off, none) = JetBrainsMcpServer.syncSessionConfig(
             enabled = false,
-            serverName = "jetbrains-mcp-iu",
+            serverName = "jetbrains",
             exposure = "deferred",
             configDir = configDir,
             discoveryDir = discovery,
             pid = 4242,
+            tempDir = temp,
         )
         assertFalse(off)
         assertNull(none)
+        assertFalse(config.isFile)
+        assertFalse(marker.isFile)
+    }
+
+    @Test
+    fun `two IDEs with the same product code keep their own session files`() {
+        val discovery = tempDir()
+        writeInstance(discovery, 4242, "http://127.0.0.1:64342/stream")
+        writeInstance(discovery, 5151, "http://127.0.0.1:64542/stream")
+        val configDir = tempDir()
+        val temp = tempDir()
+        val code = JetBrainsMcpServer.ideCodeOrUnknown()
+
+        val (okA, endpointA) = JetBrainsMcpServer.syncSessionConfig(
+            enabled = true,
+            serverName = "jetbrains",
+            exposure = "deferred",
+            configDir = configDir,
+            discoveryDir = discovery,
+            pid = 4242,
+            tempDir = temp,
+        )
+        val (okB, endpointB) = JetBrainsMcpServer.syncSessionConfig(
+            enabled = true,
+            serverName = "jetbrains",
+            exposure = "deferred",
+            configDir = configDir,
+            discoveryDir = discovery,
+            pid = 5151,
+            tempDir = temp,
+        )
+        assertTrue(okA)
+        assertTrue(okB)
+        // Each one found its OWN endpoint: detection is keyed by pid already.
+        assertEquals(64342, endpointA!!.port)
+        assertEquals(64542, endpointB!!.port)
+
+        val fileA = JetBrainsMcpServer.sessionConfigFile(code, 4242, temp)
+        val fileB = JetBrainsMcpServer.sessionConfigFile(code, 5151, temp)
+        assertNotEquals(fileA.absolutePath, fileB.absolutePath)
+        // The later start must not overwrite the earlier one's file — the
+        // bug this fixes: A used to read B's URL and drive B's IDE.
+        assertEquals(
+            "http://127.0.0.1:64342/stream",
+            JetBrainsMcpServer.readSessionConfig(fileA)!!.url,
+        )
+        assertEquals(
+            "http://127.0.0.1:64542/stream",
+            JetBrainsMcpServer.readSessionConfig(fileB)!!.url,
+        )
+
+        // Switching A off removes A's pair only; B keeps its own.
+        JetBrainsMcpServer.syncSessionConfig(
+            enabled = false,
+            serverName = "jetbrains",
+            exposure = "deferred",
+            configDir = configDir,
+            discoveryDir = discovery,
+            pid = 4242,
+            tempDir = temp,
+        )
+        assertFalse(fileA.isFile)
+        assertTrue(fileB.isFile)
+        assertEquals(
+            "http://127.0.0.1:64542/stream",
+            JetBrainsMcpServer.readSessionConfig(fileB)!!.url,
+        )
+    }
+
+    @Test
+    fun `the panel row reads only this process's own session files`() {
+        val temp = tempDir()
+        val code = "IU"
+        // Another instance of the same product (pid 5151) left its own pair.
+        writeSessionConfig(
+            JetBrainsMcpServer.sessionConfigFile(code, 5151, temp),
+            "jetbrains", "http://127.0.0.1:64542/stream", "deferred",
+        )
+        writeMarker(
+            JetBrainsMcpServer.sessionMarkerFile(code, 5151, temp),
+            true, "jetbrains", "http://127.0.0.1:64542/stream",
+        )
+        // Files named after the product code alone (what an older build
+        // wrote): never read as this process's, or the row would point at
+        // whichever instance wrote them last.
+        writeSessionConfig(
+            File(temp, "pi-jetbrains-mcp-$code.json"),
+            "jetbrains-mcp-iu", "http://127.0.0.1:60000/stream", "deferred",
+        )
+        writeMarker(
+            File(temp, "pi-jetbrains-mcp-$code.marker.json"),
+            true, "jetbrains-mcp-iu", "http://127.0.0.1:60000/stream",
+        )
+
+        val entry = JetBrainsMcpServer.sessionEntry(
+            enabled = true,
+            ideCode = code,
+            pid = 4242,
+            tempDir = temp,
+            endpointUrl = "http://127.0.0.1:64342/stream",
+        )!!
+
+        // No marker of this process's own: pending, never "connected" on
+        // another instance's word.
+        assertEquals("pending", entry["state"]!!.jsonPrimitive.content)
+        assertEquals("jetbrains", entry["name"]!!.jsonPrimitive.content)
+        assertEquals("http://127.0.0.1:64342/stream", entry["url"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `the new default name is not mistaken for a legacy entry`() {
+        val agent = tempDir()
+        File(agent, "mcp.json").writeText(
+            """
+            { "mcpServers": {
+                "jetbrains": { "url": "http://127.0.0.1:64342/stream" },
+                "jetbrains-mcp": { "url": "http://127.0.0.1:64342/stream" },
+                "jetbrains-mcp-iu": { "url": "http://127.0.0.1:64342/stream" }
+            } }
+            """.trimIndent(),
+        )
+
+        val outcome = PiMcpConfig.removeLegacyJetbrainsEntries(agent)
+
+        assertTrue(outcome.ok, outcome.error)
+        val names = Json.parseToJsonElement(File(agent, "mcp.json").readText())
+            .jsonObject["mcpServers"]!!.jsonObject.keys.toList()
+        // Only the OLD prefix is cleaned up; widening it to the new default
+        // name would delete an entry the user may have written on purpose.
+        assertEquals(listOf("jetbrains"), names)
     }
 
     @Test
@@ -526,7 +723,7 @@ class JetBrainsMcpServerTest {
         val endpoint = JetBrainsMcpServer.endpointForPort(64342)
         val registered = JetBrainsMcpServer.SessionRegistration(
             ok = true,
-            serverName = "jetbrains-mcp-iu",
+            serverName = "jetbrains",
             url = "http://127.0.0.1:64342/stream",
             exposure = "deferred",
             message = "",
@@ -559,7 +756,7 @@ class JetBrainsMcpServerTest {
             PiAgentSettingsJetBrainsMcp.matchesRegistered(
                 endpoint, "deferred",
                 JetBrainsMcpServer.SessionRegistration(
-                    false, "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "deferred", "unsupported",
+                    false, "jetbrains", "http://127.0.0.1:64342/stream", "deferred", "unsupported",
                 ),
             ),
         )
@@ -598,8 +795,8 @@ class JetBrainsMcpServerTest {
     @Test
     fun `the session entry is a read-only row for this IDE`() {
         val dir = tempDir()
-        writeSessionConfig(File(dir, "config.json"), "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "deferred")
-        writeMarker(File(dir, "marker.json"), true, "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream")
+        writeSessionConfig(File(dir, "config.json"), "jetbrains", "http://127.0.0.1:64342/stream", "deferred")
+        writeMarker(File(dir, "marker.json"), true, "jetbrains", "http://127.0.0.1:64342/stream")
 
         val entry = JetBrainsMcpServer.sessionEntry(
             enabled = true,
@@ -608,7 +805,7 @@ class JetBrainsMcpServerTest {
             markerFile = File(dir, "marker.json"),
         )!!
 
-        assertEquals("jetbrains-mcp-iu", entry["name"]!!.jsonPrimitive.content)
+        assertEquals("jetbrains", entry["name"]!!.jsonPrimitive.content)
         // Its own scope — it is in no config file.
         assertEquals(JetBrainsMcpServer.SCOPE_SESSION, entry["scope"]!!.jsonPrimitive.content)
         // Read-only: the panel may not remove, disable or sign in to it.
@@ -621,7 +818,7 @@ class JetBrainsMcpServerTest {
     @Test
     fun `a session without a marker is pending, not connected`() {
         val dir = tempDir()
-        writeSessionConfig(File(dir, "config.json"), "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "deferred")
+        writeSessionConfig(File(dir, "config.json"), "jetbrains", "http://127.0.0.1:64342/stream", "deferred")
 
         val entry = JetBrainsMcpServer.sessionEntry(
             enabled = true,
@@ -637,8 +834,8 @@ class JetBrainsMcpServerTest {
     @Test
     fun `a failed registration is shown with its reason`() {
         val dir = tempDir()
-        writeSessionConfig(File(dir, "config.json"), "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "deferred")
-        writeMarker(File(dir, "marker.json"), false, "jetbrains-mcp-iu", "http://127.0.0.1:64342/stream", "unsupported pi version")
+        writeSessionConfig(File(dir, "config.json"), "jetbrains", "http://127.0.0.1:64342/stream", "deferred")
+        writeMarker(File(dir, "marker.json"), false, "jetbrains", "http://127.0.0.1:64342/stream", "unsupported pi version")
 
         val entry = JetBrainsMcpServer.sessionEntry(
             enabled = true,

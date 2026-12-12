@@ -287,11 +287,17 @@ class PiProcessManager(private val project: Project) : Disposable {
             // never written to mcp.json. The config is REBUILT here on every
             // start: it lives in the system temp dir, which the OS may clear,
             // and the port comes from the running IDE's own discovery record.
-            dev.pi.agent.manage.JetBrainsMcpServer.ideProductCode()?.let { code ->
+            // The files are named after THIS IDE process's pid, so a second
+            // instance of the same product (another IDEA, or another version
+            // of it) has its own pair and neither overwrites the other. Only
+            // this process's file is ever handed to pi. The guard is the one
+            // that was there before: an IDE that cannot tell its product code
+            // still gets no session registration.
+            dev.pi.agent.manage.JetBrainsMcpServer.ideProductCode()?.let {
                 val settings = dev.pi.agent.settings.PiAgentSettings.getInstance()
                 val enabled = settings.jetbrainsMcpEnabled()
-                val name = settings.jetbrainsMcpName()
-                    ?: dev.pi.agent.manage.JetBrainsMcpServer.serverName(code)
+                val name = dev.pi.agent.manage.JetBrainsMcpServer
+                    .resolveServerName(settings.jetbrainsMcpName())
                 val exposure = settings.jetbrainsMcpExposure()
                     ?: dev.pi.agent.manage.JetBrainsMcpServer.DEFAULT_EXPOSURE
                 val (ok, _) = dev.pi.agent.manage.JetBrainsMcpServer.syncSessionConfig(
@@ -300,7 +306,7 @@ class PiProcessManager(private val project: Project) : Disposable {
                     exposure = exposure,
                 )
                 if (ok) {
-                    val config = dev.pi.agent.manage.JetBrainsMcpServer.sessionConfigFile(code)
+                    val config = dev.pi.agent.manage.JetBrainsMcpServer.sessionConfigFile()
                     if (config.isFile) {
                         pb.environment()["PI_JETBRAINS_MCP_CONFIG"] = config.absolutePath
                     }

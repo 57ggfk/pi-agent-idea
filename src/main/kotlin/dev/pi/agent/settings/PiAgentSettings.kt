@@ -66,7 +66,7 @@ class PiAgentSettings private constructor() {
         properties.setValue(JETBRAINS_MCP_KEY, value, false)
     }
 
-    /** The server name registered for this IDE (default: `jetbrains-mcp-<code>`). */
+    /** The server name registered for this IDE (default: `jetbrains`; blank = default). */
     fun jetbrainsMcpName(): String? =
         properties.getValue(JETBRAINS_MCP_NAME_KEY)?.takeIf { it.isNotBlank() }
 

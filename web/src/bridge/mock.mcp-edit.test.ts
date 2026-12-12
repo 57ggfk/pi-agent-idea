@@ -67,7 +67,7 @@ describe("MockBridge MCP edit", () => {
 
   it("mcpGet refuses the plugin's session-level row", async () => {
     const bridge = new MockBridge();
-    const res = await get(bridge, "jetbrains-mcp-iu", "session");
+    const res = await get(bridge, "jetbrains", "session");
 
     expect(res.ok).toBe(false);
     expect(res.error).toContain("read-only");
