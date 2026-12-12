@@ -878,6 +878,16 @@ export const en = {
   "manage.mcp.exposureHint": "direct = the model can call the tools directly, but their descriptions count towards every conversation's context. deferred = the tools load on demand, cheaper on tokens — the model may need to discover them via tool_search first. Default is deferred.",
   "manage.mcp.commandOrUrl": "Fill in a command or a URL first",
   "manage.mcp.badExposure": "unknown exposure mode",
+  "manage.mcp.edit": "Edit",
+  "manage.mcp.editTitle": "Edit \"{{name}}\"",
+  "manage.mcp.editTitleTitle": "Edit this server's parameters",
+  "manage.mcp.save": "Save",
+  "manage.mcp.saved": "Saved the changes to \"{{name}}\"",
+  "manage.mcp.saveFailed": "Save failed, the configuration is unchanged: {{detail}}",
+  "manage.mcp.loadFailed": "Could not read \"{{name}}\"'s current configuration: {{detail}}",
+  "manage.mcp.nameReadonlyTitle": "The name cannot be changed: pi has no rename command, and OAuth credentials are stored per name + URL, so a new name would be a different server",
+  "manage.mcp.overrideReadonly": "This row only overrides the user-level server in this project (enabled / exposure); it has no connection parameters to edit — edit the server it overrides.",
+  "manage.mcp.editKeeps": "On save: the entry's place in the file, its enabled state and any stored OAuth credentials stay as they are; fields the form does not show (timeout, toolExposure, oauth) are kept verbatim.",
 
   // -- diagnostics (same story — this panel shipped English-only in 036) ------
   "manage.diag.status.ready": "Ready",

@@ -3,6 +3,7 @@ import { OutcomeBanner } from "../ManageView";
 import type { manageApi, McpListResult, McpServerInfo, McpToolsResult } from "../../manage";
 import { useT } from "../../i18n/useT";
 import { buildMcpAddPayload, type McpAddForm } from "../../lib/mcpAddForm";
+import { buildMcpEditPayload, mcpEntryToForm, type McpEntryConfig } from "../../lib/mcpEditForm";
 import { isFieldRequired, isFieldVisible, type McpProtocol } from "../../lib/mcpProtocol";
 import { isSessionServer, rowActions, scopeTag, showsEmptyState, showsLoadingState } from "../../lib/mcpPanelStates";
 import { describeProbeResult, type ProbeLine } from "../../lib/mcpProbe";
@@ -38,6 +39,15 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   // collapses it back to the server row only.
   const [toolCatalogOpen, setToolCatalogOpen] = useState<Record<string, boolean>>({});
   const [toolBusy, setToolBusy] = useState<string | null>(null);
+  // Edit (2026-12-12): one server's form at a time, opened from its row and
+  // prefilled with what the backend reports for the file that defines it.
+  // `entry` is null while loading, `undefined` when nothing is open.
+  const [editing, setEditing] = useState<{ name: string; scope: string } | null>(null);
+  const [editEntry, setEditEntry] = useState<McpEntryConfig | null>(null);
+  const [editLoading, setEditLoading] = useState(false);
+  const [editForm, setEditForm] = useState<McpAddForm | null>(null);
+  const [editProbe, setEditProbe] = useState<ProbeLine | null>(null);
+  const [editProbing, setEditProbing] = useState(false);
   const [form, setForm] = useState<McpAddForm>({
     name: "",
     protocol: "",
@@ -230,6 +240,125 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
       }));
     } finally {
       setToolBusy(null);
+    }
+  };
+
+  /** Closes the edit form and forgets everything typed into it. */
+  const closeEdit = () => {
+    setEditing(null);
+    setEditEntry(null);
+    setEditForm(null);
+    setEditProbe(null);
+    setEditLoading(false);
+  };
+
+  /**
+   * Opens one row's edit form.
+   *
+   * The values come from the backend, not from the list: `pi mcp list` reports
+   * state and tools, never command/args/env, and only the file holds those.
+   */
+  const openEdit = async (args: { name: string; scope: string }) => {
+    setEditing(args);
+    setEditEntry(null);
+    setEditForm(null);
+    setEditProbe(null);
+    setEditLoading(true);
+    setOutcome(null);
+    setNotice(null);
+    try {
+      const res = await api.mcpGet(args);
+      // A refusal (no such server in that file, or a broken mcp.json) has to
+      // say why; only a successful answer can be judged for "editable".
+      if (!res.ok) {
+        setEditing(null);
+        setOutcome({ ok: false, error: t("manage.mcp.loadFailed", { name: args.name, detail: res.error || t("manage.mcp.stateError") }) });
+        return;
+      }
+      const entry = res.entry;
+      // An override row defines no server of its own, so there is nothing to
+      // edit: say where the real definition lives instead of a dead form.
+      const defines = (entry as { definesServer?: boolean } | undefined)?.definesServer;
+      if (!entry || defines === false) {
+        setEditing(null);
+        setNotice(t("manage.mcp.overrideReadonly"));
+        return;
+      }
+      setEditEntry(entry);
+      setEditForm(mcpEntryToForm(entry));
+    } catch (e) {
+      setEditing(null);
+      setOutcome({ ok: false, error: t("manage.mcp.loadFailed", { name: args.name, detail: (e as Error).message }) });
+    } finally {
+      setEditLoading(false);
+    }
+  };
+
+  /** Saves the edit form. A refusal or a failed write leaves the file alone. */
+  const saveEdit = async () => {
+    if (!editing || !editEntry || !editForm) return;
+    const { payload, error } = buildMcpEditPayload(editForm, editEntry);
+    if (!payload) {
+      // Same two shapes as the add form: a translation key, or parser text
+      // that already names the offending line.
+      const detail = error && "text" in error ? error.text : bannerT(error?.key ?? "manage.mcp.commandOrUrl");
+      setOutcome({ ok: false, error: t("manage.mcp.saveFailed", { detail }) });
+      return;
+    }
+    setBusy(true);
+    setOutcome(null);
+    setNotice(null);
+    setProbe(null);
+    try {
+      const res = await api.mcpUpdate({ ...payload, scope: editing.scope });
+      if (!res.ok) {
+        setOutcome({ ok: false, error: t("manage.mcp.saveFailed", { detail: res.error || t("manage.mcp.stateError") }) });
+        // Keep the form open with what was typed: the file is unchanged and
+        // the user fixes the problem in place.
+        await refresh();
+        return;
+      }
+      closeEdit();
+      setOutcome({ ok: true, output: t("manage.mcp.saved", { name: editing.name }) });
+      await refresh();
+    } catch (e) {
+      setOutcome({ ok: false, error: t("manage.mcp.saveFailed", { detail: (e as Error).message }) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** Tests the unsaved edit-form values; nothing is written. */
+  const testEditForm = async () => {
+    if (!editForm) return;
+    setBusy(true);
+    setEditProbe(null);
+    setEditProbing(true);
+    try {
+      const { payload, error } = buildMcpEditPayload(editForm, editEntry ?? { name: "", scope: "" });
+      if (!payload) {
+        setEditProbe({
+          ok: false,
+          kind: "format",
+          textKey: "manage.mcp.probe.formInvalid",
+          params: { detail: error && "text" in error ? error.text : t(error?.key ?? "manage.mcp.commandOrUrl") },
+        });
+        return;
+      }
+      const res = await api.mcpProbe({
+        command: payload.command,
+        args: payload.args,
+        url: payload.url,
+        env: payload.env,
+        headers: payload.headers,
+        cwd: payload.cwd,
+      });
+      setEditProbe(describeProbeResult(res));
+    } catch (e) {
+      setEditProbe({ ok: false, kind: "unknown", textKey: "manage.mcp.probe.unknown", params: { detail: (e as Error).message } });
+    } finally {
+      setEditProbing(false);
+      setBusy(false);
     }
   };
 
@@ -467,6 +596,14 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
                     : t("manage.mcp.disabledKept")}
                 {s.override ? ` ${t("manage.mcp.overridden")}` : ""}
               </span>
+              {/* pi mcp list reports the transport it resolved (command + args,
+                  or the URL). Showing it is what makes an edit visible in the
+                  list after a save — the row otherwise carries no parameters. */}
+              {!session && typeof s.transport === "string" && s.transport.trim() !== "" ? (
+                <span className="panel-row-sub mcp-transport" data-testid={`mcp-transport-${name}`}>
+                  {s.transport}
+                </span>
+              ) : null}
             </div>
             <div className="panel-row-actions">
               {/* The session-level row offers only the two read-only probes:
@@ -532,6 +669,17 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
                   {t("manage.mcp.logout")}
                 </button>
               ) : null}
+              {actions.edit ? (
+                <button
+                  className="btn"
+                  data-testid={`mcp-edit-${name}`}
+                  onClick={() => void openEdit({ name, scope })}
+                  disabled={busy}
+                  title={t("manage.mcp.editTitleTitle")}
+                >
+                  {t("manage.mcp.edit")}
+                </button>
+              ) : null}
               {actions.remove ? (
                 <button
                   className="btn btn-abort"
@@ -548,6 +696,143 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
               ) : null}
             </div>
           </div>
+          {editing && editing.name === name && editing.scope === (session ? "session" : scope) ? (
+            <div className="panel-section mcp-add-section mcp-edit-section" data-testid="mcp-edit-form">
+              <div className="panel-section-title">{t("manage.mcp.editTitle", { name })}</div>
+              {editLoading || !editForm ? (
+                <div className="panel-loading" data-testid="mcp-edit-loading">
+                  <span className="panel-loading-spinner" aria-hidden="true" />
+                  {t("manage.mcp.loading")}
+                </div>
+              ) : (
+                <>
+                  <select
+                    className="select"
+                    data-testid="mcp-edit-protocol"
+                    value={editForm.protocol}
+                    onChange={(e) => setEditForm({ ...editForm, protocol: e.target.value as McpProtocol })}
+                  >
+                    <option value="">{t("manage.mcp.protocol.pick")}</option>
+                    <option value="stdio">{t("manage.mcp.protocol.stdio")}</option>
+                    <option value="http">{t("manage.mcp.protocol.http")}</option>
+                  </select>
+                  {/* The name is shown, never edited: pi has no rename, and
+                      OAuth credentials are keyed by name + URL. */}
+                  <input
+                    className="select"
+                    data-testid="mcp-edit-name"
+                    value={editForm.name}
+                    disabled
+                    readOnly
+                    title={t("manage.mcp.nameReadonlyTitle")}
+                  />
+                  {isFieldVisible(editForm.protocol, "command") ? (
+                    <input
+                      className="select"
+                      data-testid="mcp-edit-command"
+                      data-required={String(isFieldRequired(editForm.protocol, "command"))}
+                      placeholder={t("manage.mcp.ph.command")}
+                      value={editForm.command}
+                      onChange={(e) => setEditForm({ ...editForm, command: e.target.value })}
+                    />
+                  ) : null}
+                  {isFieldVisible(editForm.protocol, "args") ? (
+                    <input
+                      className="select"
+                      data-testid="mcp-edit-args"
+                      placeholder={t("manage.mcp.ph.args")}
+                      value={editForm.args}
+                      onChange={(e) => setEditForm({ ...editForm, args: e.target.value })}
+                    />
+                  ) : null}
+                  {isFieldVisible(editForm.protocol, "url") ? (
+                    <input
+                      className="select"
+                      data-testid="mcp-edit-url"
+                      data-required={String(isFieldRequired(editForm.protocol, "url"))}
+                      placeholder={t("manage.mcp.ph.url")}
+                      value={editForm.url}
+                      onChange={(e) => setEditForm({ ...editForm, url: e.target.value })}
+                    />
+                  ) : null}
+                  {isFieldVisible(editForm.protocol, "cwd") ? (
+                    <input
+                      className="select"
+                      data-testid="mcp-edit-cwd"
+                      placeholder={t("manage.mcp.ph.cwd")}
+                      value={editForm.cwd}
+                      onChange={(e) => setEditForm({ ...editForm, cwd: e.target.value })}
+                    />
+                  ) : null}
+                  <select
+                    className="select"
+                    data-testid="mcp-edit-exposure"
+                    value={editForm.exposure}
+                    onChange={(e) => setEditForm({ ...editForm, exposure: e.target.value })}
+                  >
+                    <option value="">{t("manage.mcp.exposureDefault", { default: "deferred" })}</option>
+                    <option value="deferred">{t("manage.mcp.exposure.deferred")}</option>
+                    <option value="direct">{t("manage.mcp.exposure.direct")}</option>
+                    <option value="hidden">{t("manage.mcp.exposure.hidden")}</option>
+                  </select>
+                  <div className="panel-hint" data-testid="mcp-edit-exposure-hint">
+                    {t("manage.mcp.exposureHint")}
+                  </div>
+                  <input
+                    className="select"
+                    data-testid="mcp-edit-description"
+                    placeholder={t("manage.mcp.ph.description")}
+                    value={editForm.description}
+                    onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                  />
+                  {isFieldVisible(editForm.protocol, "env") ? (
+                    <textarea
+                      className="select"
+                      rows={2}
+                      data-testid="mcp-edit-env"
+                      placeholder={t("manage.mcp.ph.env")}
+                      value={editForm.env}
+                      onChange={(e) => setEditForm({ ...editForm, env: e.target.value })}
+                    />
+                  ) : null}
+                  {isFieldVisible(editForm.protocol, "headers") ? (
+                    <textarea
+                      className="select"
+                      rows={2}
+                      data-testid="mcp-edit-headers"
+                      placeholder={t("manage.mcp.ph.headers")}
+                      value={editForm.headers}
+                      onChange={(e) => setEditForm({ ...editForm, headers: e.target.value })}
+                    />
+                  ) : null}
+                  <div className="panel-hint mcp-edit-keeps" data-testid="mcp-edit-keeps">
+                    {t("manage.mcp.editKeeps")}
+                  </div>
+                  <div className="panel-form-actions">
+                    <button className="btn btn-send" data-testid="mcp-edit-save" onClick={() => void saveEdit()} disabled={busy}>
+                      {t("manage.mcp.save")}
+                    </button>
+                    <button className="btn" data-testid="mcp-edit-cancel" onClick={() => closeEdit()}>
+                      {t("manage.mcp.cancel")}
+                    </button>
+                    <button className="btn" data-testid="mcp-edit-probe" onClick={() => void testEditForm()} disabled={editProbing || busy}>
+                      {editProbing ? t("manage.mcp.probe.testing") : t("manage.mcp.probe.runForm")}
+                    </button>
+                  </div>
+                  {editProbe ? (
+                    <div
+                      className={`outcome-banner ${editProbe.ok ? "outcome-ok" : "outcome-fail"}`}
+                      data-testid="mcp-edit-probe-result"
+                      data-probe-kind={editProbe.kind}
+                    >
+                      {editProbe.ok ? "✓ " : "✗ "}
+                      {bannerT(editProbe.textKey, editProbe.params)}
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </div>
+          ) : null}
           {toolCatalogOpen[name] && toolCatalogs[name] ? (
             <McpToolCatalog result={toolCatalogs[name]} t={bannerT} />
           ) : null}

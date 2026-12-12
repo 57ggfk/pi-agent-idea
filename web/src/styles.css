@@ -6765,6 +6765,15 @@ button {
   flex: 1 1 100%;
   padding: 2px 0 0;
 }
+/* The resolved transport (command + args, or the URL) on a server row. A long
+   command must wrap inside the column rather than push the row past the card
+   edge at the narrowest tool-window widths (UI spec R1/R7). */
+[data-testid="mcp-panel"] .mcp-transport {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+}
 
 .panel-loading { display: flex; align-items: center; gap: 8px; padding: 14px 4px; color: var(--text-secondary); font-size: var(--fs-sm); } .panel-loading-spinner { width: 14px; height: 14px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: mcp-spin 0.8s linear infinite; } @keyframes mcp-spin { to { transform: rotate(360deg); } }
 
@@ -6790,6 +6799,24 @@ button {
 }
 .mcp-add-section .panel-form {
   margin-bottom: 0;
+}
+/* MCP edit (2026-12-12): the per-row form is the add form's section, plus a
+   readable column of controls. Every control is full-width and may shrink, so
+   the section never pushes past the panel at the narrowest tool-window widths
+   (UI spec R1/R7). */
+.mcp-edit-section {
+  margin: 0 0 6px;
+  min-width: 0;
+}
+.mcp-edit-section .select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.mcp-edit-section .panel-form-actions {
+  flex-wrap: wrap;
+  gap: 4px;
 }
 /* Collapsed catalog: one scannable line of tool names. */
 .mcp-tool-names {
