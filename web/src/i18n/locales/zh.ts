@@ -609,6 +609,8 @@ export const zh: Dict = {
   "cprov.addClose": "收起表单",
   "cprov.editDef": "编辑定义",
   "cprov.editDefClose": "收起编辑",
+  "cprov.deleteDef": "删除定义",
+  "provider.deleteCred": "移除凭据",
   "cprov.deleteDefTitle": "删除自定义提供商",
   "cprov.deleteDefMessage": "从 models.json 删除「{{name}}」？其余提供商不受影响。",
   "cprov.deleted": "已删除 {{name}}。",

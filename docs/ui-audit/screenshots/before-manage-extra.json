@@ -1,0 +1,131 @@
+{
+  "agents@360": {
+    "contentRight": 360,
+    "viewportH": 760,
+    "over": [],
+    "clippedText": [
+      {
+        "cls": "skill-path-line mono",
+        "testid": null,
+        "text": "/tmp/mock-project/packages/web/AGENTS.md",
+        "sw": 242,
+        "cw": 207
+      },
+      {
+        "cls": "skill-path-line mono",
+        "testid": null,
+        "text": "/tmp/mock-project/packages/web/src/AGENT",
+        "sw": 266,
+        "cw": 251
+      }
+    ],
+    "docOverflowX": 0
+  },
+  "auth@360": {
+    "contentRight": 360,
+    "viewportH": 760,
+    "over": [
+      {
+        "tag": "DIV",
+        "cls": "panel-row-actions",
+        "testid": null,
+        "over": 56
+      },
+      {
+        "tag": "BUTTON",
+        "cls": "btn",
+        "testid": "auth-check-mock-provider",
+        "over": 56
+      }
+    ],
+    "clippedText": [
+      {
+        "cls": "panel-row-sub",
+        "testid": null,
+        "text": "Checks run `pi auth check --no-refresh` ",
+        "sw": 43,
+        "cw": 26
+      }
+    ],
+    "docOverflowX": 0
+  },
+  "market@360": {
+    "contentRight": 360,
+    "viewportH": 760,
+    "over": [],
+    "clippedText": [],
+    "docOverflowX": 0
+  },
+  "skillsForm@360": {
+    "contentRight": 360,
+    "viewportH": 760,
+    "over": [],
+    "clippedText": [
+      {
+        "cls": "skill-path-line mono",
+        "testid": null,
+        "text": "/tmp/mock-home/.pi/agent/skills/pdf-tool",
+        "sw": 248,
+        "cw": 199
+      },
+      {
+        "cls": "skill-path-line mono",
+        "testid": null,
+        "text": "/tmp/mock-project/.pi/skills/project-con",
+        "sw": 290,
+        "cw": 199
+      }
+    ],
+    "docOverflowX": 0
+  },
+  "promptsForm@360": {
+    "contentRight": 360,
+    "viewportH": 760,
+    "over": [],
+    "clippedText": [],
+    "docOverflowX": 0
+  },
+  "agents@430": {
+    "contentRight": 430,
+    "viewportH": 760,
+    "over": [],
+    "clippedText": [],
+    "docOverflowX": 0
+  },
+  "auth@430": {
+    "contentRight": 430,
+    "viewportH": 760,
+    "over": [],
+    "clippedText": [],
+    "docOverflowX": 0
+  },
+  "market@430": {
+    "contentRight": 430,
+    "viewportH": 760,
+    "over": [],
+    "clippedText": [],
+    "docOverflowX": 0
+  },
+  "skillsForm@430": {
+    "contentRight": 430,
+    "viewportH": 760,
+    "over": [],
+    "clippedText": [
+      {
+        "cls": "skill-path-line mono",
+        "testid": null,
+        "text": "/tmp/mock-project/.pi/skills/project-con",
+        "sw": 290,
+        "cw": 269
+      }
+    ],
+    "docOverflowX": 0
+  },
+  "promptsForm@430": {
+    "contentRight": 430,
+    "viewportH": 760,
+    "over": [],
+    "clippedText": [],
+    "docOverflowX": 0
+  }
+}

@@ -1,0 +1,101 @@
+{
+  "packages@360": {
+    "contentRight": 360,
+    "over": [],
+    "rows": [
+      {
+        "testid": "package-row",
+        "name": "npm:@example/pi-tools@1.",
+        "buttonCount": 3,
+        "overflowRight": -11,
+        "dupLabels": []
+      }
+    ],
+    "hint": null,
+    "dupLabels": []
+  },
+  "auth@360": {
+    "contentRight": 360,
+    "over": [],
+    "rows": [
+      {
+        "testid": "auth-provider-row",
+        "name": "mock-provider",
+        "buttonCount": 6,
+        "overflowRight": -30,
+        "dupLabels": []
+      }
+    ],
+    "hint": {
+      "w": 340,
+      "h": 17
+    },
+    "dupLabels": []
+  },
+  "packages@430": {
+    "contentRight": 430,
+    "over": [],
+    "rows": [
+      {
+        "testid": "package-row",
+        "name": "npm:@example/pi-tools@1.",
+        "buttonCount": 3,
+        "overflowRight": -11,
+        "dupLabels": []
+      }
+    ],
+    "hint": null,
+    "dupLabels": []
+  },
+  "auth@430": {
+    "contentRight": 430,
+    "over": [],
+    "rows": [
+      {
+        "testid": "auth-provider-row",
+        "name": "mock-provider",
+        "buttonCount": 6,
+        "overflowRight": -78,
+        "dupLabels": []
+      }
+    ],
+    "hint": {
+      "w": 410,
+      "h": 17
+    },
+    "dupLabels": []
+  },
+  "packages@760": {
+    "contentRight": 760,
+    "over": [],
+    "rows": [
+      {
+        "testid": "package-row",
+        "name": "npm:@example/pi-tools@1.",
+        "buttonCount": 3,
+        "overflowRight": -11,
+        "dupLabels": []
+      }
+    ],
+    "hint": null,
+    "dupLabels": []
+  },
+  "auth@760": {
+    "contentRight": 760,
+    "over": [],
+    "rows": [
+      {
+        "testid": "auth-provider-row",
+        "name": "mock-provider",
+        "buttonCount": 6,
+        "overflowRight": -11,
+        "dupLabels": []
+      }
+    ],
+    "hint": {
+      "w": 740,
+      "h": 17
+    },
+    "dupLabels": []
+  }
+}

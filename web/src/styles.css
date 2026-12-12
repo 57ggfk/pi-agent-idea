@@ -1355,6 +1355,38 @@ button {
   gap: 6px;
   align-items: center;
   margin-bottom: 10px;
+  /* A toolbar that cannot wrap pushes its last control past the panel edge
+     (Packages at 360px: "Refresh" overflowed the content area by 26px — audit
+     20261212, spec R1). Wrapping keeps every control reachable. */
+  flex-wrap: wrap;
+}
+
+/* A full-sentence hint under a toolbar: it must never compete with buttons
+   for the row's width (spec R5). */
+.auth-check-hint {
+  margin: -4px 0 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Auth provider rows carry up to six actions; let them wrap instead of
+   spilling past the card (spec R6, same principle as R1 for the MCP panel). */
+[data-testid="auth-panel"] .panel-row {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 10px;
+}
+[data-testid="auth-panel"] .panel-row-main {
+  flex: 1 1 140px;
+}
+[data-testid="auth-panel"] .panel-row-title {
+  overflow-wrap: anywhere;
+}
+[data-testid="auth-panel"] .panel-row-actions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
 }
 
 .packages-input {

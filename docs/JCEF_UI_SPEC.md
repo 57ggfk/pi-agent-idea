@@ -62,6 +62,18 @@
 - **规则**：tab 顺序为 packages | skills | mcp | prompts | agents | auth | settings | diagnostics，默认选中 packages；窄窗下 tab 条横向滚动、标签不换行不竖排。
 - **验证**：360px 下 `.manage-tabs` 可横向滚动（`scrollWidth 569 > clientWidth 360`），8 个标签高度均为 32px、无竖排；默认落地页为 Packages、主 tab 为 Chat（2026-12-12 实测）。
 
+### R5 — 工具栏里的说明文字被按钮挤成竖排（2026-12-12，P1）
+
+- **问题**：`.panel-toolbar` 是 `display: flex` 且不换行，把一句说明 `<span class="panel-row-sub">` 与 3 个按钮放在同一行。Auth 面板 360px 视口下说明文字被压到 26px 宽、折成 14 行竖排（"Ch… / run / 'pi / auth / che… / --no- / refr… / per / pro…"），整句不可读，同时把工具栏撑成约 150px 高，首屏空间被白白吃掉。
+- **规则**：工具栏里的说明文字不得与按钮同行竞争宽度。说明要么独占一行（`flex: 1 1 100%` + 允许换行），要么不放在工具栏里；**禁止**让一句说明被压到小于一句话可读的宽度（实测下限：说明文字容器宽度 < 120px 即判为挤压）。
+- **验证**：360 / 430 / 760px 下断言工具栏内 `.panel-row-sub` 的高度 < 40px 且宽度 ≥ 120px；按钮右边界不超出内容区。见 `web/e2e/manage-panels-layout.spec.ts`。截图：`before-auth-360.png` → `after-auth-360.png`。
+
+### R6 — Auth 提供商行：按钮溢出卡片 + 两个同名 Delete（2026-12-12，P0）
+
+- **问题**：360px 视口下提供商行的操作区不换行，`auth-check-mock-provider` 右边界超出内容区 **56px**，被裁掉；同时自定义提供商行出现**两个都叫 "Delete" 的按钮**（删除 models.json 定义 vs 移除已存凭据），语义不可区分，用户无法判断点哪个删什么。
+- **规则**：① 操作区必须允许换行（与 R1 同一原则，扩展到所有含 3 个以上操作的行）；② **同一行内不得出现两个同名按钮**——两个动作语义不同时必须用不同文案（动词 + 对象），如「删除定义」/「移除凭据」，不能用同一个 `common.delete`。
+- **验证**：360 / 430px 下断言行内所有按钮右边界 ≤ 卡片右边界 + 1；断言同一行内按钮文案无重复。见 `web/e2e/manage-panels-layout.spec.ts`。
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；
