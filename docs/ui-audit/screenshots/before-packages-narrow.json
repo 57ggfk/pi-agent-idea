@@ -1,0 +1,347 @@
+{
+  "packages@260": {
+    "viewport": {
+      "w": 260,
+      "h": 760
+    },
+    "rows": [
+      {
+        "name": "npm:@example/pi-tools@1.0.0",
+        "row": {
+          "x": 10,
+          "y": 388,
+          "w": 240,
+          "h": 93,
+          "right": 250,
+          "bottom": 481
+        },
+        "rowOverflow": "visible",
+        "rowHeight": "92.5px",
+        "rowFlexWrap": "nowrap",
+        "main": {
+          "x": 21,
+          "y": 397,
+          "w": 0,
+          "h": 75,
+          "right": 21,
+          "bottom": 472
+        },
+        "title": {
+          "x": 21,
+          "y": 397,
+          "w": 0,
+          "h": 33,
+          "right": 21,
+          "bottom": 430
+        },
+        "titleLines": 1,
+        "sub": {
+          "x": 21,
+          "y": 432,
+          "w": 0,
+          "h": 40,
+          "right": 21,
+          "bottom": 472
+        },
+        "version": {
+          "x": 21,
+          "y": 432,
+          "w": 36,
+          "h": 17,
+          "right": 57,
+          "bottom": 449
+        },
+        "scope": {
+          "x": 21,
+          "y": 455,
+          "w": 40,
+          "h": 17,
+          "right": 61,
+          "bottom": 472
+        },
+        "scopeLines": 1,
+        "scopeWhiteSpace": "normal",
+        "actions": {
+          "x": 31,
+          "y": 420,
+          "w": 240,
+          "h": 28,
+          "right": 271,
+          "bottom": 448
+        },
+        "buttons": [
+          {
+            "text": "Check version",
+            "x": 31,
+            "y": 420,
+            "w": 97,
+            "h": 28,
+            "right": 128,
+            "bottom": 448
+          },
+          {
+            "text": "Upgrade",
+            "x": 132,
+            "y": 420,
+            "w": 69,
+            "h": 28,
+            "right": 202,
+            "bottom": 448
+          },
+          {
+            "text": "Remove",
+            "x": 206,
+            "y": 420,
+            "w": 66,
+            "h": 28,
+            "right": 271,
+            "bottom": 448
+          }
+        ],
+        "btnBottomBeyondRow": -33,
+        "btnRightBeyondRow": 21,
+        "actionsBottomBeyondRow": -33
+      }
+    ],
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 260,
+      "h": 622,
+      "right": 260,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622
+  },
+  "packages@290": {
+    "viewport": {
+      "w": 290,
+      "h": 760
+    },
+    "rows": [
+      {
+        "name": "npm:@example/pi-tools@1.0.0",
+        "row": {
+          "x": 10,
+          "y": 388,
+          "w": 270,
+          "h": 93,
+          "right": 280,
+          "bottom": 481
+        },
+        "rowOverflow": "visible",
+        "rowHeight": "92.5px",
+        "rowFlexWrap": "nowrap",
+        "main": {
+          "x": 21,
+          "y": 397,
+          "w": 0,
+          "h": 75,
+          "right": 21,
+          "bottom": 472
+        },
+        "title": {
+          "x": 21,
+          "y": 397,
+          "w": 0,
+          "h": 33,
+          "right": 21,
+          "bottom": 430
+        },
+        "titleLines": 1,
+        "sub": {
+          "x": 21,
+          "y": 432,
+          "w": 0,
+          "h": 40,
+          "right": 21,
+          "bottom": 472
+        },
+        "version": {
+          "x": 21,
+          "y": 432,
+          "w": 36,
+          "h": 17,
+          "right": 57,
+          "bottom": 449
+        },
+        "scope": {
+          "x": 21,
+          "y": 455,
+          "w": 40,
+          "h": 17,
+          "right": 61,
+          "bottom": 472
+        },
+        "scopeLines": 1,
+        "scopeWhiteSpace": "normal",
+        "actions": {
+          "x": 31,
+          "y": 420,
+          "w": 240,
+          "h": 28,
+          "right": 271,
+          "bottom": 448
+        },
+        "buttons": [
+          {
+            "text": "Check version",
+            "x": 31,
+            "y": 420,
+            "w": 97,
+            "h": 28,
+            "right": 128,
+            "bottom": 448
+          },
+          {
+            "text": "Upgrade",
+            "x": 132,
+            "y": 420,
+            "w": 69,
+            "h": 28,
+            "right": 202,
+            "bottom": 448
+          },
+          {
+            "text": "Remove",
+            "x": 206,
+            "y": 420,
+            "w": 66,
+            "h": 28,
+            "right": 271,
+            "bottom": 448
+          }
+        ],
+        "btnBottomBeyondRow": -33,
+        "btnRightBeyondRow": -9,
+        "actionsBottomBeyondRow": -33
+      }
+    ],
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 290,
+      "h": 622,
+      "right": 290,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622
+  },
+  "packages@360": {
+    "viewport": {
+      "w": 360,
+      "h": 760
+    },
+    "rows": [
+      {
+        "name": "npm:@example/pi-tools@1.0.0",
+        "row": {
+          "x": 10,
+          "y": 362,
+          "w": 340,
+          "h": 93,
+          "right": 350,
+          "bottom": 454
+        },
+        "rowOverflow": "visible",
+        "rowHeight": "92.5px",
+        "rowFlexWrap": "nowrap",
+        "main": {
+          "x": 21,
+          "y": 371,
+          "w": 68,
+          "h": 75,
+          "right": 89,
+          "bottom": 445
+        },
+        "title": {
+          "x": 21,
+          "y": 371,
+          "w": 68,
+          "h": 33,
+          "right": 89,
+          "bottom": 404
+        },
+        "titleLines": 1,
+        "sub": {
+          "x": 21,
+          "y": 406,
+          "w": 68,
+          "h": 40,
+          "right": 89,
+          "bottom": 445
+        },
+        "version": {
+          "x": 21,
+          "y": 406,
+          "w": 36,
+          "h": 17,
+          "right": 57,
+          "bottom": 422
+        },
+        "scope": {
+          "x": 21,
+          "y": 428,
+          "w": 40,
+          "h": 17,
+          "right": 61,
+          "bottom": 445
+        },
+        "scopeLines": 1,
+        "scopeWhiteSpace": "normal",
+        "actions": {
+          "x": 99,
+          "y": 394,
+          "w": 240,
+          "h": 28,
+          "right": 339,
+          "bottom": 422
+        },
+        "buttons": [
+          {
+            "text": "Check version",
+            "x": 99,
+            "y": 394,
+            "w": 97,
+            "h": 28,
+            "right": 196,
+            "bottom": 422
+          },
+          {
+            "text": "Upgrade",
+            "x": 200,
+            "y": 394,
+            "w": 69,
+            "h": 28,
+            "right": 269,
+            "bottom": 422
+          },
+          {
+            "text": "Remove",
+            "x": 273,
+            "y": 394,
+            "w": 66,
+            "h": 28,
+            "right": 339,
+            "bottom": 422
+          }
+        ],
+        "btnBottomBeyondRow": -32,
+        "btnRightBeyondRow": -11,
+        "actionsBottomBeyondRow": -32
+      }
+    ],
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 360,
+      "h": 622,
+      "right": 360,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622
+  }
+}

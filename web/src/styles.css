@@ -5945,6 +5945,42 @@ button {
   font-size: 11px;
 }
 
+/* Short badges must never stack vertically (audit 20261212, spec R7): at 252px
+   the scope badge was squeezed to 22px and rendered as 全 / 局 on two lines. */
+.pkg-scope,
+.pkg-version,
+.pkg-status-broken {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.pkg-check {
+  overflow-wrap: anywhere;
+}
+
+/* Package rows (spec R7): a non-wrapping row let the action block crush the
+   name column to 22px, so the package name broke into three lines and the row
+   grew to 123px — three rows filled the whole tool window. Rows wrap instead:
+   the name keeps a readable minimum, the actions drop to their own line when
+   there is no room beside it. */
+[data-testid="packages-panel"] .panel-row {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 10px;
+}
+[data-testid="packages-panel"] .panel-row-main {
+  flex: 1 1 140px;
+  min-width: 140px;
+}
+[data-testid="packages-panel"] .panel-row-title {
+  overflow-wrap: anywhere;
+}
+[data-testid="packages-panel"] .panel-row-actions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
 .cli-details {
   margin-top: 4px;
   font-size: 11px;

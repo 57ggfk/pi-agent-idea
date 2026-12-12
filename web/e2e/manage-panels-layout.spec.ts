@@ -31,6 +31,52 @@ async function expectInsideContent(page: Page) {
   expect(over).toEqual([]);
 }
 
+/**
+ * Package rows (spec R7): at 252px the non-wrapping row crushed the name column
+ * to 22px — the name broke into three lines, the scope badge rendered as
+ * 全 / 局 on two lines, and the row grew to 123px. A real tool window can be
+ * dragged this narrow, so 260px is a mandatory measurement step.
+ */
+for (const width of [260, 290, 360, 430, 760]) {
+  test(`package rows keep the name, badge and every action readable at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 });
+    await openTab(page, "manage-tab-packages", "packages-panel");
+    const rows = page.getByTestId("package-row");
+    const count = await rows.count();
+    expect(count).toBeGreaterThan(0);
+
+    for (let i = 0; i < count; i += 1) {
+      const row = rows.nth(i);
+      const geo = await row.evaluate((el) => {
+        const rb = el.getBoundingClientRect();
+        const main = el.querySelector(".panel-row-main");
+        const title = el.querySelector(".panel-row-title");
+        const scope = el.querySelector(".pkg-scope");
+        const btns = [...el.querySelectorAll(".panel-row-actions button")];
+        const r = (n: Element | null) => (n ? n.getBoundingClientRect() : null);
+        return {
+          rowBottom: rb.bottom,
+          rowRight: rb.right,
+          mainW: r(main)?.width ?? 0,
+          titleH: r(title)?.height ?? 0,
+          scopeH: r(scope)?.height ?? 0,
+          btnBottomMax: btns.length ? Math.max(...btns.map((b) => b.getBoundingClientRect().bottom)) : 0,
+          btnRightMax: btns.length ? Math.max(...btns.map((b) => b.getBoundingClientRect().right)) : 0,
+        };
+      });
+      // The name column keeps a readable width instead of collapsing.
+      expect(geo.mainW).toBeGreaterThanOrEqual(120);
+      // Name and badge stay on one line each.
+      expect(geo.titleH).toBeLessThan(40);
+      expect(geo.scopeH).toBeLessThanOrEqual(20);
+      // Every action sits fully inside the card.
+      expect(geo.btnBottomMax).toBeLessThanOrEqual(geo.rowBottom + 1);
+      expect(geo.btnRightMax).toBeLessThanOrEqual(geo.rowRight + 1);
+    }
+    await expectInsideContent(page);
+  });
+}
+
 for (const width of [360, 430, 760]) {
   test(`Packages toolbar keeps every control inside the panel at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
