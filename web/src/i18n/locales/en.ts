@@ -619,6 +619,8 @@ export const en = {
   "cprov.addClose": "Hide form",
   "cprov.editDef": "Edit definition",
   "cprov.editDefClose": "Hide editor",
+  "cprov.deleteDef": "Delete definition",
+  "provider.deleteCred": "Remove credential",
   "cprov.deleteDefTitle": "Delete custom provider",
   "cprov.deleteDefMessage": "Remove 「{{name}}」 from models.json? Other providers are not touched.",
   "cprov.deleted": "Deleted {{name}}.",
