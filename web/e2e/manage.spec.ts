@@ -60,15 +60,15 @@ test.describe("manage view (MockBridge)", () => {
     await openMcp(page);
     // The user asked for exactly this: visible, but no remove / disable /
     // sign-in — those belong to the IDE's switch, not to this panel.
-    const row = page.locator('[data-testid="mcp-server-row"]', { hasText: "jetbrains-mcp-iu" });
+    const row = page.locator('[data-testid="mcp-server-row"]', { hasText: "jetbrains" });
     await expect(row).toBeVisible();
     await expect(row).toContainText("this IDE's session");
-    await expect(page.getByTestId("mcp-remove-jetbrains-mcp-iu")).toHaveCount(0);
-    await expect(page.getByTestId("mcp-toggle-jetbrains-mcp-iu")).toHaveCount(0);
-    await expect(page.getByTestId("mcp-readonly-jetbrains-mcp-iu")).toBeVisible();
+    await expect(page.getByTestId("mcp-remove-jetbrains")).toHaveCount(0);
+    await expect(page.getByTestId("mcp-toggle-jetbrains")).toHaveCount(0);
+    await expect(page.getByTestId("mcp-readonly-jetbrains")).toBeVisible();
     // The read-only probes are still there.
-    await expect(page.getByTestId("mcp-probe-jetbrains-mcp-iu")).toBeVisible();
-    await expect(page.getByTestId("mcp-tools-jetbrains-mcp-iu")).toBeVisible();
+    await expect(page.getByTestId("mcp-probe-jetbrains")).toBeVisible();
+    await expect(page.getByTestId("mcp-tools-jetbrains")).toBeVisible();
   });
 
   test("the prompts panel explains why a command name is refused", async ({ page }) => {

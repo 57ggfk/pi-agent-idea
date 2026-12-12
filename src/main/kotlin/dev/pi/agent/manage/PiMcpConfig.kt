@@ -592,10 +592,15 @@ object PiMcpConfig {
 
     /**
      * One-time migration (spec 20261211-104919): remove every legacy global
-     * `jetbrains-mcp*` entry from ~/.pi/agent/mcp.json. pi gives mcp.json
-     * precedence over extension-registered servers, so leaving an old entry
-     * would shadow the session-level registration. Uses the same backup +
-     * validate + atomic-move path as [remove]; no-op when no such entry exists.
+     * `jetbrains-mcp` / `jetbrains-mcp-*` entry from ~/.pi/agent/mcp.json.
+     * pi gives mcp.json precedence over extension-registered servers, so
+     * leaving an old entry would shadow the session-level registration. Uses
+     * the same backup + validate + atomic-move path as [remove]; no-op when
+     * no such entry exists.
+     *
+     * The match stays on the OLD prefix even though new registrations now
+     * default to plain `jetbrains`: that name is a live default, not a
+     * leftover, and must survive this cleanup.
      */
     fun removeLegacyJetbrainsEntries(
         agentDir: File = PiCliRunner.agentDir(),
@@ -608,8 +613,13 @@ object PiMcpConfig {
             return Outcome(false, refuseMessage(file, e))
         }
         val servers = root[SERVERS_KEY] as? JsonObject ?: return Outcome(true)
+        // The OLD prefix, literally: `jetbrains-mcp` and `jetbrains-mcp-*`.
+        // The default name for new registrations is now plain `jetbrains`,
+        // and widening this to a bare prefix would delete an entry a user
+        // may have written on purpose.
         val legacy = servers.keys.filter {
-            it == JetBrainsMcpServer.SERVER_NAME || it.startsWith(JetBrainsMcpServer.SERVER_NAME + "-")
+            it == JetBrainsMcpServer.LEGACY_SERVER_NAME ||
+                it.startsWith(JetBrainsMcpServer.LEGACY_SERVER_NAME + "-")
         }
         if (legacy.isEmpty()) return Outcome(true)
         val updatedServers = buildJsonObject {

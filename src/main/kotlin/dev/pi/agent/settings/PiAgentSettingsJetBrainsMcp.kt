@@ -57,7 +57,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             url: String,
             exposure: String = JetBrainsMcpServer.DEFAULT_EXPOSURE,
         ): JsonObject = buildJsonObject {
-            put("name", name.trim().ifBlank { JetBrainsMcpServer.SERVER_NAME })
+            put("name", JetBrainsMcpServer.resolveServerName(name))
             put("url", url.trim())
             put("exposure", exposure.trim().ifBlank { JetBrainsMcpServer.DEFAULT_EXPOSURE })
         }
@@ -100,8 +100,12 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         val ideState = JetBrainsMcpServer.currentIdeEndpoint()
         val detected = ideState.endpoint
 
-        val ideCode = JetBrainsMcpServer.ideProductCode() ?: "unknown"
-        val nameField = JTextField(JetBrainsMcpServer.serverName(ideCode))
+        // The default is plain `jetbrains`; whatever the user types here
+        // still wins (a blank field falls back to the default). A stored
+        // OLD default is shown as the new default, so it never looks typed.
+        val nameField = JTextField(
+            JetBrainsMcpServer.resolveServerName(PiAgentSettings.getInstance().jetbrainsMcpName()),
+        )
         // The port is detected, never typed: it is read-only (FR-010).
         val portField = JTextField(detected?.port?.toString() ?: "").apply {
             isEditable = false
@@ -175,7 +179,9 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         fun refresh() {
             val endpoint = currentEndpoint()
             val exposureMode = exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE
-            val session = JetBrainsMcpServer.sessionRegistration(ideCode)
+            // This IDE process's own marker: another instance of the same
+            // product has its own, and must never be reported as ours.
+            val session = JetBrainsMcpServer.sessionRegistration()
             enabledBox.isEnabled = endpoint != null
             exposure.isEnabled = endpoint != null
             refreshHint()
@@ -210,7 +216,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
                 settings.setJetbrainsMcpName(nameField.getText())
                 JetBrainsMcpServer.syncSessionConfig(
                     enabled = true,
-                    serverName = nameField.getText().trim().ifBlank { JetBrainsMcpServer.serverName(ideCode) },
+                    serverName = JetBrainsMcpServer.resolveServerName(nameField.getText()),
                     exposure = mode,
                 )
             }
@@ -241,7 +247,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             settings.setJetbrainsMcpExposure(exposureMode)
             val (written, _) = JetBrainsMcpServer.syncSessionConfig(
                 enabled = on,
-                serverName = nameField.getText().trim().ifBlank { JetBrainsMcpServer.serverName(ideCode) },
+                serverName = JetBrainsMcpServer.resolveServerName(nameField.getText()),
                 exposure = exposureMode,
             )
             val outcome = when {
@@ -343,8 +349,7 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         if (settings.jetbrainsMcpEnabled() && detected != null) {
             JetBrainsMcpServer.syncSessionConfig(
                 enabled = true,
-                serverName = settings.jetbrainsMcpName()
-                    ?: nameField.getText().trim().ifBlank { JetBrainsMcpServer.serverName(ideCode) },
+                serverName = JetBrainsMcpServer.resolveServerName(settings.jetbrainsMcpName()),
                 exposure = settings.jetbrainsMcpExposure()
                     ?: (exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE),
             )

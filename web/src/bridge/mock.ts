@@ -507,7 +507,7 @@ export class MockBridge implements Bridge {
     // The plugin's own session-level server (spec 20261211-145322): read-only,
     // provided by the running IDE, so it is in no config file.
     {
-      name: "jetbrains-mcp-iu",
+      name: "jetbrains",
       state: "connected",
       enabled: true,
       scope: "session",

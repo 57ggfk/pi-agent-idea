@@ -38,8 +38,26 @@ import java.io.File
  */
 object JetBrainsMcpServer {
 
-    /** The name the IDE's server is registered under in pi's mcp.json. */
-    const val SERVER_NAME = "jetbrains-mcp"
+    /**
+     * The default name this IDE's server is registered under.
+     *
+     * Plain `jetbrains`: no `-mcp`, no product code. Every IDE owns its
+     * own pi process and therefore its own in-memory registry, so two IDEs
+     * using the same name never collide — the suffix only ever served as a
+     * label for humans. A name typed in Settings wins over this default.
+     */
+    const val SERVER_NAME = "jetbrains"
+
+    /**
+     * The name older builds registered under in pi's global mcp.json.
+     *
+     * Kept ONLY so [PiMcpConfig.removeLegacyJetbrainsEntries] can still clean
+     * those entries up (mcp.json takes precedence over the session-level
+     * registration, so a leftover entry would shadow it). It is never used
+     * for a new registration, and the new default `jetbrains` must NOT be
+     * swept by that cleanup: a user may have written such an entry on purpose.
+     */
+    const val LEGACY_SERVER_NAME = "jetbrains-mcp"
 
     /** The streamable-HTTP route the IDE serves (the SSE route is /sse). */
     const val DEFAULT_PATH = "/stream"
@@ -100,7 +118,12 @@ object JetBrainsMcpServer {
     ) {
         /** The endpoint as pi's mcp.json wants it. */
         fun asServerEntry(exposure: String = DEFAULT_EXPOSURE): JsonObject = buildJsonObject {
-            put("name", JsonPrimitive(SERVER_NAME))
+            // The file-based (global mcp.json) entry, as older builds wrote
+            // it. New registrations never use this path — they are
+            // session-level and default to [SERVER_NAME] — so the name here
+            // stays the legacy one that [PiMcpConfig.removeLegacyJetbrainsEntries]
+            // knows how to clean up.
+            put("name", JsonPrimitive(LEGACY_SERVER_NAME))
             put("url", JsonPrimitive(url))
             put("exposure", JsonPrimitive(exposure))
             put("description", JsonPrimitive("IntelliJ IDEA MCP server"))
@@ -236,6 +259,7 @@ object JetBrainsMcpServer {
      * @param serverName the name to register under
      * @param exposure deferred / direct
      * @param pid the IDE process to look up (this one by default)
+     * @param tempDir where the session files live (system temp by default)
      * @return the outcome plus the endpoint that was used (null when the
      *   IDE's MCP server is off — the caller says so instead of guessing)
      */
@@ -246,9 +270,12 @@ object JetBrainsMcpServer {
         configDir: File = PathManager.getConfigDir().toFile(),
         discoveryDir: File = discoveryDir(),
         pid: Long = ProcessHandle.current().pid(),
+        tempDir: File = systemTempDir(),
     ): Pair<Boolean, Endpoint?> {
-        val config = sessionConfigFile(ideCodeOrUnknown())
-        val marker = sessionMarkerFile(ideCodeOrUnknown())
+        // This process's own pair, and nothing else: enabling writes it,
+        // disabling deletes exactly it — never another instance's files.
+        val config = sessionConfigFile(ideCodeOrUnknown(), pid, tempDir)
+        val marker = sessionMarkerFile(ideCodeOrUnknown(), pid, tempDir)
         if (!enabled) {
             runCatching { if (config.isFile) config.delete() }
             runCatching { if (marker.isFile) marker.delete() }
@@ -442,7 +469,7 @@ object JetBrainsMcpServer {
         return runCatching {
             val root = Json.parseToJsonElement(file.readText()) as? JsonObject
             val servers = root?.get("mcpServers") as? JsonObject
-            servers?.containsKey(SERVER_NAME) == true
+            servers?.containsKey(LEGACY_SERVER_NAME) == true
         }.getOrDefault(false)
     }
 
@@ -461,11 +488,11 @@ object JetBrainsMcpServer {
         if (!file.isFile) return null
         return runCatching {
             val root = Json.parseToJsonElement(file.readText()).jsonObject
-            val entry = root["mcpServers"]?.jsonObject?.get(SERVER_NAME) ?: return null
+            val entry = root["mcpServers"]?.jsonObject?.get(LEGACY_SERVER_NAME) ?: return null
             val obj = entry.jsonObject
             val url = obj["url"]?.jsonPrimitive?.content ?: return null
             val exposure = obj["exposure"]?.jsonPrimitive?.content ?: DEFAULT_EXPOSURE
-            RegisteredEntry(name = SERVER_NAME, url = url, exposure = exposure)
+            RegisteredEntry(name = LEGACY_SERVER_NAME, url = url, exposure = exposure)
         }.getOrNull()
     }
 
@@ -483,31 +510,90 @@ object JetBrainsMcpServer {
 
     /**
      * This IDE's product code (IU / WS / PY …), or null when it cannot be
-     * told. Used for the per-IDE server name and the session config files.
+     * told. Used for the session config file names (the server name no
+     * longer carries it).
      */
     fun ideProductCode(): String? = runCatching {
         com.intellij.openapi.application.ApplicationInfo.getInstance().build.productCode
     }.getOrNull()?.takeIf { it.isNotBlank() }
 
     /**
-     * The server name this IDE registers under: `jetbrains-mcp-<ideCode>`
-     * (IU / WS / PY …). Distinct per IDE so two IDEs running the same project
-     * never overwrite each other's registration (FR-003).
+     * The default server name this IDE registers under: plain `jetbrains`.
+     *
+     * The product code no longer rides along (2026-12-12): the suffix was
+     * only a label for humans, and each IDE's registration lives in its own
+     * pi process. A name the user typed in Settings still wins — see
+     * `PiAgentSettings.jetbrainsMcpName()`, which every caller prefers over
+     * this default.
      */
-    fun serverName(ideCode: String): String =
-        "$SERVER_NAME-${ideCode.lowercase()}".trimEnd('-')
+    fun serverName(): String = SERVER_NAME
+
+    /**
+     * The old default name this IDE's product code produced, e.g.
+     * `jetbrains-mcp-iu`. Older builds pre-filled the settings field with it
+     * and saved it whenever the switch was toggled.
+     */
+    fun legacyServerName(ideCode: String): String =
+        "$LEGACY_SERVER_NAME-${ideCode.lowercase()}"
+
+    /**
+     * The name to register under, given what Settings holds.
+     *
+     * A name the user typed wins. A blank field, or nothing stored at all,
+     * falls back to the default.
+     *
+     * Exactly TWO values are treated as "not typed", because older builds
+     * pre-filled the field with their own default and saved it whenever the
+     * switch was toggled — an install that was ever switched on carries the
+     * old name without the user having chosen it, and honouring that would
+     * keep the old name forever:
+     *
+     *  - `jetbrains-mcp` (the oldest default, no product code), and
+     *  - `jetbrains-mcp-<this IDE's product code>`.
+     *
+     * Anything else — including another product's old default, or a name the
+     * user typed that merely looks like the old prefix — is the user's and is
+     * returned untouched.
+     */
+    fun resolveServerName(stored: String?, ideCode: String = ideCodeOrUnknown()): String {
+        val name = stored?.trim().orEmpty()
+        if (name.isEmpty()) return SERVER_NAME
+        val lower = name.lowercase()
+        val isOldDefault = lower == LEGACY_SERVER_NAME || lower == legacyServerName(ideCode)
+        return if (isOldDefault) SERVER_NAME else name
+    }
+
+    /** The system temp dir the session files live in. */
+    private fun systemTempDir(): File = File(System.getProperty("java.io.tmpdir"))
 
     /**
      * The per-session config the extension reads: a small JSON in the system
      * temp dir (url / exposure / serverName / markerPath — no credentials).
      * The IDE writes it when the user registers; pi reads it on every start.
+     *
+     * The name carries THIS IDE process's pid:
+     * `pi-jetbrains-mcp-<ideCode>-<pid>.json`. The product code alone was
+     * not enough — two instances of the same product (two IDEAs, or two
+     * versions of one IDE) shared one pair of files, so whichever started
+     * last overwrote the other and the first one went on to read the second
+     * one's URL and drive the wrong IDE. Endpoint detection was already keyed
+     * by pid; these files now are too.
+     *
+     * Files named after the product code alone (older builds) are never read
+     * as this process's: they belong to no live instance this build knows.
      */
-    fun sessionConfigFile(ideCode: String): File =
-        File(File(System.getProperty("java.io.tmpdir")), "pi-jetbrains-mcp-$ideCode.json")
+    fun sessionConfigFile(
+        ideCode: String = ideCodeOrUnknown(),
+        pid: Long = ProcessHandle.current().pid(),
+        tempDir: File = systemTempDir(),
+    ): File = File(tempDir, "pi-jetbrains-mcp-$ideCode-$pid.json")
 
     /** Where the extension reports what happened (registered / unsupported / error). */
-    fun sessionMarkerFile(ideCode: String): File =
-        File(File(System.getProperty("java.io.tmpdir")), "pi-jetbrains-mcp-$ideCode.marker.json")
+    fun sessionMarkerFile(
+        ideCode: String = ideCodeOrUnknown(),
+        pid: Long = ProcessHandle.current().pid(),
+        tempDir: File = systemTempDir(),
+    ): File = File(tempDir, "pi-jetbrains-mcp-$ideCode-$pid.marker.json")
 
     /**
      * The scope the manage panel shows for a server the plugin provides at
@@ -579,17 +665,22 @@ object JetBrainsMcpServer {
     fun sessionEntry(
         enabled: Boolean,
         ideCode: String = ideCodeOrUnknown(),
-        configFile: File = sessionConfigFile(ideCode),
-        markerFile: File = sessionMarkerFile(ideCode),
+        pid: Long = ProcessHandle.current().pid(),
+        tempDir: File = systemTempDir(),
+        configFile: File = sessionConfigFile(ideCode, pid, tempDir),
+        markerFile: File = sessionMarkerFile(ideCode, pid, tempDir),
         endpointUrl: String? = null,
         exposureOverride: String? = null,
     ): JsonObject? {
         if (!enabled) return null
+        // Only this process's own pair: another instance of the same product
+        // has its own files, and a row built from them would point the user's
+        // probes at the wrong IDE.
         val config = readSessionConfig(configFile)
-        val marker = readSessionRegistration(markerFile, serverName(ideCode))
+        val marker = readSessionRegistration(markerFile, serverName())
         val name = config?.serverName?.takeIf { it.isNotBlank() }
             ?: marker?.serverName?.takeIf { it.isNotBlank() }
-            ?: serverName(ideCode)
+            ?: serverName()
         // The endpoint comes from the session config, else from what the
         // extension registered, else from this IDE's live endpoint: the
         // config file lives in the temp dir, which the OS may clear at any
@@ -633,14 +724,18 @@ object JetBrainsMcpServer {
      * requested). The settings page uses it to show the session-level state
      * instead of the global mcp.json (FR-005).
      */
-    fun sessionRegistration(ideCode: String): SessionRegistration? {
-        val file = sessionMarkerFile(ideCode)
+    fun sessionRegistration(
+        ideCode: String = ideCodeOrUnknown(),
+        pid: Long = ProcessHandle.current().pid(),
+        tempDir: File = systemTempDir(),
+    ): SessionRegistration? {
+        val file = sessionMarkerFile(ideCode, pid, tempDir)
         if (!file.isFile) return null
         return runCatching {
             val root = Json.parseToJsonElement(file.readText()).jsonObject
             SessionRegistration(
                 ok = root["ok"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: false,
-                serverName = root["serverName"]?.jsonPrimitive?.content ?: serverName(ideCode),
+                serverName = root["serverName"]?.jsonPrimitive?.content ?: serverName(),
                 url = root["url"]?.jsonPrimitive?.content ?: "",
                 exposure = root["exposure"]?.jsonPrimitive?.content ?: "",
                 message = root["message"]?.jsonPrimitive?.content ?: "",
