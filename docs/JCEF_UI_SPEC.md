@@ -80,6 +80,12 @@
 - **规则**：①短标签徽标（作用域、版本、状态等 2–4 字标签）必须 `white-space: nowrap` + `flex-shrink: 0`，任何宽度下都不许竖排——徽标可读性优先于名称列的宽度；②列表行的主区必须有最小可读宽度（≥ 120px），窄到放不下时让操作区整体换到下一行，而不是把主区压成竖条；③**量测与断言档位必须包含 260px**——工具窗真机可拖到 250px 上下，只测 360px 会漏掉这一类塌陷（2026-12-12 教训）。
 - **验证**：260 / 290 / 360 / 430 / 760px 五档，断言 `.pkg-scope` 高度 ≤ 20px（单行）、标题高度 < 40px、按钮上下左右都在卡片内、主区宽度 ≥ 120px；见 `web/e2e/manage-panels-layout.spec.ts`。截图：`before-packages-{260,290}.png` → `after-packages-{260,290}.png`。
 
+### R8 — 编辑表单必须预填并保住表单之外的字段（2026-12-12，P0）
+
+- **问题**：MCP 服务器行原本只有「移除」，改参数只能先删后加。pi 1.7.0 没有 `mcp update`，`pi mcp add` 是整条替换（`addMcpServerConfig` 直接 `target[name]=config`），走它会把 `enabled: false`、`timeout`、`toolExposure`、`oauth` 一起丢掉；OAuth 凭据按「名称 + URL」存在 `mcp-auth.json`，改名等于换一台服务器、要重新登录。
+- **规则**：①编辑是**就地重写**表单拥有的字段（command/args/env/cwd/url/headers/exposure/description/type），其余键原样保留，条目在文件中的位置不变；②编辑表单只展示并回写表单拥有的字段，`oauth` / `toolExposure` / `timeout` **不过桥**（凭据零托管）；③名称只读展示、不可改；④任何校验失败或写入失败都必须在第一次写之前返回，原文件逐字节不变，表单保留已输入内容供修正；⑤JetBrains 会话级条目保持只读，不给编辑入口。
+- **验证**：260 / 290 / 360px 三档断言编辑入口与展开的表单都在内容区内、行主区 ≥ 120px、标题 < 40px、作用域徽标 ≤ 20px；预填 / 保存后列表反映新值 / 失败不破坏原配置 / 只读行无入口各有断言，见 `web/e2e/mcp-edit.spec.ts`；后端写入与保留见 `PiMcpConfigUpdateTest`。
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；

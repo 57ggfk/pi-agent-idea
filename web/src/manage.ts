@@ -1,4 +1,5 @@
 import { rpc } from "./bridge/types";
+import type { McpEntryConfig } from "./lib/mcpEditForm";
 import type { Bridge, BridgeMethod } from "./bridge/types";
 
 export interface CliOutcome {
@@ -102,6 +103,11 @@ export interface McpToolsResult extends CliOutcome {
 export interface McpListResult extends CliOutcome {
   raw?: { servers?: McpServerInfo[]; errors?: unknown[]; note?: string };
   text?: string;
+}
+
+/** The saved entry `manage.mcpGet` answers with — only what the edit form owns. */
+export interface McpGetResult extends CliOutcome {
+  entry?: McpEntryConfig;
 }
 
 export interface McpSetEnabledResult extends CliOutcome {
@@ -504,6 +510,29 @@ export function manageApi(bridge: Bridge) {
      */
     mcpSetEnabled: (p: { name: string; scope: string; enabled: boolean }) =>
       call<McpSetEnabledResult>("manage.mcpSetEnabled", p),
+    /**
+     * MCP edit (2026-12-12): the saved entry's form fields. The answer never
+     * carries `oauth` / `toolExposure` / `timeout` — the backend keeps them in
+     * the file and copies them across an edit untouched.
+     */
+    mcpGet: (p: { name: string; scope: string }) => call<McpGetResult>("manage.mcpGet", p),
+    /**
+     * Rewrites one saved server in place (pi has no `mcp update`; `pi mcp add`
+     * would replace the whole entry and drop `enabled` / `oauth` /
+     * `toolExposure`). A refusal writes nothing.
+     */
+    mcpUpdate: (p: {
+      name: string;
+      scope: string;
+      command?: string;
+      args?: string[];
+      url?: string;
+      env?: Record<string, string>;
+      headers?: Record<string, string>;
+      cwd?: string;
+      description?: string;
+      exposure?: string;
+    }) => call<CliOutcome & { name?: string; scope?: string }>("manage.mcpUpdate", p),
     /**
      * 033: the explicit registry override travels with the network-touching
      * calls; empty/absent = "follow npm config" (the backend resolves the

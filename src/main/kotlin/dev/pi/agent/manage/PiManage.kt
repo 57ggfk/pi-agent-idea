@@ -181,6 +181,40 @@ object PiManage {
         }
     }
 
+    /**
+     * One saved server's editable fields, for prefilling the edit form.
+     *
+     * The answer carries only what the form owns — `oauth` client secrets,
+     * `toolExposure` and `timeout` never cross the bridge.
+     */
+    fun mcpGet(params: JsonObject): JsonObject {
+        val name = params.string("name") ?: return error("missing name")
+        val scope = params.string("scope") ?: PiMcpConfig.SCOPE_GLOBAL
+        val entry = PiMcpConfig.formEntry(name, scope, params.string("projectPath"))
+            ?: return error("no MCP server named \"$name\" in scope \"$scope\"")
+        return buildJsonObject {
+            put("ok", true)
+            put("entry", entry)
+        }
+    }
+
+    /**
+     * Edits a saved server in place (pi has no `mcp update`; see
+     * [PiMcpConfig.updateServer]). A failed edit writes nothing.
+     */
+    fun mcpUpdate(params: JsonObject): JsonObject {
+        val name = params.string("name") ?: return error("missing name")
+        val scope = params.string("scope") ?: PiMcpConfig.SCOPE_GLOBAL
+        val outcome = PiMcpConfig.updateServer(params, scope, params.string("projectPath"))
+        return buildJsonObject {
+            put("ok", outcome.ok)
+            put("name", name)
+            put("scope", scope)
+            put("error", outcome.error ?: "")
+            put("warning", outcome.warning ?: "")
+        }
+    }
+
     fun mcpLogin(params: JsonObject): JsonObject {
         val name = params.string("name") ?: return error("missing name")
         return cliToElement(PiCliRunner.run(listOf("mcp", "login", name, "--timeout", "120"), timeoutSeconds = 150))

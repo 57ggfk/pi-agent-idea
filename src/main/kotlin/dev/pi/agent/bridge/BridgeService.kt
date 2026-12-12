@@ -197,6 +197,11 @@ class BridgeService(private val project: Project) : Disposable {
                 "manage.mcpTools" -> dev.pi.agent.manage.PiMcpProbe.mcpTools(withProjectPath(params))
                 "manage.mcpAdd" -> dev.pi.agent.manage.PiManage.mcpAdd(withProjectPath(params))
                 "manage.mcpRemove" -> dev.pi.agent.manage.PiManage.mcpRemove(withProjectPath(params))
+                // MCP edit (2026-12-12): the saved entry for prefilling the form,
+                // and the in-place rewrite itself. Both resolve .pi/mcp.json
+                // against the project, like setEnabled.
+                "manage.mcpGet" -> dev.pi.agent.manage.PiManage.mcpGet(withProjectPath(params))
+                "manage.mcpUpdate" -> dev.pi.agent.manage.PiManage.mcpUpdate(withProjectPath(params))
                 "manage.mcpSetEnabled" -> dev.pi.agent.manage.PiManage.mcpSetEnabled(withProjectPath(params))
                 "manage.mcpLogin" -> dev.pi.agent.manage.PiManage.mcpLogin(params)
                 "manage.mcpLogout" -> dev.pi.agent.manage.PiManage.mcpLogout(params)

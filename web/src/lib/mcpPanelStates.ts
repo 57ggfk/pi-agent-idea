@@ -16,7 +16,7 @@ export function showsEmptyState(loading: boolean, serverCount: number): boolean 
 // The plugin registers the IDE's MCP server at runtime through a pi
 // extension, so it lives in no mcp.json and pi's own list never reports it.
 // The panel shows it as a READ-ONLY row: the switch that governs it is in
-// Settings, and the row may not remove, disable or sign in to it.
+// Settings, and the row may not remove, disable, sign in to or edit it.
 
 export interface McpRowLike {
   readonly?: boolean;
@@ -53,18 +53,20 @@ export interface McpRowActions {
   logout: boolean;
   /** Remove the server — writes a config file. */
   remove: boolean;
+  /** Edit the server's parameters — writes the config file that defines it. */
+  edit: boolean;
 }
 
 /**
  * The actions a row may offer.
  *
  * A session-level server has no config file to write, so every action that
- * would write one is off: it cannot be removed, disabled or signed in to.
- * The two probes stay — they only read.
+ * would write one is off: it cannot be removed, disabled, signed in to or
+ * edited. The two probes stay — they only read.
  */
 export function rowActions(server: McpRowLike): McpRowActions {
   if (isSessionServer(server)) {
-    return { probe: true, tools: true, toggle: false, login: false, logout: false, remove: false };
+    return { probe: true, tools: true, toggle: false, login: false, logout: false, remove: false, edit: false };
   }
-  return { probe: true, tools: true, toggle: true, login: true, logout: true, remove: true };
+  return { probe: true, tools: true, toggle: true, login: true, logout: true, remove: true, edit: true };
 }

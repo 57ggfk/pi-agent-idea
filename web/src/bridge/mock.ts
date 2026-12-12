@@ -225,6 +225,14 @@ function marketFixture(): Array<{
   return [...curated, ...filler].map((p) => ({ ...p, linkRepo: webRepoUrl(p.linkRepo) }));
 }
 
+/** The keys the MCP form owns; every other key on an entry is preserved. */
+const MCP_FORM_OWNED_KEYS = [
+  "command", "args", "env", "cwd", "url", "headers", "exposure", "description", "type",
+];
+
+/** pi's exposure vocabulary; anything else is a typo, not a new mode. */
+const MCP_EXPOSURES = new Set(["codemode", "deferred", "direct", "hidden"]);
+
 /** bridge method / rpc command → the source id it feeds (spec 003). */
 const METHOD_SOURCE: Record<string, string> = {
   "files.list": "files",
@@ -510,6 +518,47 @@ export class MockBridge implements Bridge {
       source: "JetBrains IDE (this session)",
     },
   ];
+  /**
+   * The saved entries as the backend's file holds them, keyed by
+   * `${scope}:${name}` — including the keys the form does not own
+   * (`timeout`, `toolExposure`, `oauth`), so an edit can be shown to leave
+   * them alone (the real write is [PiMcpConfig.updateServer]).
+   */
+  private mcpConfigs = new Map<string, Record<string, unknown>>([
+    [
+      "global:filesystem",
+      {
+        command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-filesystem", "."],
+        env: { FS_ROOT: "/tmp/mock-project" },
+        cwd: "/tmp/mock-project",
+        description: "Read and write files",
+        exposure: "deferred",
+        timeout: 30,
+        toolExposure: { read_file: "direct" },
+      },
+    ],
+    [
+      "global:docs",
+      {
+        url: "https://docs.example.com/mcp",
+        headers: { Authorization: "Bearer mock" },
+        description: "Search the product docs",
+        exposure: "direct",
+        oauth: { clientId: "mock-client" },
+      },
+    ],
+    [
+      "project:internal-tools",
+      {
+        command: "uvx",
+        args: ["internal-tools"],
+        description: "Internal tooling",
+        exposure: "deferred",
+        enabled: false,
+      },
+    ],
+  ]);
   private readonly addedMcpVm = new Set<string>();
   /** `?mcpoverride=1` — the write lands but another layer still decides the value. */
   private readonly mcpOverride = query()?.get("mcpoverride") === "1";
@@ -1304,6 +1353,105 @@ export class MockBridge implements Bridge {
     };
   }
 
+  /** Deep copy so a snapshot taken before a write cannot be aliased by it. */
+  private static clone<T>(value: T): T {
+    return JSON.parse(JSON.stringify(value)) as T;
+  }
+
+  /**
+   * One saved entry as the edit form needs it: only the fields the form owns,
+   * plus whether the entry defines a server at all. `oauth` (client secrets),
+   * `toolExposure` and `timeout` stay in the file and never cross the bridge.
+   */
+  private mcpFormEntry(name: string, scope: string): Record<string, unknown> | null {
+    const saved = this.mcpConfigs.get(`${scope}:${name}`);
+    if (!saved) return null;
+    const entry: Record<string, unknown> = {
+      name,
+      scope,
+      definesServer: Boolean(saved.command || saved.url || saved.type),
+    };
+    for (const key of MCP_FORM_OWNED_KEYS) {
+      if (key in saved) entry[key] = MockBridge.clone(saved[key]);
+    }
+    if ("enabled" in saved) entry.enabled = saved.enabled;
+    return entry;
+  }
+
+  /** The transport line `pi mcp list` prints for a row, from the saved entry. */
+  private mcpListTransport(row: Record<string, unknown>): { transport?: string } {
+    if (typeof row.transport === "string") return { transport: row.transport };
+    const saved = this.mcpConfigs.get(`${String(row.scope ?? "global")}:${String(row.name ?? "")}`);
+    if (!saved) return {};
+    if (typeof saved.url === "string") return { transport: saved.url };
+    if (typeof saved.command === "string") {
+      return { transport: [saved.command, ...((saved.args as string[] | undefined) ?? [])].join(" ") };
+    }
+    return {};
+  }
+
+  /**
+   * The mock's stand-in for [PiMcpConfig.updateServer]: validate first, write
+   * last, so a refusal leaves the saved entry exactly as it was.
+   */
+  private mcpUpdateEntry(params: Record<string, unknown>): Record<string, unknown> {
+    const name = String(params.name ?? "");
+    const scope = String(params.scope ?? "global");
+    if (scope === "session" || this.mcpServers.some((s) => s.name === name && s.readonly === true)) {
+      return { ok: false, name, scope, error: `"${name}" is read-only — it is provided by this IDE's session, not a config file` };
+    }
+    const saved = this.mcpConfigs.get(`${scope}:${name}`);
+    if (!saved) return { ok: false, name, scope, error: `no MCP server named "${name}" in scope "${scope}"` };
+
+    const command = typeof params.command === "string" && params.command.trim() !== "" ? params.command : null;
+    const url = typeof params.url === "string" && params.url.trim() !== "" ? params.url : null;
+    if (command && url) {
+      return { ok: false, name, scope, error: "a server is either a command or a URL, not both" };
+    }
+    if (!command && !url) return { ok: false, name, scope, error: "a server needs a command or a URL" };
+
+    const exposure = typeof params.exposure === "string" && params.exposure !== "" ? params.exposure : null;
+    if (exposure !== null && !MCP_EXPOSURES.has(exposure)) {
+      return { ok: false, name, scope, error: `unknown exposure: ${exposure}` };
+    }
+    for (const key of ["env", "headers"]) {
+      const map = params[key];
+      if (map === undefined) continue;
+      const bad =
+        typeof map !== "object" ||
+        map === null ||
+        Array.isArray(map) ||
+        Object.values(map as Record<string, unknown>).some((v) => typeof v !== "string");
+      if (bad) return { ok: false, name, scope, error: `${key} must be KEY=VALUE entries` };
+    }
+
+    // Write: the form-owned keys are rebuilt, everything else is carried over.
+    const next: Record<string, unknown> = {};
+    if (command) {
+      next.command = command;
+      const args = (params.args as string[] | undefined) ?? [];
+      if (args.length > 0) next.args = MockBridge.clone(args);
+      const env = params.env as Record<string, string> | undefined;
+      if (env && Object.keys(env).length > 0) next.env = MockBridge.clone(env);
+      const cwd = typeof params.cwd === "string" && params.cwd.trim() !== "" ? params.cwd : null;
+      if (cwd) next.cwd = cwd;
+    } else {
+      next.url = url;
+      const headers = params.headers as Record<string, string> | undefined;
+      if (headers && Object.keys(headers).length > 0) next.headers = MockBridge.clone(headers);
+    }
+    if ("type" in saved) next.type = command ? "stdio" : "http";
+    const finalExposure = exposure ?? (typeof saved.exposure === "string" ? saved.exposure : null);
+    if (finalExposure !== null) next.exposure = finalExposure;
+    const description = typeof params.description === "string" && params.description.trim() !== "" ? params.description : null;
+    if (description) next.description = description;
+    for (const [key, value] of Object.entries(saved)) {
+      if (!MCP_FORM_OWNED_KEYS.includes(key)) next[key] = MockBridge.clone(value);
+    }
+    this.mcpConfigs.set(`${scope}:${name}`, next);
+    return { ok: true, name, scope, error: "" };
+  }
+
   private handleManage(method: string, params?: unknown): unknown {
     switch (method) {
       case "manage.env": {
@@ -1460,9 +1608,34 @@ export class MockBridge implements Bridge {
       case "manage.mcpList":
         return {
           ok: true,
-          raw: { servers: this.mcpServers.map((s) => ({ ...s })), errors: [] },
+          raw: {
+            servers: this.mcpServers.map((s) => ({ ...s, ...this.mcpListTransport(s) })),
+            errors: [],
+          },
           addedClear: this.addedMcpVm,
         };
+      // MCP edit (2026-12-12): the saved entry for prefilling the form, and
+      // the in-place rewrite. Only the keys the form owns are rewritten.
+      case "manage.mcpGet": {
+        const p = (params ?? {}) as { name?: string; scope?: string };
+        const name = String(p.name ?? "");
+        const scope = String(p.scope ?? "global");
+        if (scope === "session" || this.mcpServers.some((s) => s.name === name && s.readonly === true)) {
+          return { ok: false, error: `"${name}" is read-only — it is provided by this IDE's session, not a config file` };
+        }
+        const entry = this.mcpFormEntry(name, scope);
+        if (!entry) return { ok: false, error: `no MCP server named "${name}" in scope "${scope}"` };
+        return { ok: true, entry };
+      }
+      case "manage.mcpUpdate": {
+        // `?fail=mcp` — the same broken-file refusal mcpSetEnabled reports, so
+        // "a failed write leaves the configuration alone" is assertable. Only
+        // the write consumes the budget: mcpGet must still answer.
+        if (this.shouldFail("mcp")) {
+          return { ok: false, error: "mcp.json is not valid JSON (unexpected token at line 3)" };
+        }
+        return this.mcpUpdateEntry((params ?? {}) as Record<string, unknown>);
+      }
       case "manage.mcpProbe": {
         const p = (params ?? {}) as { name?: string; url?: string };
         const target = String(p.name ?? p.url ?? "filesystem");

@@ -69,6 +69,9 @@ export type BridgeMethod =
   | "manage.mcpLogin"
   | "manage.mcpLogout"
   | "manage.mcpSetEnabled"
+  // MCP edit (2026-12-12): the saved entry for the form, and the in-place rewrite.
+  | "manage.mcpGet"
+  | "manage.mcpUpdate"
   | "manage.packagesList"
   | "manage.packageInstall"
   | "manage.packageRemove"

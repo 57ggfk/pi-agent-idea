@@ -36,7 +36,8 @@ describe("the session-level server row", () => {
   });
 
   it("offers only the read-only probes", () => {
-    // The user asked for it explicitly: no remove, no disable, no sign-in.
+    // The user asked for it explicitly: no remove, no disable, no sign-in,
+    // and no edit — the row lives in no config file, so there is nothing to write.
     const actions = rowActions({ readonly: true });
     expect(actions.probe).toBe(true);
     expect(actions.tools).toBe(true);
@@ -44,6 +45,7 @@ describe("the session-level server row", () => {
     expect(actions.login).toBe(false);
     expect(actions.logout).toBe(false);
     expect(actions.remove).toBe(false);
+    expect(actions.edit).toBe(false);
   });
 
   it("keeps every action for a normal server", () => {
@@ -55,6 +57,7 @@ describe("the session-level server row", () => {
       login: true,
       logout: true,
       remove: true,
+      edit: true,
     });
   });
 });

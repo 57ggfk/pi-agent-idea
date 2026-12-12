@@ -361,6 +361,174 @@ object PiMcpConfig {
         return Outcome(true, warning = if (scope == SCOPE_GLOBAL) null else overrideWarning(name, scope, enabled, projectPath, agentDir))
     }
 
+    // -- edit ----------------------------------------------------------------
+
+    /** The keys the MCP form owns; every other key on an entry is preserved. */
+    private val FORM_OWNED_KEYS = setOf(
+        "command", "args", "env", "cwd", "url", "headers", "exposure", "description", "type",
+    )
+
+    /** True when the entry carries a transport of its own (not a project override). */
+    private fun definesServer(entry: JsonObject): Boolean =
+        entry.containsKey("command") || entry.containsKey("url") || entry.containsKey("type")
+
+    /**
+     * One saved server as the edit form needs it: only the fields the form
+     * owns, plus whether the entry defines a server at all.
+     *
+     * `oauth` (client secrets), `toolExposure` and `timeout` stay in the
+     * file — the form never shows them, so they never cross the bridge
+     * (constitution VI: the plugin does not read credential values).
+     *
+     * Null when that file has no entry of that name.
+     */
+    fun formEntry(
+        name: String,
+        scope: String,
+        projectPath: String?,
+        agentDir: File = PiCliRunner.agentDir(),
+    ): JsonObject? {
+        if (scope != SCOPE_GLOBAL && scope != SCOPE_PROJECT) return null
+        val file = fileFor(scope, projectPath, agentDir) ?: return null
+        if (!file.isFile) return null
+        val servers = runCatching { readServers(file) }.getOrNull() ?: return null
+        val entry = servers[name] as? JsonObject ?: return null
+        return buildJsonObject {
+            put("name", JsonPrimitive(name))
+            put("scope", JsonPrimitive(scope))
+            put("definesServer", JsonPrimitive(definesServer(entry)))
+            FORM_OWNED_KEYS.forEach { key -> entry[key]?.let { put(key, it) } }
+            entry["enabled"]?.let { put("enabled", it) }
+        }
+    }
+
+    /**
+     * Rewrites one saved server in place.
+     *
+     * pi 1.7.0 has no `mcp update`, and `pi mcp add` replaces the whole
+     * entry — an edit through the CLI would silently drop `enabled`,
+     * `timeout`, `toolExposure` and `oauth`. So this rewrites only the keys
+     * the form owns ([FORM_OWNED_KEYS]) and copies every other key from the
+     * saved entry untouched, keeping the server's place in the file.
+     *
+     * A project entry that defines no server is an override of a user-level
+     * server (it only carries `enabled` / `exposure` / `toolExposure`); it is
+     * refused, because the transport it would edit lives in the other file.
+     *
+     * Every refusal happens before the first write, so a failed edit leaves
+     * the file byte-identical.
+     */
+    fun updateServer(
+        params: JsonObject,
+        scope: String,
+        projectPath: String?,
+        agentDir: File = PiCliRunner.agentDir(),
+    ): Outcome {
+        if (scope != SCOPE_GLOBAL && scope != SCOPE_PROJECT) {
+            return Outcome(false, "unknown scope: $scope")
+        }
+        val name = params.stringParam("name")?.trim().orEmpty()
+        if (name.isBlank()) return Outcome(false, "missing name")
+        val file = fileFor(scope, projectPath, agentDir)
+            ?: return Outcome(false, "project path is unknown; cannot edit .pi/mcp.json")
+        if (scope == SCOPE_PROJECT && !PiTrust.isTrusted(projectPath, agentDir)) {
+            return Outcome(
+                false,
+                "project is not trusted, so pi ignores .pi/mcp.json — trust the project first",
+            )
+        }
+        if (!file.isFile) {
+            return Outcome(false, "${file.name} does not exist, so there is nothing to edit")
+        }
+        val root = try {
+            parseObject(file.readText())
+        } catch (e: Exception) {
+            return Outcome(false, refuseMessage(file, e))
+        }
+        val servers = root[SERVERS_KEY] as? JsonObject
+            ?: return Outcome(false, "${file.name} has no \"$SERVERS_KEY\" object")
+        val current = servers[name] as? JsonObject
+            ?: return Outcome(false, "no MCP server named \"$name\" in ${file.name}")
+        if (!definesServer(current)) {
+            return Outcome(
+                false,
+                "\"$name\" in ${file.name} is an override of the user-level server, not a definition — " +
+                    "edit the server it overrides instead",
+            )
+        }
+
+        val command = params.stringParam("command")?.takeIf { it.isNotBlank() }
+        val url = params.stringParam("url")?.takeIf { it.isNotBlank() }
+        when {
+            command != null && url != null ->
+                return Outcome(false, "a server is either a command or a URL, not both")
+            command == null && url == null ->
+                return Outcome(false, "a server needs a command or a URL")
+        }
+
+        // Only a value the form sent is validated; the saved one is pi's own
+        // and may use a vocabulary this build does not know.
+        val requestedExposure = params.stringParam("exposure")?.takeIf { it.isNotBlank() }
+        if (requestedExposure != null && requestedExposure !in EXPOSURES) {
+            return Outcome(false, "unknown exposure: $requestedExposure")
+        }
+        val exposure = requestedExposure
+            ?: (current["exposure"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+        val env = stringMap(params, "env")
+            ?: return Outcome(false, "env must be KEY=VALUE entries")
+        val headers = stringMap(params, "headers")
+            ?: return Outcome(false, "headers must be KEY=VALUE entries")
+        val args = params.arrayParam("args") ?: emptyList()
+        val cwd = params.stringParam("cwd")?.takeIf { it.isNotBlank() }
+        val description = params.stringParam("description")?.takeIf { it.isNotBlank() }
+
+        val updatedEntry = buildJsonObject {
+            if (command != null) {
+                put("command", JsonPrimitive(command))
+                if (args.isNotEmpty()) {
+                    put("args", buildJsonArray { args.forEach { add(JsonPrimitive(it)) } })
+                }
+                if (env.isNotEmpty()) {
+                    put("env", buildJsonObject { env.forEach { (k, v) -> put(k, JsonPrimitive(v)) } })
+                }
+                cwd?.let { put("cwd", JsonPrimitive(it)) }
+            } else {
+                put("url", JsonPrimitive(url!!))
+                if (headers.isNotEmpty()) {
+                    put("headers", buildJsonObject { headers.forEach { (k, v) -> put(k, JsonPrimitive(v)) } })
+                }
+            }
+            // An entry that declares `type` keeps declaring it, following the
+            // new transport — pi rejects a url entry that still says stdio.
+            if (current.containsKey("type")) {
+                put("type", JsonPrimitive(if (command != null) "stdio" else "http"))
+            }
+            exposure?.let { put("exposure", JsonPrimitive(it)) }
+            description?.let { put("description", JsonPrimitive(it)) }
+            // Everything the form does not own survives byte-for-byte.
+            current.forEach { (key, value) ->
+                if (key !in FORM_OWNED_KEYS) put(key, value)
+            }
+        }
+        val updatedRoot = buildJsonObject {
+            root.forEach { (k, v) ->
+                if (k != SERVERS_KEY) {
+                    put(k, v)
+                } else {
+                    put(SERVERS_KEY, buildJsonObject {
+                        servers.forEach { (serverName, entry) ->
+                            put(serverName, if (serverName == name) updatedEntry else entry)
+                        }
+                    })
+                }
+            }
+        }
+        val failure = commit(file, updatedRoot)
+        if (failure != null) return Outcome(false, failure)
+        return Outcome(true)
+    }
+
     /**
      * Removes a server entry from the file that defines it — the same edit
      * `pi mcp remove` makes (the CLI also restarts nothing; pi picks the

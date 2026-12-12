@@ -866,6 +866,16 @@ export const zh: Dict = {
   "manage.mcp.exposureHint": "direct = 模型可直接调用这些工具，但工具描述会计入每轮上下文的 token 开销；deferred = 按需加载、更省 token，但模型可能需要先用 tool_search 发现它们。默认 deferred。",
   "manage.mcp.commandOrUrl": "先填写命令或 URL",
   "manage.mcp.badExposure": "未知的暴露方式",
+  "manage.mcp.edit": "编辑",
+  "manage.mcp.editTitle": "编辑「{{name}}」",
+  "manage.mcp.editTitleTitle": "编辑该服务器的参数",
+  "manage.mcp.save": "保存",
+  "manage.mcp.saved": "已保存「{{name}}」的修改",
+  "manage.mcp.saveFailed": "保存失败，原配置未改动：{{detail}}",
+  "manage.mcp.loadFailed": "无法读取「{{name}}」的当前配置：{{detail}}",
+  "manage.mcp.nameReadonlyTitle": "名称不可修改：pi 没有改名命令，且 OAuth 凭据按「名称 + URL」保存，改名等于换一台服务器",
+  "manage.mcp.overrideReadonly": "这一行只是本项目对用户级服务器的覆盖（启用 / 暴露方式），不含可编辑的连接参数——请编辑它覆盖的那台服务器。",
+  "manage.mcp.editKeeps": "保存后：条目顺序、启用状态与已登录的 OAuth 凭据保持不变；表单之外的字段（timeout、toolExposure、oauth）原样保留。",
 
   // -- 诊断页（036 交付时整页英文，此处补齐）---------------------------------
   "manage.diag.status.ready": "就绪",
