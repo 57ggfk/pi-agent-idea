@@ -7,6 +7,7 @@ import { buildMcpEditPayload, mcpEntryToForm, type McpEntryConfig } from "../../
 import { isFieldRequired, isFieldVisible, type McpProtocol } from "../../lib/mcpProtocol";
 import { isSessionServer, rowActions, scopeTag, showsEmptyState, showsLoadingState } from "../../lib/mcpPanelStates";
 import { describeProbeResult, type ProbeLine } from "../../lib/mcpProbe";
+import { probeParams, removeParams } from "../../lib/mcpRowParams";
 import { McpToolCatalog } from "./McpToolCatalog";
 
 export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> }) {
@@ -138,15 +139,17 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   };
 
   /**
-   * Tests a saved server by name — the backend reads its config from
-   * mcp.json, so the payload carries no secrets across the bridge twice.
+   * Tests a saved server by name and scope — the backend reads its config
+   * from the file that defines it, so the payload carries no secrets across
+   * the bridge twice. A session-level row is addressed by its endpoint
+   * instead; see [probeParams].
    */
-  const testRow = async (args: { name: string; command?: string; url?: string }) => {
+  const testRow = async (args: { name: string; scope: string; url?: string }) => {
     setBusy(true);
     setProbe(null);
     setProbing(args.name);
     try {
-      const res = await api.mcpProbe({ name: args.name, command: args.command, url: args.url });
+      const res = await api.mcpProbe(probeParams(args));
       setProbe(describeProbeResult(res));
     } catch (e) {
       setProbe({ ok: false, kind: "unknown", textKey: "manage.mcp.probe.unknown", params: { detail: (e as Error).message } });
@@ -627,7 +630,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
                 <button
                   className="btn"
                   data-testid={`mcp-probe-${name}`}
-                  onClick={() => void testRow({ name, url: session ? s.url : undefined })}
+                  onClick={() => void testRow({ name, scope: session ? "session" : scope, url: session ? s.url : undefined })}
                   disabled={busy || probing !== null}
                   title={t("manage.mcp.probe.title")}
                 >
@@ -684,7 +687,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
                 <button
                   className="btn btn-abort"
                   data-testid={`mcp-remove-${name}`}
-                  onClick={() => void act(api.mcpRemove({ name }))}
+                  onClick={() => void act(api.mcpRemove(removeParams({ name, scope })))}
                 >
                   {t("manage.mcp.remove")}
                 </button>
