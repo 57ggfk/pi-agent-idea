@@ -2,7 +2,7 @@ import { usePiStore } from "../store/store";
 import { useT } from "../i18n/useT";
 import SessionTitleInput from "./SessionTitleInput";
 import Icon from "./Icon";
-import { piVersionDisplay } from "../lib/piVersion";
+import { piVersionDisplay, piVersionNoteKey } from "../lib/piVersion";
 
 export default function StatusBar() {
   const { t } = useT();
@@ -109,7 +109,10 @@ export default function StatusBar() {
           <span
             className="status-version status-version-split"
             data-testid="status-version"
-            title={t("status.diskVersionTitle", { version: piDiskVersion })}
+            title={t(piVersionNoteKey(version), {
+              version: version.disk,
+              running: version.running,
+            })}
           >
             pi {version.running || "—"} <span className="status-version-arrow">→</span> {version.disk}
           </span>

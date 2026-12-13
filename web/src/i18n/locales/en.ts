@@ -250,7 +250,14 @@ export const en = {
   "status.ctxTitle": "Context window usage",
   "status.costTitle": "Session cost",
   "status.msgs": "{{n}} msgs",
+  // Neutral wording: the two versions differ but cannot be ordered (not
+  // comparable version strings) — never guess a direction here.
   "status.diskVersionTitle": "pi {{version}} is installed on disk — restart pi to use it",
+  // The disk is newer than the running process: restarting upgrades.
+  "status.diskVersionUpgrade": "pi {{version}} is installed on disk, newer than the running {{running}} — restart pi to upgrade to it",
+  // The disk is older than the running process: restarting downgrades, so
+  // say so instead of reusing the sentence above.
+  "status.diskVersionDowngrade": "pi {{version}} is installed on disk, older than the running {{running}} — restarting pi will downgrade to it",
   // 051: the remembered provider is gone — pi started with the default model.
   "status.staleModel": "The provider \"{{provider}}\" you used last time is gone (model {{model}}) — started with the default model instead",
 

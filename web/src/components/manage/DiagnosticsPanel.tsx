@@ -4,7 +4,7 @@ import type { Bridge } from "../../bridge/types";
 import { manageApi, type EnvUpdateResult, type EnvironmentResult, type ToolStatus } from "../../manage";
 import { useT } from "../../i18n/useT";
 import { shortPath } from "../../lib/shortPath";
-import { piVersionDisplay } from "../../lib/piVersion";
+import { piVersionDisplay, piVersionNoteKey } from "../../lib/piVersion";
 import {
   SOURCE_IDS,
   SOURCE_LABEL_KEYS,
@@ -230,10 +230,12 @@ export default function DiagnosticsPanel({ api, bridge }: { api: ReturnType<type
             )}
           </EnvRow>
           {/* US3: the disk moved on — say it in the same words the status
-              bar uses, so the two places read the same. */}
+              bar uses, so the two places read the same. The wording follows the
+              direction: restarting pi picks up the disk version, which is an
+              upgrade when the disk is newer and a downgrade when it is older. */}
           {version.differs ? (
             <div className="diag-env-note" data-testid="env-disk-note">
-              {t("status.diskVersionTitle", { version: diskVersion })}
+              {t(piVersionNoteKey(version), { version: diskVersion, running: piVersion })}
             </div>
           ) : null}
 
