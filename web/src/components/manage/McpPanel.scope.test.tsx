@@ -85,6 +85,19 @@ async function click(container: HTMLElement, testId: string): Promise<void> {
   });
 }
 
+/** Sets a controlled input/select's value the way React expects. */
+async function fill(container: HTMLElement, testId: string, value: string): Promise<void> {
+  const el = container.querySelector<HTMLInputElement | HTMLSelectElement>(`[data-testid="${testId}"]`);
+  if (!el) throw new Error(`no element ${testId}`);
+  const proto = el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+  await act(async () => {
+    setter?.call(el, value);
+    el.dispatchEvent(new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 function lastCall(method: string): unknown {
   return h.calls.filter((c) => c.method === method).at(-1)?.params;
 }
@@ -112,6 +125,74 @@ describe("a user-level row's actions address the user-level file", () => {
 
     await click(container, "mcp-probe-filesystem");
     expect(lastCall("manage.mcpProbe")).toEqual({ name: "filesystem", scope: "global" });
+  });
+});
+
+describe("the add form refuses a name that already exists", () => {
+  it("writes nothing and points at Edit instead of replacing the entry", async () => {
+    // `pi mcp add` replaces the whole entry, so a duplicate name would drop
+    // the stored OAuth credentials, the enabled state, `timeout` and
+    // `toolExposure` behind a success banner.
+    h.servers = [{ name: "docs", scope: "global", state: "connected", tools: ["t"], enabled: true }];
+    const container = await mount();
+
+    await click(container, "mcp-add-toggle");
+    await fill(container, "mcp-add-protocol", "stdio");
+    await fill(container, "mcp-add-name", "docs");
+    await fill(container, "mcp-add-command", "uvx");
+    await click(container, "mcp-add-submit");
+
+    expect(h.calls.some((c) => c.method === "manage.mcpAdd")).toBe(false);
+    const banner = container.querySelector('[data-testid="outcome-banner"]');
+    expect(banner?.textContent ?? "").toContain("already exists");
+    // The form stays open with what was typed.
+    expect(container.querySelector('[data-testid="mcp-add-form"]')).not.toBeNull();
+  });
+
+  it("a project row of the same name does not block it, and a session row says pick another name", async () => {
+    h.servers = [
+      { name: "internal-tools", scope: "project", state: "connected", tools: ["t"], enabled: true },
+      { name: "jetbrains", scope: "session", readonly: true, state: "connected", enabled: true, url: "http://127.0.0.1:64342/stream" },
+    ];
+    const container = await mount();
+
+    // The project row lives in another file: adding the user-level server
+    // overwrites nothing, and that row's Edit refuses, so blocking would be a
+    // dead end.
+    await click(container, "mcp-add-toggle");
+    await fill(container, "mcp-add-protocol", "stdio");
+    await fill(container, "mcp-add-name", "internal-tools");
+    await fill(container, "mcp-add-command", "uvx");
+    await click(container, "mcp-add-submit");
+    expect(lastCall("manage.mcpAdd")).toMatchObject({ name: "internal-tools" });
+    // A successful add closes the form; open it again for the next name.
+    expect(container.querySelector('[data-testid="mcp-add-form"]')).toBeNull();
+
+    // The session row has no Edit to offer, so the wording must not promise one.
+    await click(container, "mcp-add-toggle");
+    await fill(container, "mcp-add-protocol", "stdio");
+    await fill(container, "mcp-add-name", "jetbrains");
+    await fill(container, "mcp-add-command", "uvx");
+    const addsBefore = h.calls.filter((c) => c.method === "manage.mcpAdd").length;
+    await click(container, "mcp-add-submit");
+
+    expect(h.calls.filter((c) => c.method === "manage.mcpAdd").length).toBe(addsBefore);
+    const banner = container.querySelector('[data-testid="outcome-banner"]');
+    expect(banner?.textContent ?? "").toContain("pick another name");
+    expect(banner?.textContent ?? "").not.toContain("Edit");
+  });
+
+  it("a free name is still added", async () => {
+    h.servers = [{ name: "docs", scope: "global", state: "connected", tools: ["t"], enabled: true }];
+    const container = await mount();
+
+    await click(container, "mcp-add-toggle");
+    await fill(container, "mcp-add-protocol", "stdio");
+    await fill(container, "mcp-add-name", "tools");
+    await fill(container, "mcp-add-command", "uvx");
+    await click(container, "mcp-add-submit");
+
+    expect(lastCall("manage.mcpAdd")).toMatchObject({ name: "tools", command: "uvx" });
   });
 });
 

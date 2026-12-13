@@ -112,8 +112,28 @@ object PiManage {
     fun mcpAdd(
         params: JsonObject,
         runner: (List<String>, File?) -> CliResult = { a, d -> PiCliRunner.run(a, workingDir = d) },
+        existingEntry: (String, String, String?) -> JsonObject? = { n, s, p ->
+            PiMcpConfig.entryConfig(n, s, p)
+        },
     ): JsonObject {
         val name = params.string("name") ?: return error("missing name")
+        val local = params.boolean("local") == true
+        // `pi mcp add` is an add-or-replace: it writes the entry whole, so a
+        // name the target file already defines would lose everything the form
+        // does not carry — the stored OAuth credentials, the enabled state,
+        // `timeout`, `toolExposure` — with a success message on top. The panel
+        // refuses such a name too, but its list can be stale (a server added in
+        // the terminal after the panel was opened), so the file is checked
+        // again here, before anything is spawned. Editing is the way to change
+        // an existing entry: it rewrites only the form's fields (R8).
+        val scope = if (local) PiMcpConfig.SCOPE_PROJECT else PiMcpConfig.SCOPE_GLOBAL
+        if (existingEntry(name, scope, params.string("projectPath")) != null) {
+            return error(
+                "a server named \"$name\" already exists in the $scope MCP configuration; " +
+                    "nothing was changed — edit that entry instead, because adding it again would " +
+                    "replace the whole entry and drop its saved credentials and settings",
+            )
+        }
         // pi's grammar is `pi mcp add <server> [options] -- <command> [args…]`:
         // everything after the `--` separator is the server's own argv, so
         // every option has to be emitted BEFORE it. Options appended after the
@@ -131,7 +151,6 @@ object PiManage {
         params.objectEntries("headers").forEach { (k, v) -> args += listOf("--header", "$k=$v") }
         params.string("exposure")?.takeIf { it.isNotBlank() }?.let { args += listOf("--exposure", it) }
         params.string("description")?.takeIf { it.isNotBlank() }?.let { args += listOf("--description", it) }
-        val local = params.boolean("local") == true
         if (local) args += "--local"
 
         // Then the transport itself: a URL, or the command with its own argv.

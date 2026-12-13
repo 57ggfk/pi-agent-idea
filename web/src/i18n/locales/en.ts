@@ -885,6 +885,10 @@ export const en = {
   "manage.mcp.exposureHint": "direct = the model can call the tools directly, but their descriptions count towards every conversation's context. deferred = the tools load on demand, cheaper on tokens — the model may need to discover them via tool_search first. Default is deferred.",
   "manage.mcp.commandOrUrl": "Fill in a command or a URL first",
   "manage.mcp.badExposure": "unknown exposure mode",
+  // A taken name is refused before anything is written: `pi mcp add` replaces
+  // the whole entry, which would drop the saved credentials and settings.
+  "manage.mcp.addDuplicate": "A server named \"{{name}}\" already exists in your user-level MCP configuration. Nothing was changed — use Edit on that row to change its parameters; adding it again would replace the whole entry and drop its saved credentials and settings.",
+  "manage.mcp.addDuplicateSession": "This IDE's session already provides a server named \"{{name}}\". Nothing was changed — pick another name.",
   "manage.mcp.edit": "Edit",
   "manage.mcp.editTitle": "Edit \"{{name}}\"",
   "manage.mcp.editTitleTitle": "Edit this server's parameters",
