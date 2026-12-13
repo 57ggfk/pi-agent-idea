@@ -251,7 +251,12 @@ export const zh: Dict = {
   "status.ctxTitle": "上下文窗口占用",
   "status.costTitle": "会话开销",
   "status.msgs": "{{n}} 条消息",
+  // 中性文案：两版本不同、但无法判断谁新谁旧（版本号不可比较）时用，不误报方向。
   "status.diskVersionTitle": "磁盘上已是 pi {{version}}，重启 pi 后生效",
+  // 磁盘比运行中新：重启即升级。
+  "status.diskVersionUpgrade": "磁盘上已是 pi {{version}}，比运行中的 {{running}} 新；重启 pi 后升级到该版本",
+  // 磁盘比运行中旧：重启会降级，必须明说，不能沿用上面那句。
+  "status.diskVersionDowngrade": "磁盘上是 pi {{version}}，比运行中的 {{running}} 旧；重启 pi 会降级到该版本",
   // 051: 上次记住的 provider 被删了 —— pi 用默认模型跑起来了。
   "status.staleModel": "上次使用的 provider「{{provider}}」已不存在（模型 {{model}}），已改用默认模型启动",
 
