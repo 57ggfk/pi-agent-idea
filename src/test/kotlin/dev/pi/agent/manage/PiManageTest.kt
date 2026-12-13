@@ -125,11 +125,103 @@ class PiManageTest {
 
     private fun addArgs(params: kotlinx.serialization.json.JsonObject): List<String> {
         var captured: List<String> = emptyList()
-        PiManage.mcpAdd(params) { a, _ ->
-            captured = a
-            CliResult(0, "added", "")
-        }
+        // `existingEntry` is injected so these ordering tests never read the
+        // machine's own ~/.pi/agent/mcp.json: a server named "srv" there would
+        // make them fail for a reason that has nothing to do with argv.
+        PiManage.mcpAdd(
+            params,
+            runner = { a, _ ->
+                captured = a
+                CliResult(0, "added", "")
+            },
+            existingEntry = { _, _, _ -> null },
+        )
         return captured
+    }
+
+    // -- mcpAdd refuses a name the target file already defines ----------------
+    //
+    // `pi mcp add` replaces the whole entry, so adding an existing name would
+    // silently drop the saved OAuth credentials, the enabled state, `timeout`
+    // and `toolExposure`.
+
+    private fun addWithExisting(
+        params: kotlinx.serialization.json.JsonObject,
+        existing: (String, String, String?) -> kotlinx.serialization.json.JsonObject?,
+    ): Pair<kotlinx.serialization.json.JsonObject, Int> {
+        var runs = 0
+        val result = PiManage.mcpAdd(
+            params,
+            runner = { _, _ ->
+                runs++
+                CliResult(0, "added", "")
+            },
+            existingEntry = existing,
+        )
+        return result to runs
+    }
+
+    @Test
+    fun `mcpAdd refuses a name the user-level file already defines`() {
+        val (result, runs) = addWithExisting(
+            kotlinx.serialization.json.buildJsonObject {
+                put("name", kotlinx.serialization.json.JsonPrimitive("srv"))
+                put("command", kotlinx.serialization.json.JsonPrimitive("node"))
+            },
+        ) { _, _, _ -> kotlinx.serialization.json.buildJsonObject { put("url", kotlinx.serialization.json.JsonPrimitive("http://x")) } }
+
+        assertEquals(false, result["ok"]?.jsonPrimitive?.content?.toBoolean())
+        assertTrue(result["error"]!!.jsonPrimitive.content.contains("srv"), "the refusal must name the server")
+        assertEquals(0, runs, "nothing may be spawned once the name is taken")
+    }
+
+    @Test
+    fun `mcpAdd checks the user-level file by default`() {
+        // One string per lookup (name | scope | project path): a nullable third
+        // component left assertEquals' type parameter uninferable.
+        val seen = mutableListOf<String>()
+        addWithExisting(
+            kotlinx.serialization.json.buildJsonObject {
+                put("name", kotlinx.serialization.json.JsonPrimitive("srv"))
+                put("command", kotlinx.serialization.json.JsonPrimitive("node"))
+            },
+        ) { n, s, p ->
+            seen += "$n|$s|$p"
+            null
+        }
+
+        assertEquals(listOf("srv|${PiMcpConfig.SCOPE_GLOBAL}|null"), seen)
+    }
+
+    @Test
+    fun `a local add checks the project file`() {
+        val seen = mutableListOf<String>()
+        addWithExisting(
+            kotlinx.serialization.json.buildJsonObject {
+                put("name", kotlinx.serialization.json.JsonPrimitive("srv"))
+                put("command", kotlinx.serialization.json.JsonPrimitive("node"))
+                put("local", kotlinx.serialization.json.JsonPrimitive(true))
+                put("projectPath", kotlinx.serialization.json.JsonPrimitive("D:/proj"))
+            },
+        ) { n, s, p ->
+            seen += "$n|$s|$p"
+            null
+        }
+
+        assertEquals(listOf("srv|${PiMcpConfig.SCOPE_PROJECT}|D:/proj"), seen)
+    }
+
+    @Test
+    fun `a free name still reaches the CLI`() {
+        val (result, runs) = addWithExisting(
+            kotlinx.serialization.json.buildJsonObject {
+                put("name", kotlinx.serialization.json.JsonPrimitive("srv"))
+                put("command", kotlinx.serialization.json.JsonPrimitive("node"))
+            },
+        ) { _, _, _ -> null }
+
+        assertEquals(1, runs, "a free name must be added")
+        assertEquals(true, result["ok"]?.jsonPrimitive?.content?.toBoolean())
     }
 
     @Test

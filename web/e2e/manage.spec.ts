@@ -56,6 +56,24 @@ test.describe("manage view (MockBridge)", () => {
     await expect(page.getByTestId("outcome-banner")).toContainText("✓");
   });
 
+  test("the add form refuses a name that already exists", async ({ page }) => {
+    await openMcp(page);
+    await page.getByTestId("mcp-add-toggle").click();
+    await page.getByTestId("mcp-add-protocol").selectOption("stdio");
+    // "docs" is already in the list, and `pi mcp add` replaces the whole entry:
+    // its stored OAuth credentials and settings would go silently.
+    await page.getByTestId("mcp-add-name").fill("docs");
+    await page.getByTestId("mcp-add-command").fill("uvx");
+    await page.getByTestId("mcp-add-submit").click();
+
+    const banner = page.getByTestId("outcome-banner");
+    await expect(banner).toContainText("already exists");
+    await expect(banner).toContainText("Edit");
+    // Nothing was written: the row is untouched and the form keeps its input.
+    await expect(page.getByTestId("mcp-server-row")).toHaveCount(4);
+    await expect(page.getByTestId("mcp-add-name")).toHaveValue("docs");
+  });
+
   test("the plugin's session-level server is shown read-only", async ({ page }) => {
     await openMcp(page);
     // The user asked for exactly this: visible, but no remove / disable /

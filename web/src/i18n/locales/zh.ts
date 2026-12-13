@@ -871,6 +871,9 @@ export const zh: Dict = {
   "manage.mcp.exposureHint": "direct = 模型可直接调用这些工具，但工具描述会计入每轮上下文的 token 开销；deferred = 按需加载、更省 token，但模型可能需要先用 tool_search 发现它们。默认 deferred。",
   "manage.mcp.commandOrUrl": "先填写命令或 URL",
   "manage.mcp.badExposure": "未知的暴露方式",
+  // 重名在写入之前就被拒绝：`pi mcp add` 是整条替换，会丢掉已保存的凭据与设置。
+  "manage.mcp.addDuplicate": "用户级 MCP 配置里已有名为「{{name}}」的服务器，本次未做任何改动。请改用该行的「编辑」修改参数——重新添加会整条替换，并丢掉它已保存的凭据与其它设置。",
+  "manage.mcp.addDuplicateSession": "本 IDE 的会话已经提供名为「{{name}}」的服务器，本次未做任何改动——请换一个名称。",
   "manage.mcp.edit": "编辑",
   "manage.mcp.editTitle": "编辑「{{name}}」",
   "manage.mcp.editTitleTitle": "编辑该服务器的参数",

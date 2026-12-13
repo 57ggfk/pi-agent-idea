@@ -26,6 +26,23 @@ const boxOf = (page: import("@playwright/test").Page, selector: string) =>
     return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, width: b.width, height: b.height };
   }, selector);
 
+/**
+ * Opens the app with the mock reporting a running pi (`?pistate=1`).
+ *
+ * The store refuses every prompt while `piStatus` is not `running`, and the
+ * panel's lazy load leaves that at `notStarted` until the bridge reports in.
+ * A spec that sends a message without the fixture has its prompt dropped
+ * before the mock run begins: no user item, no busy dot, no abort button.
+ * approval.spec.ts got the same fixture in 774f5a2.
+ */
+async function openWithRunningPi(
+  page: import("@playwright/test").Page,
+  query = "",
+): Promise<void> {
+  await page.goto(query ? `/?${query}&pistate=1` : "/?pistate=1");
+  await expect(page.getByTestId("status-dot")).toHaveClass(/running/, { timeout: 10_000 });
+}
+
 /** #1 — a menu positioned against the wrong containing block landed above the
  *  window: it existed, it was "visible", nobody could see it. */
 for (const [name, trigger] of [
@@ -243,7 +260,7 @@ for (const width of [360, 680, 900]) {
     page,
   }) => {
     await page.setViewportSize({ width, height: 760 });
-    await page.goto("/");
+    await openWithRunningPi(page);
     await page.getByTestId("composer-input").fill("measure the toolbar");
     await page.getByTestId("send-btn").click();
     // Busy first, then idle: "not busy" alone is true before the run starts.
@@ -296,7 +313,7 @@ for (const width of [360, 680, 900]) {
 
 /** #7 — `+` used to drop a running answer without asking. */
 test("New confirms before discarding a running session", async ({ page }) => {
-  await page.goto("/");
+  await openWithRunningPi(page);
   await page.getByTestId("composer-input").fill("still working?");
   await page.getByTestId("send-btn").click();
   await expect(page.getByTestId("status-dot")).toHaveClass(/busy/, { timeout: 20_000 });
@@ -325,7 +342,7 @@ test("New confirms before discarding a running session", async ({ page }) => {
 for (const width of [360, 680, 900]) {
   test(`queue bar stays between the message list and the composer at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
-    await page.goto("/");
+    await openWithRunningPi(page);
     await page.getByTestId("composer-input").fill("start");
     await page.getByTestId("send-btn").click();
     await page.waitForSelector('[data-testid="abort-btn"]', { timeout: 15_000 });
@@ -369,7 +386,7 @@ for (const width of [360, 680, 900]) {
 for (const width of [360, 680, 1200]) {
   test(`queue rows share the content column at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
-    await page.goto("/");
+    await openWithRunningPi(page);
     await page.getByTestId("composer-input").fill("start");
     await page.getByTestId("send-btn").click();
     await page.waitForSelector('[data-testid="abort-btn"]', { timeout: 15_000 });
@@ -426,7 +443,7 @@ for (const width of [360, 680, 1200]) {
  *  else — it used to span the whole panel and stuck out on both sides. */
 test("the approval prompt shares the content column at 1200px", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 760 });
-  await page.goto("/?approval=1");
+  await openWithRunningPi(page, "approval=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("run the check");
   await page.getByTestId("send-btn").click();

@@ -98,6 +98,30 @@ internal fun exitDetail(message: String, exitCode: Int?): String {
 }
 
 /**
+ * The installation a start may report.
+ *
+ * [PiLocator.locate] caches the path *and* the version it probed the first
+ * time the plugin found pi, and answers from that cache until something asks
+ * it with `forceRefresh`. A start that reused the cache therefore reported the
+ * version of the process that ran before it: after an external upgrade the new
+ * process ran the new code while the status bar and the diagnostics page kept
+ * showing the old number, so the "restart pi to upgrade" notice never went
+ * away and the user restarted again and again (2026-12-13 finding).
+ *
+ * Every start that is about to spawn a process asks for a fresh probe. The
+ * first start of an IDE session already paid for one (the cache is empty), so
+ * the only starts that pay for a `pi --version` now are the ones that follow an
+ * earlier process — a restart, a reopened tab, a crash recovery — which is
+ * exactly when the answer can have changed.
+ *
+ * The locator is injected so a unit test can pin the contract without a real
+ * installation (see `PiInstallationRefreshTest`).
+ */
+internal fun resolveInstallation(
+    locate: (Boolean) -> PiInstallation? = PiLocator::locate,
+): PiInstallation? = locate(true)
+
+/**
  * One pi instance's mutable state (019 D1). Everything that used to be a
  * field on [PiProcessManager] lives here so a project can host N independent
  * `pi --mode rpc` processes (one per tool-window Content).
@@ -213,7 +237,10 @@ class PiProcessManager(private val project: Project) : Disposable {
         synchronized(slot) {
             slot.clientRef.get()?.let { return it }
 
-            val installation = PiLocator.locate()
+            // A running client was returned above, so reaching here means a
+            // process is about to be spawned: its version must be probed now,
+            // not read from the snapshot the previous process left behind.
+            val installation = resolveInstallation()
             if (installation == null) {
                 setSlotState(slot, PiConnectionState.Exited("pi executable not found on this machine", null))
                 return null
@@ -425,7 +452,17 @@ class PiProcessManager(private val project: Project) : Disposable {
     fun restart(instanceId: Int = 1): PiRpcClient? {
         val slot = slot(instanceId)
         synchronized(slot) { shutdownProcessOf(slot, keepState = true) }
-        return start(instanceId)
+        val client = start(instanceId)
+        // The status bar compares two facts — the version the process runs and
+        // the version on disk — and words the difference by direction. A
+        // restart is the moment the running one just moved, so the disk side
+        // must not still be whatever the 30s watcher tick last reported: ask it
+        // to report now. It re-probes only when the installation's stamp
+        // changed, so an unchanged install costs one stat and no subprocess.
+        runCatching {
+            project.getService(PiDiskVersionWatcher::class.java).reportNow()
+        }.onFailure { LOG.debug("disk version re-probe after restart failed: " + it.message) }
+        return client
     }
 
     /**

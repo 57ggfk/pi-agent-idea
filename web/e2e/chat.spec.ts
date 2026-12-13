@@ -7,9 +7,19 @@ import { attachFiles } from "./helpers/attach";
  */
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  // `?pistate=1` makes the mock report starting → running like the real bridge.
+  // The store refuses every prompt while piStatus is not `running` (the guard
+  // that keeps a deleted instance from being used), and the panel's lazy load
+  // leaves it at `notStarted` until the bridge reports in. Without the fixture
+  // a send is dropped before the mock run begins, so no user item, tool card
+  // or abort button ever appears. approval.spec.ts got the same fixture in
+  // 774f5a2; these specs send messages too and needed it as well.
+  await page.goto("/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await expect(page.getByTestId("composer-input")).toBeVisible();
+  // Wait for the observable pi lifecycle state, not a fixed delay: a prompt
+  // sent while pi is still `starting` is refused by the same guard.
+  await expect(page.getByTestId("status-dot")).toHaveClass(/running/, { timeout: 10_000 });
 });
 
 test("streams a full scenario: thinking, text, tool card, final answer, stats", async ({ page }) => {

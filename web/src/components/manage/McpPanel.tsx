@@ -7,6 +7,7 @@ import { buildMcpEditPayload, mcpEntryToForm, type McpEntryConfig } from "../../
 import { isFieldRequired, isFieldVisible, type McpProtocol } from "../../lib/mcpProtocol";
 import { isSessionServer, rowActions, scopeTag, showsEmptyState, showsLoadingState } from "../../lib/mcpPanelStates";
 import { describeProbeResult, type ProbeLine } from "../../lib/mcpProbe";
+import { mcpNameClash } from "../../lib/mcpNameClash";
 import { probeParams, removeParams } from "../../lib/mcpRowParams";
 import { McpToolCatalog } from "./McpToolCatalog";
 
@@ -372,6 +373,25 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
       // text that already names the offending line — translating it would
       // throw the evidence away.
       setOutcome({ ok: false, error: error && "text" in error ? error.text : bannerT(error?.key ?? "manage.mcp.protocolRequired") });
+      return;
+    }
+    // `pi mcp add` writes the user-level file and replaces the whole entry, so
+    // a name that file already defines would silently drop the stored OAuth
+    // credentials, the enabled state, `timeout` and `toolExposure`. Refuse
+    // before anything is written and send the user to Edit, which rewrites only
+    // the form's fields (R8). A session row blocks for another reason and has
+    // no Edit to offer, so it gets its own wording.
+    const clash = mcpNameClash(servers, payload.name);
+    if (clash) {
+      setOutcome({
+        ok: false,
+        error: bannerT(
+          clash.kind === "session" ? "manage.mcp.addDuplicateSession" : "manage.mcp.addDuplicate",
+          { name: payload.name },
+        ),
+      });
+      // The form stays open with what was typed: nothing was written and the
+      // user fixes the name (or closes the form and edits the row) in place.
       return;
     }
     await act(api.mcpAdd(payload));
