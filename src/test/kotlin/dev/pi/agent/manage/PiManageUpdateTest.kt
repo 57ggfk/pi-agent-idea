@@ -246,6 +246,28 @@ class PiManageUpdateTest {
     }
 
     @Test
+    fun `self update success invalidates the disk-version cache via afterUpdate`() {
+        val runner = FakeRunner().apply { response = CliResult(0, "pi updated to 1.10.0", "") }
+        var afterCalled = false
+        PiManage.envUpdate(
+            runner = runner.asSelfUpdateRunner(),
+            afterUpdate = { afterCalled = true },
+        )
+        assertTrue(afterCalled, "a successful update must invalidate/re-publish the disk version")
+    }
+
+    @Test
+    fun `self update failure does not invalidate the disk-version cache`() {
+        val runner = FakeRunner().apply { response = CliResult(1, "", "npm error EACCES") }
+        var afterCalled = false
+        PiManage.envUpdate(
+            runner = runner.asSelfUpdateRunner(),
+            afterUpdate = { afterCalled = true },
+        )
+        assertFalse(afterCalled, "a failed update must leave the disk-version cache alone")
+    }
+
+    @Test
     fun `self update failure does not refresh and keeps pi's output`() {
         val runner = FakeRunner().apply { response = CliResult(1, "", "npm error EACCES: permission denied") }
         var refreshed = false

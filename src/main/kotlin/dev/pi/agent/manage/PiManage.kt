@@ -1017,6 +1017,7 @@ object PiManage {
         refresh: () -> Unit = { dev.pi.agent.process.PiLocator.locate(forceRefresh = true) },
         currentVersion: () -> String? = { dev.pi.agent.process.PiLocator.locate()?.version },
         fallback: () -> CliResult? = { PiSelfUpdate.npmUpdate(dev.pi.agent.process.PiLocator.locatePath()) },
+        afterUpdate: () -> Unit = {},
     ): JsonObject {
         var result = runner(envUpdateArgs(), UPDATE_TIMEOUT_SECONDS)
         var usedFallback = false
@@ -1028,7 +1029,17 @@ object PiManage {
                 usedFallback = true
             }
         }
-        if (result.success) refresh()
+        if (result.success) {
+            refresh()
+            // The install on disk just changed under a live IDE. The disk-version
+            // cache is an application-wide snapshot; nothing in the 30s watcher
+            // tick is guaranteed to invalidate it (the npm shim's stamp can stay
+            // byte-for-byte identical while package.json moves to a new version).
+            // Let the caller drop that cache and re-publish the fresh version so
+            // the diagnostics card and status bar stop showing the pre-update
+            // number — no IDE restart required.
+            afterUpdate()
+        }
         return buildJsonObject {
             put("ok", result.success)
             put("exitCode", result.exitCode)
