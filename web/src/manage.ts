@@ -78,7 +78,7 @@ export interface McpProbeResult extends CliOutcome {
   ok: boolean;
   state?: string;
   /** Failure class from the helper: timeout | auth | format | spawn | protocol | unknown. */
-  errorKind?: "timeout" | "auth" | "format" | "spawn" | "protocol" | "unknown";
+  errorKind?: "timeout" | "auth" | "format" | "spawn" | "protocol" | "layout" | "unknown";
   toolCount?: number;
   durationMs?: number;
   target?: string;
@@ -94,7 +94,7 @@ export interface McpToolInfo {
 export interface McpToolsResult extends CliOutcome {
   ok: boolean;
   state?: string;
-  errorKind?: "timeout" | "auth" | "format" | "spawn" | "protocol" | "unknown";
+  errorKind?: "timeout" | "auth" | "format" | "spawn" | "protocol" | "layout" | "unknown";
   durationMs?: number;
   exposure?: string;
   tools?: McpToolInfo[];

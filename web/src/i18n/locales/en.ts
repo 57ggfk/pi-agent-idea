@@ -835,6 +835,7 @@ export const en = {
   "manage.mcp.probe.format": "The response was not a valid MCP result ({{detail}})",
   "manage.mcp.probe.spawn": "Could not start the command ({{detail}})",
   "manage.mcp.probe.protocol": "The server replied with a protocol error ({{detail}})",
+  "manage.mcp.probe.layout": "Could not read pi's install layout ({{detail}}) — install pi with npm, point the global pi path at an npm install, or set PI_AGENT_PACKAGE_ROOT to pi's package directory.",
   "manage.mcp.probe.unknown": "Connection test failed ({{detail}})",
   "manage.mcp.probe.formInvalid": "Cannot test: {{detail}}",
   "manage.mcp.viewTools": "Tools",

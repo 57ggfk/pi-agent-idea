@@ -821,6 +821,7 @@ export const zh: Dict = {
   "manage.mcp.probe.format": "返回的不是合法的 MCP 结果（{{detail}}）",
   "manage.mcp.probe.spawn": "无法启动命令（{{detail}}）",
   "manage.mcp.probe.protocol": "服务器返回协议错误（{{detail}}）",
+  "manage.mcp.probe.layout": "无法识别 pi 的安装形态（{{detail}}）— 请用 npm 安装 pi，或在环境设置里把 pi 路径指向 npm 安装；也可设置 PI_AGENT_PACKAGE_ROOT 指定 pi 包目录。",
   "manage.mcp.probe.unknown": "连接测试失败（{{detail}}）",
   "manage.mcp.probe.formInvalid": "无法测试：{{detail}}",
   "manage.mcp.viewTools": "工具",

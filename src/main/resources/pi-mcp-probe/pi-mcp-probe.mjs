@@ -14,6 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
+import { resolvePiPackageRoot, PiPackageRootError } from "./pi-package-root/pi-package-root.mjs";
 
 const OUT = process.stdout;
 const send = (obj) => OUT.write(JSON.stringify(obj) + "\n");
@@ -28,33 +29,11 @@ const fail = (errorKind, error) => {
 
 // --- resolve @earendil-works/pi-mcp from pi's install -----------------------
 
+// 058: package-root resolution is shared with pi-login and now handles
+// npm-global, custom-prefix, shimmed and ~/.pi/agent/bin layouts; an
+// unsupported layout surfaces as a classified, friendly error.
 function findPackageRoot(piPath) {
-  let cur;
-  try { cur = fs.realpathSync(piPath); } catch { cur = piPath; }
-  try {
-    if (fs.statSync(cur).isDirectory()) cur = path.join(cur, "package.json");
-  } catch {
-    throw new Error(`pi binary not found at ${piPath}`);
-  }
-  // npm-global layouts keep the package at
-  // <prefix>/node_modules/@earendil-works/pi-coding-agent, so each level is
-  // checked both as its own package root and inside node_modules.
-  const PI_PKG = "@earendil-works/pi-coding-agent";
-  let dir = path.dirname(cur);
-  for (let i = 0; i < 12; i++) {
-    const direct = path.join(dir, "package.json");
-    const nested = path.join(dir, "node_modules", PI_PKG, "package.json");
-    for (const candidate of [direct, nested]) {
-      try {
-        const pkg = JSON.parse(fs.readFileSync(candidate, "utf8"));
-        if (pkg?.name === PI_PKG) return path.dirname(candidate);
-      } catch { /* keep walking up */ }
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  throw new Error("pi package root not found above " + piPath);
+  return resolvePiPackageRoot(piPath);
 }
 
 // --- never echo a secret value ----------------------------------------------
@@ -102,7 +81,9 @@ if (!hasUrl && !hasCommand) {
 }
 
 let root;
-try { root = findPackageRoot(piPath); } catch (e) { fail("unknown", e); }
+try { root = findPackageRoot(piPath); } catch (e) {
+  fail(e instanceof PiPackageRootError ? "layout" : "unknown", e);
+}
 
 // Prefer pi's own resolution so a hoisted/deduped install still resolves.
 let mcp;

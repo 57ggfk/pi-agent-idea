@@ -116,7 +116,11 @@ function escapeAttrValue(value: string): string {
  * 降级为「没有源码」，绝不抛。
  */
 export function markLatexSource(html: string, source: string, displayMode: boolean): string {
-  if (!displayMode || !source || !html) return html;
+  // 058: 行内 `$…$` 也要有「复制源码 / 复制为图片」入口，和展示级、行内 SVG
+  // 一致；因此两种模式都挂源码属性。displayMode 保留在签名里供调用方语义，
+  // 两条渲染路径（inline / block）都会传入，这里不再按它分流。
+  void displayMode;
+  if (!source || !html) return html;
   const root = /^<([a-z][a-z0-9]*)((?:\s+[^>]*)?)>/i.exec(html);
   if (!root) return html;
   const attrs = ` ${LATEX_SOURCE_ATTR}="${escapeAttrValue(source)}"`;

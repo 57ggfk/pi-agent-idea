@@ -50,6 +50,8 @@ const RENDER_CAPABILITY_HINT = [
   "- Fenced: wrap the LaTeX in a ```latex (or ```math) code fence. For complex formulas the user may want to copy or edit.",
   "### Mermaid diagrams",
   "- Fenced only: wrap the diagram in a ```mermaid code fence. Inline output is not applicable — it would render as a plain code block.",
+  "### CSV / TSV tables",
+  "- Fenced only: wrap delimited text in a ```csv (comma-separated) or ```tsv (tab-separated) code fence. It renders as a table with a header row. Inline output is not applicable — it would render as plain text.",
 ].join("\n");
 
 export default function (pi) {
