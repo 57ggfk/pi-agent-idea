@@ -6,7 +6,7 @@
 - 新增 MCP 服务器管理页：可添加、启停、编辑、移除 pi 的 MCP 服务器，按协议切换字段、一键做真实连接测试（显示工具数与耗时，失败区分六类原因）、展开查看工具目录与参数 Schema；新服务器默认 deferred 暴露，编辑走就地重写，保留 OAuth 凭据、启用状态等表单之外的设置，同名添加会被拒绝并引导改用编辑。
 - 新增 JetBrains IDE 自带 MCP 服务器对接：在设置页勾选「启用」即把本 IDE 的 MCP 提供给它启动的 pi 会话，取消即注销；注册为会话级（不写全局 mcp.json），端口自动检测当前 IDE 自己的、默认服务名 `jetbrains`，启用后的服务器在管理页只读展示，可测试连接与查看工具。
 - 差异编辑器右键菜单新增「添加到 Pi Agent 上下文」：把光标所在的变更块连同文件路径送进 pi 的输入框。
-- 聊天面板支持 ```latex/```math 围栏公式块（KaTeX 排版），SVG / Mermaid / LaTeX 渲染块新增「复制源码」，公式导出的图片不再截断底部；pi 每轮会话前会收到面板渲染能力说明，自主选择围栏公式还是行内公式。
+- 聊天面板支持 `latex` / `math` 围栏公式块（KaTeX 排版），SVG / Mermaid / LaTeX 渲染块新增「复制源码」，公式导出的图片不再截断底部；pi 每轮会话前会收到面板渲染能力说明，自主选择围栏公式还是行内公式。
 - 管理页在极窄工具窗下可用：MCP、Auth、扩展包面板的行不再溢出卡片，标签不竖排；打开插件实例即显示界面，不再等 pi 冷启动。
 
 **变更**
@@ -25,7 +25,7 @@
 - The Manage page gains MCP server management: add, enable/disable, edit and remove servers, switch fields by transport, run a one-click connection test (tool count and duration, with six failure classes), and browse each server's tool catalog and parameter schema. New servers default to deferred exposure; editing rewrites in place and keeps OAuth credentials, the enabled state and other fields outside the form, while adding a duplicate name is refused and points you to Edit.
 - The JetBrains IDE's own MCP server can now be offered to pi: check "Enable" in Settings to register it for pi sessions started from this IDE and uncheck to unregister. Registration is session-scoped (never written to global mcp.json), the port is detected automatically for the current IDE, the default server name is `jetbrains`, and an enabled server shows up read-only in the Manage page with connection testing and tool browsing.
 - The diff editor's context menu gains "Add to Pi Agent Context": the change block under the caret, together with its file path, is handed to pi's composer.
-- The chat panel renders ```latex/```math fenced blocks with KaTeX; SVG, Mermaid and LaTeX blocks gain a Copy source action, and copy-as-image no longer clips the bottom of a formula. pi receives a short note about the panel's rendering capabilities before each turn so it can pick fence blocks or inline math on its own.
+- The chat panel renders `latex` / `math` fenced blocks with KaTeX; SVG, Mermaid and LaTeX blocks gain a Copy source action, and copy-as-image no longer clips the bottom of a formula. pi receives a short note about the panel's rendering capabilities before each turn so it can pick fence blocks or inline math on its own.
 - The Manage page now works in very narrow tool windows: rows in the MCP, Auth and Packages panels no longer overflow their cards and labels no longer stack vertically; plugin instances open instantly instead of waiting for pi's cold start.
 
 **Changed**
