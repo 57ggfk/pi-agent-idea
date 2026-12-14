@@ -47,6 +47,35 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         val EXPOSURES = arrayOf(JetBrainsMcpServer.DEFERRED_EXPOSURE, JetBrainsMcpServer.DIRECT_EXPOSURE)
 
         /**
+         * #15/#16: whether this IDE can host the JetBrains MCP Server.
+         *
+         * Read the IDE baseline purely through reflection — the plugin's
+         * floor is 2023.3 (233) while the MCP Server bundled plugin only
+         * exists from 2025.2 (252), so a direct reference to a newer API
+         * would break the oldest supported IDEs. A fallback probe checks
+         * for the bundled plugin by id. Unknown -> false (hide the block):
+         * an IDE we cannot identify must not be told to open a menu it
+         * may not have.
+         */
+        fun currentIdeMcpCapable(): Boolean {
+            var baseline: String? = null
+            runCatching {
+                val info = Class.forName("com.intellij.openapi.application.ApplicationInfo")
+                val instance = info.getMethod("getInstance").invoke(null)
+                val build = info.getMethod("getBuild").invoke(instance) ?: return@runCatching
+                for (name in arrayOf("getBaselineVersion", "getMajorVersion")) {
+                    baseline = runCatching { build.javaClass.getMethod(name).invoke(build)?.toString() }.getOrNull()
+                    if (baseline != null) break
+                }
+            }
+            if (JetBrainsMcpServer.isMcpCapable(baseline)) return true
+            return runCatching {
+                val plugins = Class.forName("com.intellij.ide.plugins.PluginManagerCore")
+                plugins.getMethod("getPlugin", String::class.java).invoke(null, "com.intellij.mcpServer") != null
+            }.getOrDefault(false)
+        }
+
+        /**
          * The payload that registers the IDE's MCP server with pi.
          *
          * The exposure is the one the user picked; the name and URL come
@@ -92,13 +121,22 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
     }
 
     private fun content(): JComponent {
-        // The project the user is editing decides which running IDE's
-        // endpoint is the relevant one.
+        // #15/#16: on IDEs older than 2025.2 there is no bundled MCP Server
+        // (no Settings | Tools | MCP Server menu). Show an honest "not
+        // supported" note instead of a block that asks the user to open a
+        // menu that does not exist, and never offer a registration there.
+        if (!currentIdeMcpCapable()) {
+            return PiAgentSettingsHtml.label(PiAgentBundle.message("settings.jetbrainsMcp.unsupported"))
+        }
+
         // This IDE's OWN MCP endpoint — the plugin runs inside the IDE, so
         // the current process's discovery record is exactly this IDE's port.
         // Other IDEs' ports are deliberately not considered (FR-010).
-        val ideState = JetBrainsMcpServer.currentIdeEndpoint()
-        val detected = ideState.endpoint
+        // #4: re-read on every refresh instead of capturing once: turning
+        // the IDE's MCP server on after the page was built must be detected
+        // without an IDE restart.
+        var ideState = JetBrainsMcpServer.currentIdeEndpoint()
+        var detected = ideState.endpoint
 
         // The default is plain `jetbrains`; whatever the user types here
         // still wins (a blank field falls back to the default). A stored
@@ -131,7 +169,15 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         // The port is detected, never typed (FR-010): the field is read-only
         // and always shows this IDE's own port. Nothing to override, so the
         // old "portEdited" latch is gone.
-        fun currentEndpoint(): JetBrainsMcpServer.Endpoint? = detected
+        // #4: re-detect on every read. The IDE writes mcpServerUrl only
+        // after its MCP server starts; a page built before that must pick the
+        // port up as soon as the user turns MCP on and the page refreshes.
+        fun currentEndpoint(): JetBrainsMcpServer.Endpoint? {
+            ideState = JetBrainsMcpServer.currentIdeEndpoint()
+            detected = ideState.endpoint
+            portField.text = detected?.port?.toString() ?: ""
+            return detected
+        }
 
         fun refreshExposure() {
             val mode = exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE
@@ -156,15 +202,23 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         val hint = PiAgentSettingsHtml.label(" ")
         fun refreshHint() {
             val endpoint = currentEndpoint()
-            hint.text = when {
-                endpoint == null && ideState.enabled ->
+            // #11: branch on the IDE's enable flag; the old code said
+            // "MCP is off" even when MCP was on but the port was not yet
+            // published — an un-diagnosable contradiction. Route through the
+            // pure helper so the branch is unit-testable.
+            hint.text = when (JetBrainsMcpServer.hintKey(ideState.enabled, endpoint?.url)) {
+                "settings.jetbrainsMcp.enabledPortUnknown" ->
                     PiAgentBundle.message("settings.jetbrainsMcp.enabledPortUnknown")
-                endpoint == null ->
+                "settings.jetbrainsMcp.notDetected" ->
                     PiAgentBundle.message("settings.jetbrainsMcp.notDetected")
-                endpoint.source == JetBrainsMcpServer.SOURCE_CONFIG ->
-                    PiAgentBundle.message("settings.jetbrainsMcp.portFromConfig", endpoint.port.toString())
-                else ->
-                    PiAgentBundle.message("settings.jetbrainsMcp.portFromRunning", endpoint.port.toString())
+                else -> endpoint?.let { ep ->
+                    when {
+                        ep.source == JetBrainsMcpServer.SOURCE_CONFIG ->
+                            PiAgentBundle.message("settings.jetbrainsMcp.portFromConfig", ep.port.toString())
+                        else ->
+                            PiAgentBundle.message("settings.jetbrainsMcp.portFromRunning", ep.port.toString())
+                    }
+                } ?: " "
             }
             PiAgentSettingsHtml.refresh(hint)
         }
@@ -189,6 +243,11 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             // IDE's MCP server on; a failed registration says why (old pi /
             // error); a live registration says it is on (with the port).
             message.text = when {
+                // #11: no endpoint means two different things — MCP is off
+                // (go turn it on), or MCP is on but no port was published yet
+                // (wait/restart, and see idea.log for the parse failure).
+                endpoint == null && ideState.enabled ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.enabledPortUnknown")
                 endpoint == null -> PiAgentBundle.message("settings.jetbrainsMcp.ideServerOff")
                 session != null && !session.ok -> PiAgentBundle.message(
                     "settings.jetbrainsMcp.sessionFailed", session.message,

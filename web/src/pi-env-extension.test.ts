@@ -111,6 +111,17 @@ describe("pi-env extension (032)", () => {
     expect(result.systemPrompt).toContain("Rendered blocks");
   });
 
+  it("058: the render hint names fenced CSV/TSV tables as a supported form", async () => {
+    const { pi, handlers } = fakePi();
+    extension(pi);
+    delete process.env.PI_IDE_ENV_SNAPSHOT;
+    const result = (await handlers["before_agent_start"]({ systemPrompt: "" })) as { systemPrompt: string };
+    expect(result.systemPrompt).toContain("CSV / TSV tables");
+    expect(result.systemPrompt).toContain("```csv");
+    expect(result.systemPrompt).toContain("```tsv");
+    expect(result.systemPrompt).toContain("Fenced only");
+  });
+
   it("injects the render hint when no snapshot path is configured", async () => {
     const { pi, handlers } = fakePi();
     extension(pi);

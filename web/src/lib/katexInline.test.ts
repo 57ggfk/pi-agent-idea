@@ -53,6 +53,21 @@ describe("040 revision: the trailing characters after the closing $", () => {
     expect(matchesExtendedInline("$E=mc^2$;")).toBe(true);
     expect(matchesExtendedInline("$5 到 $10")).toBe(false);
   });
+
+  it("058: an inline formula carries its LaTeX source for the copy buttons", () => {
+    const html = render("因此 $E=mc^2$；");
+    expect(html).toContain(LATEX_SOURCE_ATTR);
+    expect(html).toContain("E=mc^2");
+    // The attribute lands on the inline .katex root, not only display math.
+    expect(html).toMatch(/class="katex"[^>]*data-latex-source/);
+  });
+
+  it("058: markLatexSource tags both inline and display formulas", () => {
+    const inline = markLatexSource('<span class="katex">x</span>', "x", false);
+    expect(inline).toContain(`${LATEX_SOURCE_ATTR}="x"`);
+    const display = markLatexSource('<span class="katex-display">x</span>', "x", true);
+    expect(display).toContain(`${LATEX_SOURCE_ATTR}="x"`);
+  });
 });
 
 describe("040 revision 2: the character before the opening $", () => {
@@ -115,9 +130,9 @@ describe("052: markLatexSource", () => {
     expect(result).toContain('a&lt;b &amp; c');
   });
 
-  it("returns html unchanged when displayMode=false (inline $..$)", () => {
+  it("058: tags inline math output too (copy source/image need the LaTeX source)", () => {
     const html = "<span class=\"katex\">x</span>";
-    expect(markLatexSource(html, "x", false)).toBe(html);
+    expect(markLatexSource(html, "x", false)).toContain(`${LATEX_SOURCE_ATTR}="x"`);
   });
 
   it("returns html unchanged when source is empty", () => {
@@ -138,8 +153,8 @@ describe("052: markLatexSource", () => {
   });
 
   it("does not mark inline math output", () => {
-    // Inline $x$ is displayMode=false → no data-latex-source.
+    // 058: inline math now carries data-latex-source for the copy buttons.
     const html = render("公式 $x$ 尾");
-    expect(html).not.toContain(LATEX_SOURCE_ATTR);
+    expect(html).toContain(LATEX_SOURCE_ATTR);
   });
 });

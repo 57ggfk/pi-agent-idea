@@ -1,6 +1,7 @@
 package dev.pi.agent.manage
 
 import com.intellij.openapi.application.PathManager
+import com.intellij.openapi.diagnostic.Logger
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -37,6 +38,7 @@ import java.io.File
  * the user is asked for the port. The port is never guessed.
  */
 object JetBrainsMcpServer {
+    private val LOG = Logger.getInstance(JetBrainsMcpServer::class.java)
 
     /**
      * The default name this IDE's server is registered under.
@@ -105,6 +107,54 @@ object JetBrainsMcpServer {
 
     /** The measured size of the tool declarations, in tokens (estimated). */
     const val DIRECT_TOKEN_COST = 23000
+
+    /**
+     * Reason shown when this IDE's MCP server is switched off but a session
+     * registration still exists. #5: turning the IDE's MCP server off marks
+     * the row unavailable WITHOUT unregistering it (the registration is
+     * session-scoped and survives; turning it back on restores the row).
+     */
+    const val MCP_OFF_REASON = "MCP is off in this IDE"
+
+    /**
+     * The first JetBrains build line whose bundled MCP Server plugin exists
+     * (2025.2 = 252). Older IDEs (down to the plugin's 233 floor) have no MCP
+     * Server menu at all, so the settings block must be hidden there.
+     */
+    const val MCP_CAPABILITY_BASELINE = 252
+
+    /**
+     * Whether a running IDE can host a JetBrains MCP server. #15/#16: a pure
+     * check on its reported baselineVersion — no API/class reference, so it
+     * is safe to call on the 2023.3 floor. Null/older -> false.
+     */
+    fun isMcpCapable(baselineVersion: String?): Boolean {
+        val text = baselineVersion?.trim() ?: return false
+        // Two formats occur: the build-code form ("252", "261") and the
+        // marketing form ("2025.2", "2026.2.3", "2024.3.1"). Normalise the
+        // latter to a build code: 20YY.MINOR -> (YY % 100) * 10 + MINOR.
+        val build = when {
+            text.matches(Regex("20\\d{2}\\..*")) -> {
+                val parts = text.split('.')
+                val year = parts.getOrNull(0)?.toIntOrNull() ?: return false
+                val minor = parts.getOrNull(1)?.toIntOrNull() ?: return false
+                (year % 100) * 10 + minor
+            }
+            else -> text.takeWhile { it.isDigit() }.toIntOrNull() ?: return false
+        }
+        return build >= MCP_CAPABILITY_BASELINE
+    }
+
+    /**
+     * Which settings hint to show. #11: when the IDE's MCP server is on but
+     * no port has been published yet, say so — never fall through to "MCP is
+     * off, go turn it on". Null means the normal port-based hint applies.
+     */
+    fun hintKey(enabled: Boolean, endpoint: String?): String? = when {
+        endpoint != null -> null
+        enabled -> "settings.jetbrainsMcp.enabledPortUnknown"
+        else -> "settings.jetbrainsMcp.notDetected"
+    }
 
     /** What the settings page shows and writes: where the IDE's server is. */
     data class Endpoint(
@@ -233,7 +283,12 @@ object JetBrainsMcpServer {
             }
         }
         val fromRunning = if (record.isFile) {
-            val url = runCatching { readMcpServerUrl(record.readText()) }.getOrNull()
+            // #11: a broken/partial discovery record used to be swallowed
+            // silently, leaving the UI with an un-diagnosable "no port". Log
+            // the failure (never the file contents) so idea.log says why.
+            val url = runCatching { readMcpServerUrl(record.readText()) }
+                .onFailure { LOG.warn("cannot read mcpServerUrl from ${record.name}: ${it.message}") }
+                .getOrNull()
             url?.let { endpointFromUrl(it) }
         } else {
             null
@@ -283,7 +338,11 @@ object JetBrainsMcpServer {
         }
         val endpoint = currentIdeEndpoint(configDir, discoveryDir, pid).endpoint
         if (endpoint == null) {
+            // #8: a pi restart that finds no endpoint must also clear the
+            // stale marker — otherwise the manage row keeps reading it and
+            // reports "connected" against a registration that never happened.
             runCatching { if (config.isFile) config.delete() }
+            runCatching { if (marker.isFile) marker.delete() }
             return false to null
         }
         val written = runCatching {
@@ -671,6 +730,14 @@ object JetBrainsMcpServer {
         markerFile: File = sessionMarkerFile(ideCode, pid, tempDir),
         endpointUrl: String? = null,
         exposureOverride: String? = null,
+        /**
+         * #5/#6: whether this IDE's own MCP server is currently switched on.
+         * When false the row is marked unavailable (with a reason) but the
+         * registration files are left intact, so turning MCP back on restores
+         * it without a re-registration. Defaults to true so existing callers
+         * keep their behaviour; PiManage passes the live IDE state.
+         */
+        mcpAvailable: Boolean = true,
     ): JsonObject? {
         if (!enabled) return null
         // Only this process's own pair: another instance of the same product
@@ -698,7 +765,10 @@ object JetBrainsMcpServer {
         // No marker means no pi session has reported yet: the server is
         // enabled but not yet carried by a session — say so instead of
         // claiming a connection that was never made.
+        // #5/#6: the IDE's own MCP switch governs availability, not the
+        // registration's existence. Off -> unavailable + a reason, files kept.
         val state = when {
+            !mcpAvailable -> "unavailable"
             marker == null -> "pending"
             marker.ok -> "connected"
             else -> "error"
@@ -713,7 +783,10 @@ object JetBrainsMcpServer {
             put("exposure", exposure)
             put("readonly", true)
             put("source", "JetBrains IDE (this session)")
-            val message = marker?.message?.takeIf { it.isNotBlank() }
+            // #5: an off IDE says why the row is unavailable; a real
+            // registration error keeps its own message.
+            val message = if (!mcpAvailable) MCP_OFF_REASON
+                else marker?.message?.takeIf { it.isNotBlank() }
             if (message != null) put("error", message)
         }
     }

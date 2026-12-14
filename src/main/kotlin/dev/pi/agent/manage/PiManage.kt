@@ -78,12 +78,18 @@ object PiManage {
     internal fun withSessionServer(raw: JsonObject): JsonObject {
         val settings = runCatching { PiAgentSettings.getInstance() }.getOrNull()
         val enabled = runCatching { settings?.jetbrainsMcpEnabled() }.getOrNull() ?: false
+        // #5/#6: availability follows the IDE's own MCP switch. When it is
+        // off the row is shown unavailable (reason "MCP is off") but the
+        // session registration is left intact, so turning it back on restores
+        // the row with no re-registration.
+        val liveState = runCatching { JetBrainsMcpServer.currentIdeEndpoint() }.getOrNull()
         val entry = JetBrainsMcpServer.sessionEntry(
             enabled = enabled,
+            mcpAvailable = liveState?.enabled ?: true,
             // The temp session config may have been cleared by the OS; the
             // endpoint and the exposure the user picked are still known, so
             // the row keeps working (its read-only probes need the URL).
-            endpointUrl = runCatching { JetBrainsMcpServer.currentIdeEndpoint().endpoint?.url }.getOrNull(),
+            endpointUrl = liveState?.endpoint?.url,
             exposureOverride = runCatching { settings?.jetbrainsMcpExposure() }.getOrNull(),
         ) ?: return raw
         val servers = raw["servers"] as? JsonArray ?: return raw

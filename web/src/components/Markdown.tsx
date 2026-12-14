@@ -504,8 +504,13 @@ function addImageCopyButtons(root: ParentNode) {
     targets.push(el);
     sources.set(el, () => (el instanceof SVGElement ? new XMLSerializer().serializeToString(el) : el.outerHTML));
   });
-  root.querySelectorAll(".katex-display").forEach((el) => {
-    if (!el.closest(".copyable-frame")) targets.push(el);
+  // 058: 行内公式（`.katex`）此前被漏掉——展示级 `.katex-display` 已有两个
+  // 按钮，行内 `$…$` 没有。现在两种都纳入，和行内 SVG 一致。展示级内部那层
+  // `.katex` 是同一个公式，跳过，避免重复套框。
+  root.querySelectorAll(".katex-display, .katex").forEach((el) => {
+    if (el.closest(".copyable-frame")) return;
+    if (el.classList.contains("katex") && el.closest(".katex-display")) return;
+    targets.push(el);
     sources.set(el, () => readLatexSource(el));
   });
   for (const el of targets) wrapWithImageCopy(el, label, sources.get(el));

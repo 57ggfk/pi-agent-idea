@@ -35,6 +35,9 @@ object PiMcpProbe {
     // No leading slash: PluginClassLoader resolves root-relative paths.
     private const val SCRIPT_RESOURCE = "pi-mcp-probe/pi-mcp-probe.mjs"
     private const val SCRIPT_FILE_NAME = "pi-mcp-probe.mjs"
+    // 058: the probe imports the shared package-root resolver; extract it
+    // next to the script so the relative import resolves in the temp dir.
+    private const val PKG_ROOT_RESOURCE = "pi-package-root/pi-package-root.mjs"
 
     /** The extracted helper script, overwritten on every run so upgrades propagate. */
     fun scriptFile(): File = File(PathManager.getConfigDir().toFile(), "pi-agent/pi-mcp-probe.mjs")
@@ -49,6 +52,15 @@ object PiMcpProbe {
                 return null
             }
             resource.use { input -> out.outputStream().use { input.copyTo(it) } }
+            // 058: extract the shared resolver beside the script. The probe
+            // imports "../pi-package-root/pi-package-root.mjs" relative to
+            // its own dir, so mirror that directory layout under pi-agent/.
+            runCatching {
+                val sharedOut = File(out.parentFile, "pi-package-root/pi-package-root.mjs")
+                sharedOut.parentFile?.mkdirs()
+                val shared = PiMcpProbe::class.java.classLoader.getResourceAsStream(PKG_ROOT_RESOURCE)
+                shared?.use { input -> sharedOut.outputStream().use { input.copyTo(it) } }
+            }
             out
         } catch (e: Exception) {
             LOG.warn("failed to install pi-mcp-probe helper", e)

@@ -22,6 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
+import { resolvePiPackageRoot, PiPackageRootError } from "./pi-package-root/pi-package-root.mjs";
 
 const PI_PACKAGE_NAME = "@earendil-works/pi-coding-agent";
 
@@ -46,31 +47,10 @@ const failDone = (error) => {
 
 // --- package root resolution ------------------------------------------------
 
+// 058: shared resolver handles npm-global, custom-prefix, shimmed and
+// ~/.pi/agent/bin layouts; unsupported layouts get a classified message.
 function findPackageRoot(piPath) {
-  let cur;
-  try {
-    cur = fs.realpathSync(piPath);
-  } catch {
-    cur = piPath;
-  }
-  try {
-    if (fs.statSync(cur).isDirectory()) cur = path.join(cur, "package.json");
-  } catch {
-    throw new Error(`pi binary not found at ${piPath}`);
-  }
-  let dir = path.dirname(cur);
-  for (let i = 0; i < 10; i++) {
-    try {
-      const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
-      if (pkg?.name === PI_PACKAGE_NAME) return dir;
-    } catch {
-      /* keep walking up */
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) break;
-    dir = parent;
-  }
-  throw new Error(`${PI_PACKAGE_NAME} package root not found above ${piPath}`);
+  return resolvePiPackageRoot(piPath);
 }
 
 // --- device id (same settings.json as pi's SettingsManager) -----------------
@@ -109,7 +89,9 @@ let root;
 try {
   root = findPackageRoot(piPath);
 } catch (e) {
-  failDone(e);
+  failDone(e instanceof PiPackageRootError
+    ? new Error(e.message)
+    : e);
 }
 
 let piExports;
