@@ -21,7 +21,7 @@
 - 磁盘上的 pi 比运行中的旧时，版本提示改为说明「重启 pi 会降级」；重启 pi 后运行中版本会重新探测并刷新，提示随之消失，不再需要反复重启。
 - 管理页 MCP tab 的工具目录默认收起为摘要行，刷新清掉残留的探针横幅，失败的服务器显示不可用原因。
 - JetBrains MCP 对接：开启 IDE 的 MCP 后设置页会重新检测端口，不再停留在初次检测的结果；关掉 MCP 后的状态、pi 重启后的残留状态按真实可用性显示，不再误报已连接；2025.2 之前的旧 IDE 不再显示用不到的 MCP 板块。
-- MCP「测试连接」与「加载工具列表」在 pi 装到非 npm 标准目录（如 `~/.pi/agent/bin`）时也能解析到 pi 包根；无法识别安装形态时给出明确修复提示，不再抛裸错误。
+- MCP「测试连接」与「加载工具列表」不再依赖 pi 的安装目录或包根：探针改用内置 MCP 客户端直连，pi 由官方安装器装在 `~/.pi/agent/bin` 等非 npm 标准目录时也能测连接与加载工具；探针与工具列表的失败提示统一为正常中文，不再漏出未翻译的文案键。
 
 **Added**
 - The Manage page gains MCP server management: add, enable/disable, edit and remove servers, switch fields by transport, run a one-click connection test (tool count and duration, with six failure classes), and browse each server's tool catalog and parameter schema. New servers default to deferred exposure; editing rewrites in place and keeps OAuth credentials, the enabled state and other fields outside the form, while adding a duplicate name is refused and points you to Edit.
@@ -42,7 +42,7 @@
 - When the pi on disk is older than the running one, the hint now says restarting will downgrade; after a restart the running version is probed again and the hint clears, with no need to restart repeatedly.
 - The MCP tab's tool catalog now starts collapsed as a summary line, refresh clears stale probe banners, and a failed server says why its catalog is unavailable.
 - The JetBrains MCP integration now re-detects the port after you turn the IDE's MCP server on, instead of sticking to the first result; states after turning MCP off or restarting pi reflect real availability instead of falsely reporting connected; IDEs older than 2025.2 no longer show a section they cannot use.
-- MCP Test connection and Load tool list now resolve pi's package root even when pi is installed outside the standard npm layout (such as `~/.pi/agent/bin`), and give a clear repair hint instead of a raw error when the layout cannot be recognized.
+- MCP Test connection and Load tool list no longer depend on pi's install directory or package root at all: the probe now uses a built-in MCP client, so connections and tool listings work even when pi is installed by its own installer into a non-npm layout such as `~/.pi/agent/bin`. Probe and tool-list failures are now fully translated with no raw message keys leaking through.
 
 ## 0.5.11 — 2026-12-06
 

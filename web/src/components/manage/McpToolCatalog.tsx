@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { McpToolsResult } from "../../manage";
 import { schemaToParams } from "../../lib/mcpTools";
+import { normalizeKind } from "../../lib/mcpProbe";
 
 /**
  * One server's tool catalog (spec 20261209-110300 US5).
@@ -27,7 +28,7 @@ export function McpToolCatalog({ result, t }: { result: McpToolsResult | null; t
   if (!result.ok) {
     return (
       <div className="outcome-banner outcome-fail" data-testid="mcp-tools-failed" data-probe-kind={result.errorKind ?? "unknown"}>
-        ✗ {t("manage.mcp.toolsFailed." + (result.errorKind ?? "unknown"))}
+        ✗ {t("manage.mcp.toolsFailed." + normalizeKind(result.errorKind))}
         {result.error ? <span className="panel-row-sub">{result.error}</span> : null}
       </div>
     );
