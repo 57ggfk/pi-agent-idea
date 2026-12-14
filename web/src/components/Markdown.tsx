@@ -504,16 +504,23 @@ function addImageCopyButtons(root: ParentNode) {
     targets.push(el);
     sources.set(el, () => (el instanceof SVGElement ? new XMLSerializer().serializeToString(el) : el.outerHTML));
   });
-  // 058: 行内公式（`.katex`）此前被漏掉——展示级 `.katex-display` 已有两个
-  // 按钮，行内 `$…$` 没有。现在两种都纳入，和行内 SVG 一致。展示级内部那层
-  // `.katex` 是同一个公式，跳过，避免重复套框。
+  // 058: 行内公式（`.katex`）也要有「复制源码 / 复制为图片」。展示级走
+  // wrapWithImageCopy（图形块、有操作条槽位）；行内公式必须保持 inline 流式，
+  // 不能套 inline-block frame（会让公式变原子、被 max-width 压缩、lane 的
+  // padding-top 撑高行盒），因此走独立的 inline 悬浮包装 wrapInlineMath。
   root.querySelectorAll(".katex-display, .katex").forEach((el) => {
-    if (el.closest(".copyable-frame")) return;
+    if (el.closest(".copyable-frame") || el.closest(".inline-math-wrap")) return;
     if (el.classList.contains("katex") && el.closest(".katex-display")) return;
     targets.push(el);
     sources.set(el, () => readLatexSource(el));
   });
-  for (const el of targets) wrapWithImageCopy(el, label, sources.get(el));
+  for (const el of targets) {
+    if (el.classList.contains("katex-display")) {
+      wrapWithImageCopy(el, label, sources.get(el));
+    } else {
+      wrapInlineMath(el, label, sources.get(el));
+    }
+  }
 }
 
 /**
@@ -685,6 +692,31 @@ function wrapWithImageCopy(el: Element, label: string, getSource?: () => string)
     frame.dataset.align = spaceLeft >= barW + 8 || spaceLeft >= spaceRight ? "right" : "left";
   });
   wireBlockActions(frame, actions);
+}
+
+/**
+ * 058 regression fix: give an INLINE formula ($…$, .katex) its copy buttons
+ * WITHOUT changing inline flow. wrapWithImageCopy wraps in an inline-block
+ * frame with a lane padding-top; that turns the formula into an unbreakable
+ * atom and inflates the line box (measured: paragraph 23px -> 57px), which
+ * looked like a forced line break. Here the wrapper stays display:inline and
+ * carries NO padding; the bar is absolutely positioned in its own layer and
+ * revealed on hover, so the formula keeps sitting inline with the surrounding
+ * text. Display formulas (.katex-display) keep wrapWithImageCopy unchanged.
+ */
+function wrapInlineMath(el: Element, label: string, getSource?: () => string) {
+  if (el.closest(".inline-math-wrap")) return;
+  const wrap = document.createElement("span");
+  wrap.className = "inline-math-wrap";
+  el.parentNode?.insertBefore(wrap, el);
+  wrap.appendChild(el);
+  const actions = document.createElement("span");
+  actions.className = "inline-math-actions";
+  const btn = makeImageCopyButton(label, () => el);
+  if (getSource) actions.appendChild(makeCopySourceButton(getSource));
+  actions.appendChild(btn);
+  wrap.appendChild(actions);
+  wireBlockActions(wrap, actions);
 }
 
 /**

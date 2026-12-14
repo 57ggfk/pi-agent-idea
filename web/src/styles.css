@@ -3042,6 +3042,33 @@ button {
   max-width: 100%;
 }
 
+/* 058 regression fix: inline formulas keep their ORIGINAL inline flow. The
+   wrapper must not create a line box, constrain width, or add lane padding —
+   otherwise KaTeX (whose .katex-base is inline-block + nowrap) gets compressed
+   and appears to break across lines. The copy bar floats in its own absolute
+   layer, revealed on hover, occupying zero inline space. */
+.inline-math-wrap {
+  display: inline;
+  position: relative;
+}
+.inline-math-actions {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  display: flex;
+  gap: 4px;
+  padding-bottom: 2px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease-in-out;
+  z-index: 3;
+}
+.inline-math-wrap.is-actions-visible > .inline-math-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 /* 窄图形（行内小图标）的操作条比图形本身还宽，放到图形上方就会盖住上一行的
    文字——给图形留出一条「槽位」，操作条落在槽位里，谁也不挡。
    padding-top 把图形整体下移（同行文字一起下移，保持基线对齐），
