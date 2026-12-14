@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.5.12 — 2026-12-14
+
+**新增**
+- 新增 MCP 服务器管理页：可添加、启停、编辑、移除 pi 的 MCP 服务器，按协议切换字段、一键做真实连接测试（显示工具数与耗时，失败区分六类原因）、展开查看工具目录与参数 Schema；新服务器默认 deferred 暴露，编辑走就地重写，保留 OAuth 凭据、启用状态等表单之外的设置，同名添加会被拒绝并引导改用编辑。
+- 新增 JetBrains IDE 自带 MCP 服务器对接：在设置页勾选「启用」即把本 IDE 的 MCP 提供给它启动的 pi 会话，取消即注销；注册为会话级（不写全局 mcp.json），端口自动检测当前 IDE 自己的、默认服务名 `jetbrains`，启用后的服务器在管理页只读展示，可测试连接与查看工具。
+- 差异编辑器右键菜单新增「添加到 Pi Agent 上下文」：把光标所在的变更块连同文件路径送进 pi 的输入框。
+- 聊天面板支持 ```latex/```math 围栏公式块（KaTeX 排版），SVG / Mermaid / LaTeX 渲染块新增「复制源码」，公式导出的图片不再截断底部；pi 每轮会话前会收到面板渲染能力说明，自主选择围栏公式还是行内公式。
+- 管理页在极窄工具窗下可用：MCP、Auth、扩展包面板的行不再溢出卡片，标签不竖排；打开插件实例即显示界面，不再等 pi 冷启动。
+
+**变更**
+- 在上一版基础上继续调整工具卡：头部去掉耗时、± 改动行数移到最右，卡片高度与 bash 卡对齐，折叠态不再留多余分隔线。
+- 在上一版基础上继续收紧聊天区：工具调用框整体收窄、间距更紧凑，正文列上限提到 1040px，宽面板下正文更充分利用横向空间，窄面板仍不溢出。
+- 在上一版基础上继续优化加号菜单：「引用 Skill / 执行命令」两项新增右箭头提示可展开子菜单，子菜单支持键盘往返（回车/右方向键进入，左方向键/Esc 退回）。
+- 同一轮 agent 循环消息现在合并展示，PI 主体只在开头显示一次。
+
+**修复**
+- 会话标题对无法识别的首条消息给出简短名字，不再生成「输入不清晰」的长标题。
+- MCP 服务器行的「移除」与「测试连接」按该行所在的文件执行：项目级服务器不会再误删或误测同名的用户级服务器。
+- 磁盘上的 pi 比运行中的旧时，版本提示改为说明「重启 pi 会降级」；重启 pi 后运行中版本会重新探测并刷新，提示随之消失，不再需要反复重启。
+- 管理页 MCP tab 的工具目录默认收起为摘要行，刷新清掉残留的探针横幅，失败的服务器显示不可用原因。
+
+**Added**
+- The Manage page gains MCP server management: add, enable/disable, edit and remove servers, switch fields by transport, run a one-click connection test (tool count and duration, with six failure classes), and browse each server's tool catalog and parameter schema. New servers default to deferred exposure; editing rewrites in place and keeps OAuth credentials, the enabled state and other fields outside the form, while adding a duplicate name is refused and points you to Edit.
+- The JetBrains IDE's own MCP server can now be offered to pi: check "Enable" in Settings to register it for pi sessions started from this IDE and uncheck to unregister. Registration is session-scoped (never written to global mcp.json), the port is detected automatically for the current IDE, the default server name is `jetbrains`, and an enabled server shows up read-only in the Manage page with connection testing and tool browsing.
+- The diff editor's context menu gains "Add to Pi Agent Context": the change block under the caret, together with its file path, is handed to pi's composer.
+- The chat panel renders ```latex/```math fenced blocks with KaTeX; SVG, Mermaid and LaTeX blocks gain a Copy source action, and copy-as-image no longer clips the bottom of a formula. pi receives a short note about the panel's rendering capabilities before each turn so it can pick fence blocks or inline math on its own.
+- The Manage page now works in very narrow tool windows: rows in the MCP, Auth and Packages panels no longer overflow their cards and labels no longer stack vertically; plugin instances open instantly instead of waiting for pi's cold start.
+
+**Changed**
+- Tool cards are further refined on top of the previous release: the duration is gone, ± added/removed counts move to the far right, header height matches bash cards and collapsed diffs no longer leave a stray divider.
+- The chat column is tightened further on top of the previous release: tool call cards are more compact with tighter spacing, the shared content-column ceiling rises to 1040px so wide panels give the prose more width while narrow panels still fit.
+- The plus menu is refined further on top of the previous release: Skill and Command entries now show a right chevron, and submenus are keyboard-reachable (Enter or ArrowRight to enter, ArrowLeft or Escape to return).
+- Same-round agent messages now merge, showing the PI header only once at the top.
+
+**Fixed**
+- Garbled first messages now get a short, recognisable session title instead of "your input seems unclear".
+- A server row's Remove and Test connection now act on that row's own file, so a project-level server no longer removes or tests a same-named user-level server.
+- When the pi on disk is older than the running one, the hint now says restarting will downgrade; after a restart the running version is probed again and the hint clears, with no need to restart repeatedly.
+- The MCP tab's tool catalog now starts collapsed as a summary line, refresh clears stale probe banners, and a failed server says why its catalog is unavailable.
+
 ## 0.5.11 — 2026-12-06
 
 **新增**
