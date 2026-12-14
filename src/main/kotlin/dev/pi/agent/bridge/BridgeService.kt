@@ -225,7 +225,7 @@ class BridgeService(private val project: Project) : Disposable {
                 "manage.packageCheck" -> dev.pi.agent.manage.PiManage.packageCheck(params)
                 "manage.marketSearch" -> dev.pi.agent.manage.PiManage.marketSearch(params)
                 "manage.packageUpdateAll" -> dev.pi.agent.manage.PiManage.packageUpdateAll(params)
-                "manage.envUpdate" -> dev.pi.agent.manage.PiManage.envUpdate()
+                "manage.envUpdate" -> envUpdateAndRefreshDiskVersion(instanceId)
                 "manage.modelsReadProvider" -> dev.pi.agent.manage.PiManage.modelsReadProvider(params)
                 "manage.providerGet" -> dev.pi.agent.manage.PiModels.providerGet(params)
                 "manage.providerSave" -> providerSaveWithReload(params)
@@ -1392,6 +1392,28 @@ class BridgeService(private val project: Project) : Disposable {
         watcher.addListener { version -> pushDiskVersionEvent(version, instanceId) }
         watcher.start()
     }
+
+    /**
+     * Runs pi's self-update and refreshes the disk-version fact on success.
+     *
+     * [dev.pi.agent.manage.PiManage.envUpdate] swaps the binary under a live
+     * IDE. The disk version is an application-wide cached snapshot
+     * ([dev.pi.agent.process.PiDiskVersion]); the 30s watcher tick only
+     * re-probes when the installation stamp moves, which an npm self-update
+     * need not do. So after our own update we drop that cache and force the
+     * watcher to re-probe and re-publish, letting the diagnostics card and
+     * status bar show the new version immediately — without an IDE restart.
+     */
+    private fun envUpdateAndRefreshDiskVersion(instanceId: Int = 1): JsonObject =
+        dev.pi.agent.manage.PiManage.envUpdate(
+            afterUpdate = {
+                dev.pi.agent.process.PiDiskVersion.invalidate()
+                runCatching {
+                    project.getService(dev.pi.agent.process.PiDiskVersionWatcher::class.java)
+                        .reportNow(force = true)
+                }.onFailure { LOG.debug("disk version re-probe after update failed: " + it.message) }
+            },
+        )
 
     fun push(record: JsonObject, instanceId: Int = 1) {
         transport.push(record, instanceId)

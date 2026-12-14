@@ -68,6 +68,16 @@ describe("piVersionDisplay", () => {
 });
 
 describe("comparePiVersions", () => {
+  it("orders the exact 1.8/1.10 combinations from the release check", () => {
+    // 0.5.12 pre-release report: disk 1.10.0 vs running 1.8.0 must read as an
+    // upgrade and the mirror image as a downgrade. These are the pairs a
+    // string comparison gets backwards ('1.10.0' < '1.8.0' lexicographically).
+    expect(comparePiVersions("1.8.0", "1.10.0")).toBe("upgrade");
+    expect(comparePiVersions("1.10.0", "1.8.0")).toBe("downgrade");
+    expect(comparePiVersions("1.8.0", "1.7.0")).toBe("downgrade");
+    expect(comparePiVersions("1.8.0", "1.8.0")).toBe("same");
+  });
+
   it("orders by numeric segment, not by string", () => {
     // Arguments are (running, disk): the disk is older than the process here,
     // and "1.10.0" < "1.9.0" as strings while as versions it is the newer one

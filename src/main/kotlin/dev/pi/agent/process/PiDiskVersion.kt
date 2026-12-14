@@ -64,6 +64,15 @@ object PiDiskVersion {
      */
     fun current(forceRefresh: Boolean = false): String? {
         val path = PiLocator.locatePath() ?: return null
+        return current(path, forceRefresh)
+    }
+
+    /**
+     * The cache/probe core with an explicit [path], split out so the cache
+     * semantics (stamp hit, TTL, [forceRefresh], [invalidate]) can be tested
+     * against a fake npm install without a real pi on the machine.
+     */
+    internal fun current(path: String, forceRefresh: Boolean = false): String? {
         val stamp = stampOf(path)
         val now = System.currentTimeMillis()
         if (!forceRefresh && cachedVersion != null) {
