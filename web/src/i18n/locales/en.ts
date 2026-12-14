@@ -852,6 +852,7 @@ export const en = {
   "manage.mcp.toolsFailed.format": "The server answered with something that is not a valid MCP result.",
   "manage.mcp.toolsFailed.spawn": "The server command could not be started — check command and args.",
   "manage.mcp.toolsFailed.protocol": "The server reported a protocol error while listing tools.",
+  "manage.mcp.toolsFailed.layout": "Could not recognize pi's install layout — install pi with npm, or point the global pi path at an npm install.",
   "manage.mcp.toolsFailed.unknown": "The tool list could not be loaded.",
   "manage.mcp.expandCatalog": "Show tools",
   "manage.mcp.collapseCatalog": "Hide tools",

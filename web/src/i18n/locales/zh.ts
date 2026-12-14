@@ -838,6 +838,7 @@ export const zh: Dict = {
   "manage.mcp.toolsFailed.format": "服务器返回的不是合法的 MCP 结果。",
   "manage.mcp.toolsFailed.spawn": "无法启动服务器命令——请检查命令与参数。",
   "manage.mcp.toolsFailed.protocol": "服务器在列出工具时返回了协议错误。",
+  "manage.mcp.toolsFailed.layout": "无法识别 pi 的安装形态——请用 npm 安装 pi，或在环境设置里把 pi 路径指向 npm 安装。",
   "manage.mcp.toolsFailed.unknown": "无法加载工具列表。",
   "manage.mcp.expandCatalog": "展开工具列表",
   "manage.mcp.collapseCatalog": "收起工具列表",
