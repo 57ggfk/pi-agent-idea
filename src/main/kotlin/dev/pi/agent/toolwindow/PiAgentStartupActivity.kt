@@ -14,6 +14,12 @@ import dev.pi.agent.settings.PiAgentSettings
 class PiAgentStartupActivity : ProjectActivity {
 
     override suspend fun execute(project: Project) {
+        // 2026-12-14: the IDE's MCP server is registered with pi automatically.
+        // The watch is application-level and idempotent, so every project start
+        // may call it; it must run whether or not the tool window opens, or a
+        // user who never opens it would never get the IDE's tools.
+        runCatching { dev.pi.agent.process.PiJetbrainsMcpAutoRegister.getInstance().start() }
+
         val autoOpen = System.getProperty("pi.agent.autoOpen") == "true" ||
             PiAgentSettings.getInstance().autoOpen()
         if (!autoOpen) return

@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { isSessionServer, rowActions, scopeTag, showsEmptyState, showsLoadingState } from "./mcpPanelStates";
+import {
+  isSessionServer,
+  rowActions,
+  scopeTag,
+  sessionAutoState,
+  sessionHintKey,
+  showsEmptyState,
+  showsLoadingState,
+} from "./mcpPanelStates";
 
 describe("mcpPanelStates", () => {
   it("loading during fetch — the empty state must not render (user-reported bug)", () => {
@@ -46,6 +54,34 @@ describe("the session-level server row", () => {
     expect(actions.logout).toBe(false);
     expect(actions.remove).toBe(false);
     expect(actions.edit).toBe(false);
+  });
+
+  // Automatic registration (2026-12-14): the row is wired in without the
+  // user ticking anything, so the panel must be able to say which state it is
+  // in — and a file-based row must never be mistaken for one.
+  it("reports the automatic state of a session row", () => {
+    expect(sessionAutoState({ readonly: true, state: "connected", auto: true })).toBe("connected");
+    expect(sessionAutoState({ readonly: true, state: "pending" })).toBe("pending");
+    expect(sessionAutoState({ readonly: true, state: "unavailable" })).toBe("unavailable");
+    expect(sessionAutoState({ readonly: true, state: "error" })).toBe("error");
+    // No state at all is not a claim of connection.
+    expect(sessionAutoState({ readonly: true })).toBe("pending");
+  });
+
+  it("never treats a file-based server as an automatically connected one", () => {
+    expect(sessionAutoState({ scope: "global", state: "connected" })).toBeNull();
+    expect(sessionAutoState({ scope: "project", state: "connected" })).toBeNull();
+    expect(sessionHintKey({ scope: "global", hint: "settings.jetbrainsMcp.notDetected" })).toBeNull();
+  });
+
+  it("maps the backend hint to the panel's wording", () => {
+    // The backend sends its own settings key; the panel must not render it raw.
+    expect(sessionHintKey({ readonly: true, hint: "settings.jetbrainsMcp.enabledPortUnknown" }))
+      .toBe("manage.mcp.sessionHint.portUnknown");
+    expect(sessionHintKey({ readonly: true, hint: "settings.jetbrainsMcp.notDetected" }))
+      .toBe("manage.mcp.sessionHint.ideOff");
+    // A live row carries no hint: nothing is missing.
+    expect(sessionHintKey({ readonly: true, state: "connected" })).toBeNull();
   });
 
   it("keeps every action for a normal server", () => {

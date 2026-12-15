@@ -71,6 +71,10 @@ export interface McpServerInfo {
   url?: string;
   /** The exposure a session-level server was registered with. */
   exposure?: string;
+  /** 2026-12-14: true when the plugin registered this row automatically. */
+  auto?: boolean;
+  /** The backend's settings hint key when no port is known yet. */
+  hint?: string;
   [key: string]: unknown;
 }
 

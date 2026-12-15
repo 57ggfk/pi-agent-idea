@@ -35,9 +35,11 @@ import kotlinx.serialization.json.put
  *    pid), so the block always shows this IDE's port and nothing else. When
  *    the IDE's MCP server is off there is no port at all — the block then
  *    says where to switch it on instead of asking for a number.
- *  - Enabling is a switch, not a "register" button (FR-011): registration
- *    is now a session-scoped pi extension, so the honest control is a
- *    checkbox that turns this IDE's MCP server on/off for its pi sessions.
+ *  - Registration is automatic (2026-12-14): as soon as this IDE's MCP
+ *    server is available and its port is known, the plugin registers it with
+ *    this IDE's pi sessions — nothing to tick, no first-time question. The
+ *    checkbox is the MASTER SWITCH over that: off stops registering and
+ *    unregisters what a running session already carries.
  */
 class PiAgentSettingsJetBrainsMcp private constructor() {
 
@@ -153,8 +155,9 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         // The result line can be as long as the added message, so it wraps too
         // (a plain single-line label would widen the column past the pane).
         val message = PiAgentSettingsHtml.label(" ")
-        // "Register" is no longer the right word (registration is now a pi
-        // extension, session-scoped) — the honest control is a switch.
+        // The master switch (2026-12-14): registration is automatic, so this
+        // checkbox is no longer "press to register" — it is the one manual
+        // control over the automatic registration.
         val enabledBox = JCheckBox(
             PiAgentBundle.message("settings.jetbrainsMcp.enable"),
             PiAgentSettings.getInstance().jetbrainsMcpEnabled(),
@@ -225,10 +228,14 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
 
 
         /**
-         * The whole block state in one place: the switch says whether this
-         * IDE's MCP server is offered to its pi sessions, and the port is
-         * whatever this IDE reports. Without an endpoint there is nothing to
-         * offer, so the switch is off and disabled (FR-010/FR-011).
+         * The whole block state in one place: the master switch says whether
+         * the automatic registration is allowed at all, and the port is
+         * whatever this IDE reports right now.
+         *
+         * The switch stays usable without an endpoint (2026-12-14): it is a
+         * master switch, not a "register" button, so a user who does not want
+         * the IDE's tools in pi must be able to say so before the IDE's MCP
+         * server is even on. Without an endpoint nothing is registered anyway.
          */
         fun refresh() {
             val endpoint = currentEndpoint()
@@ -236,13 +243,14 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             // This IDE process's own marker: another instance of the same
             // product has its own, and must never be reported as ours.
             val session = JetBrainsMcpServer.sessionRegistration()
-            enabledBox.isEnabled = endpoint != null
             exposure.isEnabled = endpoint != null
             refreshHint()
-            // The message follows the state: no endpoint says switch the
-            // IDE's MCP server on; a failed registration says why (old pi /
-            // error); a live registration says it is on (with the port).
+            // The message follows the state: a switched-off master switch says
+            // so; no endpoint says where to switch the IDE's MCP server on (or
+            // that its port is not published yet); a failed registration says
+            // why (old pi / error); a live registration says it is on.
             message.text = when {
+                !enabledBox.isSelected -> PiAgentBundle.message("settings.jetbrainsMcp.disabled")
                 // #11: no endpoint means two different things — MCP is off
                 // (go turn it on), or MCP is on but no port was published yet
                 // (wait/restart, and see idea.log for the parse failure).
@@ -252,14 +260,12 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
                 session != null && !session.ok -> PiAgentBundle.message(
                     "settings.jetbrainsMcp.sessionFailed", session.message,
                 )
-                enabledBox.isSelected && session != null &&
-                    session.matches(endpoint.url, exposureMode) -> PiAgentBundle.message(
+                session != null && session.matches(endpoint.url, exposureMode) -> PiAgentBundle.message(
                     "settings.jetbrainsMcp.active",
                     session.serverName,
                     endpoint.port.toString(),
                 )
-                enabledBox.isSelected -> PiAgentBundle.message("settings.jetbrainsMcp.enabled")
-                else -> PiAgentBundle.message("settings.jetbrainsMcp.disabled")
+                else -> PiAgentBundle.message("settings.jetbrainsMcp.autoPending")
             }
             PiAgentSettingsHtml.refresh(message)
         }
@@ -267,13 +273,14 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         exposure.addActionListener {
             refreshExposure()
             // The exposure is part of the registration: a changed one must
-            // reach the running pi, so the session config is rewritten here.
+            // reach the running pi. The session config is rewritten here and
+            // the extension picks the new value up; no pi restart is needed.
             val settings = PiAgentSettings.getInstance()
             val mode = exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE
+            settings.setJetbrainsMcpExposure(mode)
+            settings.setJetbrainsMcpName(nameField.getText())
             if (settings.jetbrainsMcpEnabled()) {
-                settings.setJetbrainsMcpExposure(mode)
-                settings.setJetbrainsMcpName(nameField.getText())
-                JetBrainsMcpServer.syncSessionConfig(
+                JetBrainsMcpServer.refreshSessionConfig(
                     enabled = true,
                     serverName = JetBrainsMcpServer.resolveServerName(nameField.getText()),
                     exposure = mode,
@@ -287,24 +294,24 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             override fun changedUpdate(e: javax.swing.event.DocumentEvent?) = refresh()
         })
 
-        // The switch turns this IDE's MCP server on/off for its pi sessions.
-        // Turning it on writes the session config the pi extension reads;
-        // turning it off removes it, and the running pi is restarted so the
-        // change takes effect now (FR-012).
+        // The master switch (2026-12-14). Registration is automatic, so this
+        // is the one manual control over it:
+        //  - off: the session config is removed and every running pi session
+        //    of this IDE unregisters what it holds (the extension polls the
+        //    file), and no later start registers anything;
+        //  - on: the session config is written when this IDE has an endpoint,
+        //    and running sessions register it — no pi restart required.
+        // Turning it off never needs an endpoint: the user must be able to
+        // opt out before the IDE's MCP server is even on.
         enabledBox.addActionListener {
             val endpoint = currentEndpoint()
-            if (endpoint == null) {
-                enabledBox.isSelected = false
-                refresh()
-                return@addActionListener
-            }
             val on = enabledBox.isSelected
             val settings = PiAgentSettings.getInstance()
             settings.setJetbrainsMcpEnabled(on)
             settings.setJetbrainsMcpName(nameField.getText())
             val exposureMode = exposure.selectedItem as? String ?: JetBrainsMcpServer.DEFAULT_EXPOSURE
             settings.setJetbrainsMcpExposure(exposureMode)
-            val (written, _) = JetBrainsMcpServer.syncSessionConfig(
+            val (written, _) = JetBrainsMcpServer.refreshSessionConfig(
                 enabled = on,
                 serverName = JetBrainsMcpServer.resolveServerName(nameField.getText()),
                 exposure = exposureMode,
@@ -312,14 +319,13 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             val outcome = when {
                 !on -> Outcome(true, PiAgentBundle.message("settings.jetbrainsMcp.disabled"))
                 written -> Outcome(true, PiAgentBundle.message("settings.jetbrainsMcp.enabled"))
-                else -> Outcome(false, PiAgentBundle.message("settings.jetbrainsMcp.ideServerOff"))
+                // On, but this IDE has no endpoint yet: nothing is registered
+                // and the plugin keeps watching for the port.
+                else -> Outcome(true, PiAgentBundle.message("settings.jetbrainsMcp.autoWaiting"))
             }
             message.text = outcome.message
             PiAgentSettingsHtml.refresh(message)
             refresh()
-            // FR-012: take effect now — restart this IDE's pi sessions so the
-            // MCP is added/removed from them.
-            PiAgentSettings.restartPiEverywhere()
         }
 
         val c = GridBagConstraints()
@@ -401,12 +407,19 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
         panel.add(message, c)
 
         refreshExposure()
+        // The exposure the user picked is restored from the settings, so the
+        // block opens showing what a session would actually be registered with.
+        val storedExposure = PiAgentSettings.getInstance().jetbrainsMcpExposure()
+        if (storedExposure != null) exposure.selectedItem = storedExposure
+        refreshExposure()
         // Opening the page is also a chance to heal the session config: the
-        // switch says "on", so the config the pi extension reads must exist
-        // (the temp dir may have been cleared since the last run).
+        // master switch is on, so the config the pi extension reads must exist
+        // when this IDE has an endpoint (the temp dir may have been cleared
+        // since the last run). [refreshSessionConfig] never deletes a live
+        // registration just because the endpoint is momentarily unknown.
         val settings = PiAgentSettings.getInstance()
-        if (settings.jetbrainsMcpEnabled() && detected != null) {
-            JetBrainsMcpServer.syncSessionConfig(
+        if (settings.jetbrainsMcpEnabled()) {
+            JetBrainsMcpServer.refreshSessionConfig(
                 enabled = true,
                 serverName = JetBrainsMcpServer.resolveServerName(settings.jetbrainsMcpName()),
                 exposure = settings.jetbrainsMcpExposure()

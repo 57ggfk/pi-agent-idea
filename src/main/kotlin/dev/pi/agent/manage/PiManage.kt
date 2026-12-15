@@ -74,15 +74,42 @@ object PiManage {
      * Nothing is written anywhere: the entry is a projection of the session
      * state, and the isolation invariant (no global / project mcp.json
      * entries) stays intact (FR-019).
+     *
+     * [mcpCapable] is the #15/#16 capability gate, and it is NOT optional in
+     * effect: an IDE without the bundled MCP Server (older than 2025.2) has
+     * no session row at all. Before automatic registration the row was hidden
+     * there by accident — the switch defaulted to off and the settings block
+     * was hidden — and the default flipping to ON must not resurrect it on an
+     * IDE that cannot host the server. Unknown capability hides the row too
+     * (same fail-closed rule as the settings block).
      */
-    internal fun withSessionServer(raw: JsonObject): JsonObject {
+    internal fun withSessionServer(
+        raw: JsonObject,
+        mcpCapable: Boolean = runCatching {
+            dev.pi.agent.settings.PiAgentSettingsJetBrainsMcp.currentIdeMcpCapable()
+        }.getOrDefault(false),
+    ): JsonObject {
+        if (!mcpCapable) return raw
         val settings = runCatching { PiAgentSettings.getInstance() }.getOrNull()
-        val enabled = runCatching { settings?.jetbrainsMcpEnabled() }.getOrNull() ?: false
+        // 2026-12-14: the master switch defaults to on, so an install that
+        // never touched it still shows the row — that is the whole point of
+        // automatic registration. A settings service that cannot be reached
+        // falls back to the default rather than hiding the row. (The
+        // capability gate above is what keeps this off an old IDE.)
+        val enabled = runCatching { settings?.jetbrainsMcpEnabled() }.getOrNull()
+            ?: PiAgentSettings.JETBRAINS_MCP_DEFAULT
         // #5/#6: availability follows the IDE's own MCP switch. When it is
         // off the row is shown unavailable (reason "MCP is off") but the
         // session registration is left intact, so turning it back on restores
         // the row with no re-registration.
         val liveState = runCatching { JetBrainsMcpServer.currentIdeEndpoint() }.getOrNull()
+        // 2026-12-14: no port yet is not a silent failure — the row says which
+        // of the two reasons applies (IDE MCP off / port not published yet),
+        // so the user knows what to do and that it recovers by itself.
+        val hint = JetBrainsMcpServer.hintKey(
+            enabled = liveState?.enabled ?: false,
+            endpoint = liveState?.endpoint?.url,
+        )
         val entry = JetBrainsMcpServer.sessionEntry(
             enabled = enabled,
             mcpAvailable = liveState?.enabled ?: true,
@@ -91,6 +118,7 @@ object PiManage {
             // the row keeps working (its read-only probes need the URL).
             endpointUrl = liveState?.endpoint?.url,
             exposureOverride = runCatching { settings?.jetbrainsMcpExposure() }.getOrNull(),
+            hintKey = hint,
         ) ?: return raw
         val servers = raw["servers"] as? JsonArray ?: return raw
         // pi already lists a server of this name only if a stale config file

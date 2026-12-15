@@ -320,6 +320,22 @@ class PiProcessManager(private val project: Project) : Disposable {
             // this process's file is ever handed to pi. The guard is the one
             // that was there before: an IDE that cannot tell its product code
             // still gets no session registration.
+            //
+            // 2026-12-14 (auto registration): the master switch decides, not a
+            // tick the user has to remember, and the FILE is the switch from
+            // the extension's side — present means register, gone means
+            // unregister. So the path is handed over whenever this IDE can
+            // host an MCP server at all, whatever the switch says right now:
+            //
+            //  - a process that started before the IDE published its port must
+            //    still register once the port shows up (the plugin writes the
+            //    file as soon as it is known; the extension polls it);
+            //  - a session started while the switch was off must start
+            //    carrying the server the moment the user turns it on, without
+            //    a pi restart.
+            //
+            // With the switch off the pair is removed and nothing is written
+            // later, so no session registers anything.
             dev.pi.agent.manage.JetBrainsMcpServer.ideProductCode()?.let {
                 val settings = dev.pi.agent.settings.PiAgentSettings.getInstance()
                 val enabled = settings.jetbrainsMcpEnabled()
@@ -327,17 +343,13 @@ class PiProcessManager(private val project: Project) : Disposable {
                     .resolveServerName(settings.jetbrainsMcpName())
                 val exposure = settings.jetbrainsMcpExposure()
                     ?: dev.pi.agent.manage.JetBrainsMcpServer.DEFAULT_EXPOSURE
-                val (ok, _) = dev.pi.agent.manage.JetBrainsMcpServer.syncSessionConfig(
+                dev.pi.agent.manage.JetBrainsMcpServer.syncSessionConfig(
                     enabled = enabled,
                     serverName = name,
                     exposure = exposure,
                 )
-                if (ok) {
-                    val config = dev.pi.agent.manage.JetBrainsMcpServer.sessionConfigFile()
-                    if (config.isFile) {
-                        pb.environment()["PI_JETBRAINS_MCP_CONFIG"] = config.absolutePath
-                    }
-                }
+                pb.environment()["PI_JETBRAINS_MCP_CONFIG"] = dev.pi.agent.manage.JetBrainsMcpServer
+                    .sessionConfigFile().absolutePath
             }
 
             val process: Process = try {

@@ -28,6 +28,57 @@ export function isSessionServer(server: McpRowLike): boolean {
   return server.readonly === true;
 }
 
+// -- automatic registration (2026-12-14) -------------------------------------
+//
+// The row is no longer something the user opted into by ticking a box: the
+// plugin registers this IDE's MCP server as soon as it is available and its
+// port is known. So the panel has to SAY that — a user who never ticked
+// anything must be able to see that the IDE's tools were wired in, and where
+// to switch that off. The state comes from the backend row, never guessed.
+
+export interface McpSessionRowLike extends McpRowLike {
+  state?: string;
+  /** True when the backend registered this row automatically and it is live. */
+  auto?: boolean;
+  /** The settings hint key when no port is known yet; null/absent otherwise. */
+  hint?: string;
+}
+
+/** What the panel announces about the IDE's own server. */
+export type SessionAutoState = "connected" | "pending" | "unavailable" | "error";
+
+/**
+ * Which of the four states a session row is in, or null when the row is not
+ * the plugin's session-level server at all.
+ */
+export function sessionAutoState(server: McpSessionRowLike): SessionAutoState | null {
+  if (!isSessionServer(server)) return null;
+  const state = String(server.state ?? "");
+  if (state === "connected") return "connected";
+  if (state === "error") return "error";
+  if (state === "unavailable") return "unavailable";
+  // No marker yet: the master switch is on and an endpoint exists, but no pi
+  // session has reported — "pending", never a claim that it is connected.
+  return "pending";
+}
+
+/**
+ * The i18n key for the "no port yet" hint a session row carries, or null.
+ *
+ * The backend sends one of its own settings keys (it has no frontend bundle),
+ * so the mapping lives here where a unit test can pin both branches.
+ */
+export function sessionHintKey(
+  server: McpSessionRowLike,
+): "manage.mcp.sessionHint.portUnknown" | "manage.mcp.sessionHint.ideOff" | null {
+  if (!isSessionServer(server)) return null;
+  const hint = typeof server.hint === "string" ? server.hint : "";
+  if (hint.endsWith("enabledPortUnknown")) return "manage.mcp.sessionHint.portUnknown";
+  if (hint.endsWith("notDetected")) return "manage.mcp.sessionHint.ideOff";
+  return null;
+}
+
+
 /**
  * The scope tag a row shows: a third kind beside user and project.
  *

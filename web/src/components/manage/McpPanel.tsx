@@ -5,7 +5,15 @@ import { useT } from "../../i18n/useT";
 import { buildMcpAddPayload, type McpAddForm } from "../../lib/mcpAddForm";
 import { buildMcpEditPayload, mcpEntryToForm, type McpEntryConfig } from "../../lib/mcpEditForm";
 import { isFieldRequired, isFieldVisible, type McpProtocol } from "../../lib/mcpProtocol";
-import { isSessionServer, rowActions, scopeTag, showsEmptyState, showsLoadingState } from "../../lib/mcpPanelStates";
+import {
+  isSessionServer,
+  rowActions,
+  scopeTag,
+  sessionAutoState,
+  sessionHintKey,
+  showsEmptyState,
+  showsLoadingState,
+} from "../../lib/mcpPanelStates";
 import { describeProbeResult, type ProbeLine } from "../../lib/mcpProbe";
 import { mcpNameClash } from "../../lib/mcpNameClash";
 import { probeParams, removeParams } from "../../lib/mcpRowParams";
@@ -85,6 +93,13 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   }, [refresh]);
 
   const servers = result?.raw?.servers ?? [];
+
+  // Automatic registration (2026-12-14): the IDE's own server is wired in
+  // without the user ticking anything, so the panel announces it — and where
+  // to switch it off — instead of leaving a row the user never asked for.
+  const sessionRow = servers.find((s) => isSessionServer(s));
+  const sessionState = sessionRow ? sessionAutoState(sessionRow) : null;
+  const sessionHint = sessionRow ? sessionHintKey(sessionRow) : null;
 
   const act = async (action: Promise<{ ok: boolean; error?: string; output?: string }>) => {
     setBusy(true);
@@ -209,6 +224,10 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
         ? t("manage.mcp.sessionFailed", { detail })
         : t("manage.mcp.sessionFailed", { detail: t("manage.mcp.sessionUnknownError") });
     }
+    // The IDE's own MCP server is off: the registration survives and comes
+    // back by itself, so the row must not read as "waiting for a session" —
+    // that is a different state and sent the user looking in the wrong place.
+    if (state === "unavailable") return t("manage.mcp.sessionUnavailable");
     return t("manage.mcp.sessionPending");
   };
 
@@ -411,6 +430,24 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
       {notice ? (
         <div className="panel-note" data-testid="mcp-notice">
           {notice}
+        </div>
+      ) : null}
+      {sessionState ? (
+        <div
+          className={`panel-note mcp-auto-state mcp-auto-${sessionState}`}
+          data-testid="mcp-auto-state"
+          data-state={sessionState}
+        >
+          {/* The key is assembled from the state, so it goes through the
+              widened translator — react-i18next types t() as a literal union. */}
+          {bannerT(`manage.mcp.auto${sessionState.charAt(0).toUpperCase()}${sessionState.slice(1)}`)}
+          {/* No port yet is not a silent failure: say which of the two
+              reasons applies, and that it recovers by itself. */}
+          {sessionHint ? (
+            <span className="mcp-auto-hint" data-testid="mcp-auto-hint">
+              {t(sessionHint)}
+            </span>
+          ) : null}
         </div>
       ) : null}
       <div className="panel-toolbar">
