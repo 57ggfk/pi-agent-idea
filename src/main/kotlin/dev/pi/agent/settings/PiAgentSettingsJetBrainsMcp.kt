@@ -265,6 +265,14 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
                     session.serverName,
                     endpoint.port.toString(),
                 )
+                // #9 (2026-12-20): the IDE republished its endpoint on a new
+                // port while this pi session still holds the old one. The
+                // registration is real but points at a stale endpoint, so
+                // the user is told to restart pi — the behaviour itself
+                // stays as it is (the old port keeps being used until then).
+                session != null && session.ok &&
+                    JetBrainsMcpServer.portChangedHintKey(session.url, endpoint.url) != null ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.portChanged", endpoint.port.toString())
                 else -> PiAgentBundle.message("settings.jetbrainsMcp.autoPending")
             }
             PiAgentSettingsHtml.refresh(message)

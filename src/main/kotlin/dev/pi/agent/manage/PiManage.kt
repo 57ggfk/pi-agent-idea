@@ -119,6 +119,12 @@ object PiManage {
             endpointUrl = liveState?.endpoint?.url,
             exposureOverride = runCatching { settings?.jetbrainsMcpExposure() }.getOrNull(),
             hintKey = hint,
+            // Edge E (2026-12-20): a failed extraction of the bundled
+            // registration extension must read as a broken row, not as a
+            // session that is still loading forever.
+            extensionFailure = runCatching {
+                dev.pi.agent.process.PiJetbrainsMcpExtension.readFailure()
+            }.getOrNull(),
         ) ?: return raw
         val servers = raw["servers"] as? JsonArray ?: return raw
         // pi already lists a server of this name only if a stale config file

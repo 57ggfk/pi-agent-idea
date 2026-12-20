@@ -16,6 +16,12 @@ type EnvExtension = (
   },
 ) => void;
 
+/** The structured prompt options modern pi hands to a before_agent_start handler. */
+type PromptOptions = {
+  sections: Record<string, string>;
+  [key: string]: unknown;
+};
+
 // The resource ships in the plugin jar (outside web/); vite transforms the
 // relative literal import fine, TS just has no declarations for a plain .js —
 // the runtime shape is pinned by the assertions below instead.
@@ -226,5 +232,126 @@ describe("pi-env extension (032)", () => {
       const result = (await handlers["before_agent_start"]({ systemPrompt: [] })) as { systemPrompt: string };
       expect(result.systemPrompt).toContain("Rendered blocks");
     });
+  });
+});
+
+describe("pi-env extension — session-scoped sections (2026-12-20)", () => {
+  /**
+   * The handler's modern path: pi hands over the structured prompt options,
+   * and the extension writes into `sections`. pi then diffs the sections
+   * against the transcript and appends ONE system message for the changed
+   * ones — so the render declaration lands in the session once, instead of
+   * being forced into every request's leading system prompt.
+   */
+  function sectionOptions(): PromptOptions {
+    return { sections: {} };
+  }
+
+  it("declares the render capability in a section instead of forcing the prompt", async () => {
+    const { pi, handlers } = fakePi();
+    extension(pi);
+    delete process.env.PI_IDE_ENV_SNAPSHOT;
+    const options = sectionOptions();
+    const result = await handlers["before_agent_start"]({
+      systemPrompt: "You are pi.",
+      systemPromptOptions: options,
+    });
+    // No forced prompt: the declaration rides in the session, not in a
+    // per-request system prompt replacement.
+    expect(result).toBeUndefined();
+    expect(options.sections.render_capabilities).toContain("# Rendered blocks (Pi Agent plugin)");
+  });
+
+  it("puts the IDE snapshot in its own section", async () => {
+    const { pi, handlers } = fakePi();
+    extension(pi);
+    process.env.PI_IDE_ENV_SNAPSHOT = writeSnapshot({ enabled: true, text: "# IDE environment snapshot\n- JDK 21" });
+    const options = sectionOptions();
+    await handlers["before_agent_start"]({ systemPrompt: "You are pi.", systemPromptOptions: options });
+    expect(options.sections.ide_environment).toContain("JDK 21");
+    expect(options.sections.render_capabilities).toContain("Rendered blocks");
+  });
+
+  it("drops the snapshot section when the switch is off", async () => {
+    const { pi, handlers } = fakePi();
+    extension(pi);
+    const options = sectionOptions();
+    options.sections.ide_environment = "STALE";
+    process.env.PI_IDE_ENV_SNAPSHOT = writeSnapshot({ enabled: false, text: "SHOULD-NOT-APPEAR" });
+    await handlers["before_agent_start"]({ systemPrompt: "You are pi.", systemPromptOptions: options });
+    // The stale snapshot must GO AWAY, not merely stop being refreshed.
+    expect(options.sections.ide_environment).toBeUndefined();
+    // The render declaration is plugin-owned and stays.
+    expect(options.sections.render_capabilities).toContain("Rendered blocks");
+  });
+
+  it("keeps the render declaration when the snapshot file is missing (FR-001 degrade)", async () => {
+    const { pi, handlers } = fakePi();
+    extension(pi);
+    process.env.PI_IDE_ENV_SNAPSHOT = join(dir, "does-not-exist.json");
+    const options = sectionOptions();
+    await handlers["before_agent_start"]({ systemPrompt: "You are pi.", systemPromptOptions: options });
+    expect(options.sections.render_capabilities).toContain("Rendered blocks");
+    expect(options.sections.ide_environment).toBeUndefined();
+  });
+
+  it("writes the same declaration on every turn, so pi's diff stays empty", async () => {
+    const { pi, handlers } = fakePi();
+    extension(pi);
+    delete process.env.PI_IDE_ENV_SNAPSHOT;
+    const first = sectionOptions();
+    await handlers["before_agent_start"]({ systemPrompt: "You are pi.", systemPromptOptions: first });
+    const second = sectionOptions();
+    await handlers["before_agent_start"]({ systemPrompt: "You are pi.", systemPromptOptions: second });
+    // Identical content: pi's section diff produces no patch, so nothing is
+    // re-sent to the model on the second message.
+    expect(second.sections.render_capabilities).toBe(first.sections.render_capabilities);
+  });
+
+  it("declares fenced CSV and TSV tables, inline and fenced formulas, SVG and Mermaid", async () => {
+    const { pi, handlers } = fakePi();
+    extension(pi);
+    delete process.env.PI_IDE_ENV_SNAPSHOT;
+    const options = sectionOptions();
+    await handlers["before_agent_start"]({ systemPrompt: "You are pi.", systemPromptOptions: options });
+    const hint = options.sections.render_capabilities;
+    // Every supported rendering form is named, with the inline/fenced choice.
+    expect(hint).toContain("### SVG");
+    expect(hint).toContain("### Formulas");
+    expect(hint).toContain("### Mermaid diagrams");
+    expect(hint).toContain("### CSV / TSV tables");
+    expect(hint).toContain("```csv");
+    expect(hint).toContain("```tsv");
+    expect(hint).toContain("```svg");
+    expect(hint).toContain("```mermaid");
+    expect(hint).toContain("```latex");
+    expect(hint).toContain("```math");
+    // Inline and fenced forms are both offered for SVG and formulas.
+    expect((hint.match(/- Inline:/g) ?? []).length).toBe(2);
+    expect((hint.match(/- Fenced:/g) ?? []).length).toBe(2);
+    // Mermaid and CSV/TSV are fenced only.
+    expect((hint.match(/Fenced only/g) ?? []).length).toBe(2);
+  });
+
+  it("stamps lastAppliedAt when the snapshot section is written", async () => {
+    const { pi, handlers } = fakePi();
+    extension(pi);
+    const file = writeSnapshot({ enabled: true, text: "APPLIED" });
+    process.env.PI_IDE_ENV_SNAPSHOT = file;
+    const options = sectionOptions();
+    await handlers["before_agent_start"]({ systemPrompt: "You are pi.", systemPromptOptions: options });
+    expect(JSON.parse(readFileSync(file, "utf8")).lastAppliedAt).toBeTruthy();
+  });
+
+  it("falls back to the forced prompt when pi hands over no prompt options", async () => {
+    const { pi, handlers } = fakePi();
+    extension(pi);
+    delete process.env.PI_IDE_ENV_SNAPSHOT;
+    // Older pi: only the rendered prompt string, so the legacy shape is used.
+    const result = (await handlers["before_agent_start"]({ systemPrompt: "You are pi." })) as {
+      systemPrompt: string;
+    };
+    expect(result.systemPrompt.startsWith("You are pi.")).toBe(true);
+    expect(result.systemPrompt).toContain("Rendered blocks");
   });
 });

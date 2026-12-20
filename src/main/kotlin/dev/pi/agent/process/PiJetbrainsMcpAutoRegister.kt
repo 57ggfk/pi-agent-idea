@@ -61,7 +61,21 @@ class PiJetbrainsMcpAutoRegister : Disposable {
      * Starts the watch. Idempotent: every project start calls it, and only the
      * first call schedules the timer.
      */
-    fun start() = loop.start()
+    fun start() {
+        // #12 (2026-12-20): an IDE that died without a clean shutdown leaves
+        // its pid-named session files and discovery record behind. They are
+        // swept once here — on the IDE's first project start — and the rule
+        // is narrow: only a pid that is provably gone is deleted, never the
+        // current process's own files. Failures are logged, never thrown:
+        // a sweep that cannot run must not stop the registration.
+        runCatching {
+            val removed = JetBrainsMcpServer.sweepOrphanFiles()
+            if (removed.isNotEmpty()) {
+                LOG.info("jetbrains MCP orphan sweep: ${removed.size} stale file(s) removed")
+            }
+        }.onFailure { LOG.warn("jetbrains MCP orphan sweep failed", it) }
+        loop.start()
+    }
 
     /** One pass: what the master switch and this IDE's endpoint say, written. */
     fun syncNow() {

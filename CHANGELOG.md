@@ -1,12 +1,12 @@
 # Changelog
 
-## 0.5.12 — 2026-12-14
+## 0.5.12 — 2026-12-20
 
 **新增**
 - 新增 MCP 服务器管理页：可添加、启停、编辑、移除 pi 的 MCP 服务器，按协议切换字段、一键做真实连接测试（显示工具数与耗时，失败区分六类原因）、展开查看工具目录与参数 Schema；新服务器默认 deferred 暴露，编辑走就地重写，保留 OAuth 凭据、启用状态等表单之外的设置，同名添加会被拒绝并引导改用编辑。
-- 新增 JetBrains IDE 自带 MCP 服务器对接：在设置页勾选「启用」即把本 IDE 的 MCP 提供给它启动的 pi 会话；注册为会话级（不写全局 mcp.json），端口自动检测当前 IDE 自己的、默认服务名 `jetbrains`，启用后的服务器在管理页只读展示，可测试连接与查看工具。关掉 IDE 的 MCP 后该会话注册只标记为不可用、不注销，重新开启即自动恢复，无需再次注册。
+- 新增 JetBrains IDE 自带 MCP 服务器对接，改为**自动注册**：IDE 的 MCP 服务器可用且端口拿到后，本 IDE 的 pi 会话自动接入，不需要手动勾选；设置页开关改为总闸，**默认开启**，关掉即停止注册并注销会话里已经注册的条目。注册为会话级（不写全局 mcp.json），端口自动检测当前 IDE 自己的、默认服务名 `jetbrains`，启用后的服务器在管理页只读展示，可测试连接与查看工具。关掉 IDE 的 MCP 后该会话注册只标记为不可用、不注销，重新开启即自动恢复，无需再次注册。
 - 差异编辑器右键菜单新增「添加到 Pi Agent 上下文」：把光标所在的变更块连同文件路径送进 pi 的输入框。
-- 聊天面板支持 `latex` / `math` 围栏公式块（KaTeX 排版），SVG / Mermaid / LaTeX 渲染块新增「复制源码」，行内公式也补齐「复制源码」与「复制为图片」两个按钮，公式导出的图片不再截断底部；pi 每次开始处理一条消息，系统提示词里都会带上面板的渲染能力说明——SVG 与公式可内联或围栏、Mermaid 与 CSV/TSV 表格仅围栏，并各自注明适用场景，由模型自行选择输出方式。
+- 聊天面板支持 `latex` / `math` 围栏公式块（KaTeX 排版），SVG / Mermaid / LaTeX 渲染块新增「复制源码」，行内公式也补齐「复制源码」与「复制为图片」两个按钮，公式导出的图片不再截断底部；pi 建会话时，系统提示词里会带上面板的渲染能力说明——SVG 与公式可内联或围栏、Mermaid 与 CSV/TSV 表格仅围栏，并各自注明适用场景，由模型自行选择输出方式。
 - 管理页在极窄工具窗下可用：MCP、Auth、扩展包面板的行不再溢出卡片，标签不竖排；打开插件实例即显示界面，不再等 pi 冷启动。
 
 **变更**
@@ -22,12 +22,17 @@
 - 管理页 MCP tab 的工具目录默认收起为摘要行，刷新清掉残留的探针横幅，失败的服务器显示不可用原因。
 - JetBrains MCP 对接：开启 IDE 的 MCP 后设置页会重新检测端口，不再停留在初次检测的结果；关掉 MCP 后的状态、pi 重启后的残留状态按真实可用性显示，不再误报已连接；2025.2 之前的旧 IDE 不再显示用不到的 MCP 板块。
 - MCP「测试连接」与「加载工具列表」不再依赖 pi 的安装目录或包根：探针改用内置 MCP 客户端直连，pi 由官方安装器装在 `~/.pi/agent/bin` 等非 npm 标准目录时也能测连接与加载工具；探针与工具列表的失败提示统一为正常中文，不再漏出未翻译的文案键。
+- JetBrains MCP 注册扩展装不上时，设置页不再一直停在「加载中」，而是明确报出扩展没能安装，并提示去看 idea.log——坏掉的东西要看得出来，而不是永远像在加载。
+- JetBrains MCP 的端口变了时，设置页会明确提示「端口已变，重启 pi 后生效」；不重启就继续用旧端口这一现状保持不变。
+- IDE 异常退出或插件被禁用再启用后，遗留的旧进程临时文件（按 pid 命名的会话文件与 discovery 记录）会自动清理；只会删确认已经不在运行的进程的文件，当前进程自己的文件永不误删。
+- 手填的服务名按手填保留：旧默认值 `jetbrains-mcp` 与 `jetbrains-mcp-<产品码>` 不再被自动改写成 `jetbrains`，其余手填名照旧原样保留。
+- 渲染能力说明改为建会话时注入一次，不再每条消息都重复注入约 700 字符；说明内容不变，仍写明 SVG 与公式可内联或围栏、Mermaid 与 CSV/TSV 表格仅围栏，以及各自适用的场景。
 
 **Added**
 - The Manage page gains MCP server management: add, enable/disable, edit and remove servers, switch fields by transport, run a one-click connection test (tool count and duration, with six failure classes), and browse each server's tool catalog and parameter schema. New servers default to deferred exposure; editing rewrites in place and keeps OAuth credentials, the enabled state and other fields outside the form, while adding a duplicate name is refused and points you to Edit.
-- The JetBrains IDE's own MCP server can now be offered to pi: check "Enable" in Settings to register it for pi sessions started from this IDE. Registration is session-scoped (never written to global mcp.json), the port is detected automatically for the current IDE, the default server name is `jetbrains`, and an enabled server shows up read-only in the Manage page with connection testing and tool browsing. Turning the IDE's MCP server off now marks the session registration unavailable instead of removing it, and turning it back on restores it automatically with no need to register again.
+- The JetBrains IDE's own MCP server is now registered **automatically**: once the IDE's MCP server is available and its port is known, this IDE's pi sessions carry it with nothing to tick. The Settings switch is now a master switch, **on by default**, and turning it off stops registering and unregisters what a running session already carries. Registration is session-scoped (never written to global mcp.json), the port is detected automatically for the current IDE, the default server name is `jetbrains`, and an enabled server shows up read-only in the Manage page with connection testing and tool browsing. Turning the IDE's MCP server off now marks the session registration unavailable instead of removing it, and turning it back on restores it automatically with no need to register again.
 - The diff editor's context menu gains "Add to Pi Agent Context": the change block under the caret, together with its file path, is handed to pi's composer.
-- The chat panel renders `latex` / `math` fenced blocks with KaTeX; SVG, Mermaid and LaTeX blocks gain a Copy source action, inline formulas gain both Copy source and Copy as image, and copy-as-image no longer clips the bottom of a formula. Each time pi starts working on a message, the panel's rendering capabilities are added to its system prompt — SVG and formulas inline or fenced, Mermaid and CSV/TSV tables fenced only, each with its scenario — so the model picks the output form itself.
+- The chat panel renders `latex` / `math` fenced blocks with KaTeX; SVG, Mermaid and LaTeX blocks gain a Copy source action, inline formulas gain both Copy source and Copy as image, and copy-as-image no longer clips the bottom of a formula. When pi creates a session, the panel's rendering capabilities are added to its system prompt — SVG and formulas inline or fenced, Mermaid and CSV/TSV tables fenced only, each with its scenario — so the model picks the output form itself.
 - The Manage page now works in very narrow tool windows: rows in the MCP, Auth and Packages panels no longer overflow their cards and labels no longer stack vertically; plugin instances open instantly instead of waiting for pi's cold start.
 
 **Changed**
@@ -43,6 +48,11 @@
 - The MCP tab's tool catalog now starts collapsed as a summary line, refresh clears stale probe banners, and a failed server says why its catalog is unavailable.
 - The JetBrains MCP integration now re-detects the port after you turn the IDE's MCP server on, instead of sticking to the first result; states after turning MCP off or restarting pi reflect real availability instead of falsely reporting connected; IDEs older than 2025.2 no longer show a section they cannot use.
 - MCP Test connection and Load tool list no longer depend on pi's install directory or package root at all: the probe now uses a built-in MCP client, so connections and tool listings work even when pi is installed by its own installer into a non-npm layout such as `~/.pi/agent/bin`. Probe and tool-list failures are now fully translated with no raw message keys leaking through.
+- When the JetBrains MCP registration extension cannot be installed, the Settings page no longer sits at "loading" forever: it now reports the failed installation and points at idea.log, so a broken thing looks broken instead of looking like it is still loading.
+- When the JetBrains MCP port changes, the Settings page now says so and asks for a pi restart to pick it up; the existing behaviour of keeping the old port until then is unchanged.
+- Temporary files left behind by an IDE that exited abnormally, or by the plugin being disabled and re-enabled (the pid-named session files and discovery records), are now swept automatically. Only files whose pid is confirmed gone are deleted — the running process's own files are never touched.
+- A server name the user typed is now kept as typed: the old defaults `jetbrains-mcp` and `jetbrains-mcp-<product code>` are no longer silently rewritten to `jetbrains`. Every other typed name is kept as before.
+- The render-capability declaration is now injected once when the session is created instead of on every message, which no longer re-sends about 700 characters per message. Its wording is unchanged: SVG and formulas inline or fenced, Mermaid and CSV/TSV tables fenced only, each with its scenario.
 
 ## 0.5.11 — 2026-12-06
 

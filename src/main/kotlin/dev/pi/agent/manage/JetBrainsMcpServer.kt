@@ -117,6 +117,25 @@ object JetBrainsMcpServer {
     const val MCP_OFF_REASON = "MCP is off in this IDE"
 
     /**
+     * Edge E (2026-12-20): why the session row says the registration is
+     * broken rather than still loading. The bundled extension could not be
+     * written to disk, so no pi session will ever carry this server.
+     */
+    const val EXTENSION_FAILED_REASON = "the plugin's MCP registration extension could not be installed"
+
+    /** The session config file's name prefix (the pid is appended). */
+    const val SESSION_FILE_PREFIX = "pi-jetbrains-mcp-"
+
+    /** The session config file's name suffix. */
+    const val SESSION_FILE_SUFFIX = ".json"
+
+    /** The marker file's name suffix (a session file plus `.marker`). */
+    const val MARKER_FILE_SUFFIX = ".marker.json"
+
+    /** The IDE's discovery record's name suffix. */
+    const val DISCOVERY_FILE_SUFFIX = "-ide-instance.json"
+
+    /**
      * The first JetBrains build line whose bundled MCP Server plugin exists
      * (2025.2 = 252). Older IDEs (down to the plugin's 233 floor) have no MCP
      * Server menu at all, so the settings block must be hidden there.
@@ -154,6 +173,119 @@ object JetBrainsMcpServer {
         endpoint != null -> null
         enabled -> "settings.jetbrainsMcp.enabledPortUnknown"
         else -> "settings.jetbrainsMcp.notDetected"
+    }
+
+    // -- #12 (2026-12-20): orphan temp file cleanup --------------------------
+    //
+    // Two families of pid-named files are left behind when an IDE dies
+    // without a clean shutdown (a crash, a SIGTERM, or the plugin being
+    // disabled): the session pair in the system temp dir and the IDE's own
+    // discovery record. They are harmless but they accumulate, and a stale
+    // discovery record is worse than harmless — the plugin can pick up a
+    // dead IDE's port.
+    //
+    // The rule is deliberately narrow: a file is deleted ONLY when the pid
+    // in its name is provably not running. The current process's own pid is
+    // never a candidate, whatever the liveness check says.
+
+    /**
+     * The pid in a session file's name, or null when the name is not ours.
+     *
+     * The session files are `pi-jetbrains-mcp-<ideCode>-<pid>.json` (and the
+     * `.marker.json` twin). The product code may itself contain a dash, so
+     * the pid is taken from the LAST dash-separated segment, not by splitting
+     * on the first one.
+     */
+    internal fun sessionFilePid(name: String): Long? {
+        if (!name.startsWith(SESSION_FILE_PREFIX)) return null
+        // The marker file is the session file plus ".marker" — strip that
+        // first, then the plain ".json" of the session file.
+        val stem = when {
+            name.endsWith(MARKER_FILE_SUFFIX) -> name.removeSuffix(MARKER_FILE_SUFFIX)
+            name.endsWith(SESSION_FILE_SUFFIX) -> name.removeSuffix(SESSION_FILE_SUFFIX)
+            else -> return null
+        }
+        val pidPart = stem.substringAfterLast('-')
+        return pidPart.toLongOrNull()
+    }
+
+    /**
+     * The pid in a discovery record's name (`<pid>-ide-instance.json`), or
+     * null when the name is not a discovery record.
+     */
+    internal fun discoveryFilePid(name: String): Long? {
+        if (!name.endsWith(DISCOVERY_FILE_SUFFIX)) return null
+        val pidPart = name.removeSuffix(DISCOVERY_FILE_SUFFIX)
+        return pidPart.toLongOrNull()
+    }
+
+    /**
+     * Deletes the pid-named files of processes that are provably gone.
+     *
+     * A file is a candidate only when its pid can be read out of the name;
+     * a file whose name does not carry a pid is left alone (it is not ours).
+     * The current pid is excluded explicitly, so a liveness check that
+     * answers wrongly can never make the plugin delete its own files.
+     *
+     * The liveness check is injected so the rule can be tested without
+     * spawning processes.
+     *
+     * @return the files that were deleted
+     */
+    internal fun sweepOrphanFiles(
+        tempDir: File = systemTempDir(),
+        discoveryDir: File = discoveryDir(),
+        currentPid: Long = ProcessHandle.current().pid(),
+        isAlive: (Long) -> Boolean = { pid ->
+            ProcessHandle.of(pid).map { it.isAlive }.orElse(false)
+        },
+    ): List<File> {
+        val removed = mutableListOf<File>()
+        val candidates = mutableListOf<Pair<File, Long?>>()
+        tempDir.listFiles()?.forEach { file ->
+            candidates += file to sessionFilePid(file.name)
+        }
+        discoveryDir.listFiles()?.forEach { file ->
+            candidates += file to discoveryFilePid(file.name)
+        }
+        for ((file, pid) in candidates) {
+            // Not one of ours, or no pid to judge it by: leave it.
+            if (pid == null) continue
+            // This process's own files: never candidates.
+            if (pid == currentPid) continue
+            // A pid that is still running owns its files — another IDE
+            // instance, or (impossibly) a process we do not own.
+            if (isAlive(pid)) continue
+            if (runCatching { file.delete() }.getOrDefault(false)) {
+                removed += file
+            }
+        }
+        return removed
+    }
+
+    /**
+     * #9 (2026-12-20): the IDE's MCP port changed under a running pi session.
+     *
+     * The IDE publishes its endpoint in a discovery record; when the MCP
+     * server restarts on a new port the record changes, but the pi process
+     * that registered the OLD url keeps using it — nothing re-registers it
+     * until that pi session restarts.
+     *
+     * The situation is detected by comparing what the running session
+     * actually registered ([SessionRegistration.url]) with the endpoint the
+     * IDE publishes right now. Only a genuinely different url counts: an
+     * empty registration (nothing registered yet) or an empty endpoint (the
+     * IDE has not published one) is NOT a port change.
+     *
+     * Pure on purpose: the settings page renders the hint, a unit test
+     * pins the rule.
+     */
+    fun portChangedHintKey(registeredUrl: String?, liveUrl: String?): String? {
+        val registered = registeredUrl?.trim().orEmpty()
+        val live = liveUrl?.trim().orEmpty()
+        if (registered.isEmpty() || live.isEmpty()) return null
+        if (registered == live) return null
+        return "settings.jetbrainsMcp.portChanged"
     }
 
     /** What the settings page shows and writes: where the IDE's server is. */
@@ -671,25 +803,21 @@ object JetBrainsMcpServer {
      * A name the user typed wins. A blank field, or nothing stored at all,
      * falls back to the default.
      *
-     * Exactly TWO values are treated as "not typed", because older builds
-     * pre-filled the field with their own default and saved it whenever the
-     * switch was toggled — an install that was ever switched on carries the
-     * old name without the user having chosen it, and honouring that would
-     * keep the old name forever:
+     * 2026-12-20: the old automatic rewrite is GONE. It used to treat
+     * `jetbrains-mcp` and `jetbrains-mcp-<this IDE's product code>` as
+     * "not typed by the user" and silently renamed them to `jetbrains`.
+     * The user has now decided those two are ordinary typed names: a name
+     * that was typed is kept, including the old defaults. Only a blank
+     * field falls back to the default.
      *
-     *  - `jetbrains-mcp` (the oldest default, no product code), and
-     *  - `jetbrains-mcp-<this IDE's product code>`.
-     *
-     * Anything else — including another product's old default, or a name the
-     * user typed that merely looks like the old prefix — is the user's and is
-     * returned untouched.
+     * The legacy cleanup is unaffected — [PiMcpConfig.removeLegacyJetbrainsEntries]
+     * still removes the old entries from the user's mcp.json, so a stale
+     * file-level entry cannot shadow the session-level registration.
      */
     fun resolveServerName(stored: String?, ideCode: String = ideCodeOrUnknown()): String {
         val name = stored?.trim().orEmpty()
         if (name.isEmpty()) return SERVER_NAME
-        val lower = name.lowercase()
-        val isOldDefault = lower == LEGACY_SERVER_NAME || lower == legacyServerName(ideCode)
-        return if (isOldDefault) SERVER_NAME else name
+        return name
     }
 
     /** The system temp dir the session files live in. */
@@ -815,6 +943,16 @@ object JetBrainsMcpServer {
          * not published yet never reads as a silent failure.
          */
         hintKey: String? = null,
+        /**
+         * Edge E (2026-12-20): why the bundled registration extension could
+         * not be installed, or null when it installed fine.
+         *
+         * Without this the row sat at "pending" forever: no pi session ever
+         * reports in because the extension that would report never made it
+         * onto disk. With it the row says the extension is broken, so the
+         * user sees a broken thing instead of an eternal loading state.
+         */
+        extensionFailure: String? = null,
     ): JsonObject? {
         if (!enabled) return null
         // Only this process's own pair: another instance of the same product
@@ -846,6 +984,9 @@ object JetBrainsMcpServer {
         // registration's existence. Off -> unavailable + a reason, files kept.
         val state = when {
             !mcpAvailable -> "unavailable"
+            // Edge E: the extension never made it onto disk, so no session
+            // can ever report in. "pending" would be a lie that never ends.
+            extensionFailure != null -> "error"
             marker == null -> "pending"
             marker.ok -> "connected"
             else -> "error"
@@ -867,7 +1008,8 @@ object JetBrainsMcpServer {
             put("source", "JetBrains IDE (this session)")
             // #5: an off IDE says why the row is unavailable; a real
             // registration error keeps its own message.
-            val message = if (!mcpAvailable) MCP_OFF_REASON
+            val message = if (extensionFailure != null) EXTENSION_FAILED_REASON
+                else if (!mcpAvailable) MCP_OFF_REASON
                 else marker?.message?.takeIf { it.isNotBlank() }
             if (message != null) put("error", message)
             if (hintKey != null) put("hint", hintKey)
