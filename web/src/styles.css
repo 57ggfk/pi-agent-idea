@@ -4736,6 +4736,33 @@ button {
 }
 
 /* ---------------------------------------------------------------------------
+   Automatic registration of this IDE's MCP server (2026-12-14).
+   The banner is the "this happened without you ticking anything" statement, so
+   it has to be visible at every tool-window width and must wrap: a status the
+   user cannot read is the same as no status. The hint inside it is a second
+   sentence, not a separate row, so it never competes for width.
+   --------------------------------------------------------------------------- */
+.mcp-auto-state {
+  margin: 0 0 8px 0;
+  border-left-width: 3px;
+  color: var(--text-primary);
+}
+
+.mcp-auto-state.mcp-auto-connected {
+  border-left-color: var(--success);
+}
+
+.mcp-auto-state.mcp-auto-error {
+  border-left-color: var(--danger);
+}
+
+.mcp-auto-hint {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-secondary);
+}
+
+/* ---------------------------------------------------------------------------
    Provider details (spec 001 US4)
    The detail block is read-only: models.json stays the editing surface and
    the panel only explains what is in it. Secret keys are booleans by the

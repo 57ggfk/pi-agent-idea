@@ -196,6 +196,87 @@ describe("the add form refuses a name that already exists", () => {
   });
 });
 
+describe("the automatic connection is announced in the panel", () => {
+  it("says the IDE's tools were connected without the user ticking anything", async () => {
+    h.servers = [
+      {
+        name: "jetbrains",
+        scope: "session",
+        readonly: true,
+        state: "connected",
+        auto: true,
+        enabled: true,
+        url: "http://127.0.0.1:64342/stream",
+        exposure: "deferred",
+      },
+    ];
+    const container = await mount();
+
+    const banner = container.querySelector('[data-testid="mcp-auto-state"]');
+    expect(banner).not.toBeNull();
+    expect(banner?.getAttribute("data-state")).toBe("connected");
+    // It must name the manual off switch, or the user has no way to stop it.
+    expect(banner?.textContent ?? "").toContain("master switch");
+    // A live row has nothing missing, so no hint sentence rides along.
+    expect(container.querySelector('[data-testid="mcp-auto-hint"]')).toBeNull();
+  });
+
+  it("explains a port that is not known yet instead of failing silently", async () => {
+    h.servers = [
+      {
+        name: "jetbrains",
+        scope: "session",
+        readonly: true,
+        state: "pending",
+        enabled: true,
+        url: "",
+        exposure: "deferred",
+        hint: "settings.jetbrainsMcp.enabledPortUnknown",
+      },
+    ];
+    const container = await mount();
+
+    const banner = container.querySelector('[data-testid="mcp-auto-state"]');
+    expect(banner?.getAttribute("data-state")).toBe("pending");
+    const hint = container.querySelector('[data-testid="mcp-auto-hint"]');
+    expect(hint).not.toBeNull();
+    // The backend's own settings key must never reach the screen.
+    expect(hint?.textContent ?? "").not.toContain("settings.jetbrainsMcp");
+    expect(hint?.textContent ?? "").toContain("port");
+  });
+
+  it("an IDE whose MCP server is off reads as paused, not as waiting for a session", async () => {
+    h.servers = [
+      {
+        name: "jetbrains",
+        scope: "session",
+        readonly: true,
+        state: "unavailable",
+        enabled: true,
+        url: "http://127.0.0.1:64342/stream",
+        exposure: "deferred",
+        error: "MCP is off in this IDE",
+        hint: "settings.jetbrainsMcp.notDetected",
+      },
+    ];
+    const container = await mount();
+
+    // The row must not claim it is merely waiting for a pi session: the IDE's
+    // own server is off, and that is what the user has to fix.
+    const row = container.querySelector('[data-testid="mcp-server-row"]');
+    expect(row?.textContent ?? "").toContain("paused");
+    expect(row?.textContent ?? "").not.toContain("no pi session has registered");
+  });
+
+  it("shows no automatic-connection banner when this IDE registers nothing", async () => {
+    // The master switch is off: no session row at all, so nothing to announce.
+    h.servers = [{ name: "filesystem", scope: "global", state: "connected", tools: ["t"], enabled: true }];
+    const container = await mount();
+
+    expect(container.querySelector('[data-testid="mcp-auto-state"]')).toBeNull();
+  });
+});
+
 describe("the session-level row stays read-only", () => {
   it("offers no Remove or Edit, and is probed by its endpoint", async () => {
     h.servers = [

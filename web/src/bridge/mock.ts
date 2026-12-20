@@ -505,7 +505,10 @@ export class MockBridge implements Bridge {
     { name: "docs", state: "needs-login", enabled: true, scope: "global" },
     { name: "internal-tools", state: "disabled", enabled: false, scope: "project" },
     // The plugin's own session-level server (spec 20261211-145322): read-only,
-    // provided by the running IDE, so it is in no config file.
+    // provided by the running IDE, so it is in no config file. `auto` is the
+    // 2026-12-14 contract field — the panel announces that the row was
+    // registered without the user ticking anything, so the mock has to carry
+    // it or the e2e would render a banner the real backend never sends.
     {
       name: "jetbrains",
       state: "connected",
@@ -515,6 +518,7 @@ export class MockBridge implements Bridge {
       url: "http://127.0.0.1:64342/stream",
       exposure: "deferred",
       readonly: true,
+      auto: true,
       source: "JetBrains IDE (this session)",
     },
   ];
@@ -574,6 +578,19 @@ export class MockBridge implements Bridge {
    * schemas so the param table has rows; deferred/direct drive the hint bar.
    */
   private readonly mcpToolsKnob = query()?.get("mcptools") ?? "";
+  /**
+   * `?mcpsession=portunknown|ideoff|off` — what this IDE's own MCP server is
+   * doing right now (2026-12-14 auto registration). The default row is the
+   * live, automatically connected one; these three are the states the panel
+   * has to explain instead of failing silently:
+   *
+   *  - `portunknown`: the IDE's MCP server is on, its port is not published
+   *    yet — the row is pending and carries the backend's hint key;
+   *  - `ideoff`: the IDE's MCP server is off — the row is unavailable and
+   *    says where to turn it on;
+   *  - `off`: the master switch is off — there is no session row at all.
+   */
+  private readonly mcpSessionKnob = query()?.get("mcpsession") ?? "";
   /** Reported by manage.env; bumped by a successful manage.envUpdate. */
   private piVersion = "1.4.0-mock";
   /** Installed packages as `pi list` source lines; the structured entries the
@@ -1379,6 +1396,32 @@ export class MockBridge implements Bridge {
   }
 
   /** The transport line `pi mcp list` prints for a row, from the saved entry. */
+  /**
+   * The server list with this IDE's own row in the state [mcpSessionKnob] asks
+   * for. The real backend derives the row from the live IDE (port known or
+   * not, MCP on or off) and the master switch; the knob stands in for all of
+   * that so the panel's four states are renderable without an IDE.
+   */
+  private mcpServersWithSessionState(): Array<Record<string, unknown>> {
+    const knob = this.mcpSessionKnob;
+    if (knob === "") return this.mcpServers;
+    if (knob === "off") return this.mcpServers.filter((s) => s.readonly !== true);
+    return this.mcpServers.map((s) => {
+      if (s.readonly !== true) return s;
+      if (knob === "portunknown") {
+        return { ...s, state: "pending", auto: false, url: "", hint: "settings.jetbrainsMcp.enabledPortUnknown" };
+      }
+      // "ideoff": the registration survives, the row is only unavailable.
+      return {
+        ...s,
+        state: "unavailable",
+        auto: false,
+        error: "MCP is off in this IDE",
+        hint: "settings.jetbrainsMcp.notDetected",
+      };
+    });
+  }
+
   private mcpListTransport(row: Record<string, unknown>): { transport?: string } {
     if (typeof row.transport === "string") return { transport: row.transport };
     const saved = this.mcpConfigs.get(`${String(row.scope ?? "global")}:${String(row.name ?? "")}`);
@@ -1609,7 +1652,7 @@ export class MockBridge implements Bridge {
         return {
           ok: true,
           raw: {
-            servers: this.mcpServers.map((s) => ({ ...s, ...this.mcpListTransport(s) })),
+            servers: this.mcpServersWithSessionState().map((s) => ({ ...s, ...this.mcpListTransport(s) })),
             errors: [],
           },
           addedClear: this.addedMcpVm,

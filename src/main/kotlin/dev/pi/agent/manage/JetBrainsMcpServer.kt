@@ -359,6 +359,76 @@ object JetBrainsMcpServer {
         return written to endpoint
     }
 
+    /**
+     * The same sync for a pi process that is ALREADY RUNNING (2026-12-14:
+     * auto registration).
+     *
+     * [syncSessionConfig] is the start-of-process variant and deliberately
+     * deletes the pair when no endpoint is found: a process that is about to
+     * start must not inherit a marker claiming a connection it never made
+     * (#8). Deleting at RUNTIME would be a different thing — it would
+     * unregister a live session every time the IDE's MCP server blinks, which
+     * is exactly the behaviour #5/#6 forbids (off marks the row unavailable,
+     * the registration survives, turning it back on restores the row).
+     *
+     * So this one keeps the files when the endpoint is temporarily unknown and
+     * only ever removes them when the master switch is off — that is the one
+     * case where the session must stop carrying the server. A session config
+     * that appears later (the port is published after pi started) is picked up
+     * by the extension, which polls this file.
+     *
+     * @param enabled the master switch
+     * @return true plus the endpoint when the config is on disk for a running
+     *   session to read; false plus null when there is nothing to register
+     *   (switch off, or no endpoint yet)
+     */
+    fun refreshSessionConfig(
+        enabled: Boolean,
+        serverName: String,
+        exposure: String,
+        configDir: File = PathManager.getConfigDir().toFile(),
+        discoveryDir: File = discoveryDir(),
+        pid: Long = ProcessHandle.current().pid(),
+        tempDir: File = systemTempDir(),
+        /**
+         * The product code the session files are named after. Passed in so the
+         * caller's gate and the file name cannot disagree: a caller that
+         * decided "this IDE has no product code" must not end up writing files
+         * under a different code than the one it checked.
+         */
+        ideCode: String = ideCodeOrUnknown(),
+    ): Pair<Boolean, Endpoint?> {
+        val config = sessionConfigFile(ideCode, pid, tempDir)
+        val marker = sessionMarkerFile(ideCode, pid, tempDir)
+        if (!enabled) {
+            // Master switch off: the session must stop carrying the server, so
+            // the pair goes away and the extension unregisters what it holds.
+            runCatching { if (config.isFile) config.delete() }
+            runCatching { if (marker.isFile) marker.delete() }
+            return false to null
+        }
+        val endpoint = currentIdeEndpoint(configDir, discoveryDir, pid).endpoint
+            ?: return false to null
+        val payload = buildJsonObject {
+            put("serverName", serverName)
+            put("url", endpoint.url)
+            put("exposure", exposure)
+            put("markerPath", marker.absolutePath)
+        }.toString()
+        // This runs on a timer, so an unchanged config must not be rewritten:
+        // the file is the extension's trigger, and touching it for nothing is
+        // churn a watcher would pay for every tick. A file the OS cleared (or
+        // one that lost the marker path) is still healed, because then the
+        // content differs.
+        val unchanged = config.isFile && runCatching { config.readText() }.getOrNull() == payload
+        if (unchanged) return true to endpoint
+        val written = runCatching {
+            config.writeText(payload)
+            true
+        }.getOrDefault(false)
+        return written to endpoint
+    }
+
     /** This IDE's product code, or "unknown" when it cannot be told. */
     fun ideCodeOrUnknown(): String = ideProductCode() ?: "unknown"
 
@@ -738,6 +808,13 @@ object JetBrainsMcpServer {
          * keep their behaviour; PiManage passes the live IDE state.
          */
         mcpAvailable: Boolean = true,
+        /**
+         * 2026-12-14 (auto registration): which settings hint applies to this
+         * IDE right now — [hintKey]'s value, or null when an endpoint exists.
+         * The panel shows it instead of a bare "pending", so a port that is
+         * not published yet never reads as a silent failure.
+         */
+        hintKey: String? = null,
     ): JsonObject? {
         if (!enabled) return null
         // Only this process's own pair: another instance of the same product
@@ -773,6 +850,10 @@ object JetBrainsMcpServer {
             marker.ok -> "connected"
             else -> "error"
         }
+        // 2026-12-14: the row is here because registration is automatic, so it
+        // says so — a user who never ticked anything must be able to see that
+        // the IDE's tools were wired in for them.
+        val auto = enabled && mcpAvailable && marker?.ok == true
         return buildJsonObject {
             put("name", name)
             put("scope", SCOPE_SESSION)
@@ -782,12 +863,14 @@ object JetBrainsMcpServer {
             put("url", url)
             put("exposure", exposure)
             put("readonly", true)
+            put("auto", auto)
             put("source", "JetBrains IDE (this session)")
             // #5: an off IDE says why the row is unavailable; a real
             // registration error keeps its own message.
             val message = if (!mcpAvailable) MCP_OFF_REASON
                 else marker?.message?.takeIf { it.isNotBlank() }
             if (message != null) put("error", message)
+            if (hintKey != null) put("hint", hintKey)
         }
     }
 

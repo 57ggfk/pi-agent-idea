@@ -1,0 +1,2 @@
+JetBrains IDE 的 MCP 服务器改为自动注册：IDE 的 MCP 服务器可用且端口拿到后，本 IDE 的 pi 会话自动接入，无需手动勾选；设置页开关改为总闸，默认开启，关掉即停止注册并注销已注册条目。
+The JetBrains IDE MCP server is now registered automatically: once the IDE's MCP server is available and its port is known, this IDE's pi sessions carry it with nothing to tick; the settings switch is now a master switch, on by default, and turning it off stops registering and unregisters what a session already carries.

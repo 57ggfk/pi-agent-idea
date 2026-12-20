@@ -52,18 +52,29 @@ class PiAgentSettings private constructor() {
     fun autoOpen(): Boolean = properties.getBoolean(AUTO_OPEN_KEY, false)
 
     /**
-     * Whether the IDE's own MCP server is offered to this IDE's pi sessions.
+     * The master switch for this IDE's own MCP server (2026-12-14: auto
+     * registration).
      *
-     * Replaces the old "register" button (2026-12-11): registration is now a
-     * session-scoped pi extension, so the honest control is a switch — on
-     * means this IDE's pi sessions carry the MCP, off means they do not.
-     * Default OFF: the IDE's MCP server is off by default, so enabling it
-     * without the user asking would connect pi to a server that is not there.
+     * It is no longer "press to register": registration happens by itself as
+     * soon as this IDE's MCP server is available and its port is known. This
+     * switch is the ONE manual control over that — off means the plugin stops
+     * registering and unregisters what a session already carries.
+     *
+     * Default ON: a first install must work without the user finding a
+     * checkbox. Nothing is connected when the IDE's own MCP server is off or
+     * its port is not known yet — the plugin registers only once an endpoint
+     * exists, and says so meanwhile.
+     *
+     * The value is stored explicitly (2-arg setValue) rather than through the
+     * 3-arg overload: that one treats a value equal to the passed default as
+     * "not set", so an explicit OFF would silently fall back to the ON
+     * default. [jetbrainsMcpEnabledFrom] is the pure reading rule, so a unit
+     * test can pin "first install, nothing stored" without an IDE.
      */
-    fun jetbrainsMcpEnabled(): Boolean = properties.getBoolean(JETBRAINS_MCP_KEY, false)
+    fun jetbrainsMcpEnabled(): Boolean = jetbrainsMcpEnabledFrom(properties.getValue(JETBRAINS_MCP_KEY))
 
     fun setJetbrainsMcpEnabled(value: Boolean) {
-        properties.setValue(JETBRAINS_MCP_KEY, value, false)
+        properties.setValue(JETBRAINS_MCP_KEY, value.toString())
     }
 
     /** The server name registered for this IDE (default: `jetbrains`; blank = default). */
@@ -113,6 +124,23 @@ class PiAgentSettings private constructor() {
         private const val JETBRAINS_MCP_NAME_KEY = "dev.pi.agent.jetbrainsMcpName"
         private const val JETBRAINS_MCP_EXPOSURE_KEY = "dev.pi.agent.jetbrainsMcpExposure"
         private const val ENV_CONTEXT_KEY = "dev.pi.agent.envContext"
+
+        /**
+         * What the master switch reads as when nothing was ever stored — a
+         * first install, or an install that never touched the switch.
+         */
+        const val JETBRAINS_MCP_DEFAULT = true
+
+        /**
+         * The stored master-switch value, or the default when nothing is
+         * stored (or the stored text is not a boolean).
+         *
+         * Pure on purpose: [jetbrainsMcpEnabled] needs a live IDE service,
+         * this one does not, so "a first install auto-registers" is a unit
+         * test rather than a claim.
+         */
+        fun jetbrainsMcpEnabledFrom(stored: String?): Boolean =
+            stored?.trim()?.toBooleanStrictOrNull() ?: JETBRAINS_MCP_DEFAULT
 
         @JvmStatic
         fun getInstance(): PiAgentSettings = ApplicationManager.getApplication()
