@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 内容块操作条（041/047/048）：
@@ -10,7 +11,7 @@ import { expect, test } from "@playwright/test";
  */
 
 async function sendMermaid(page: import("@playwright/test").Page) {
-  await page.goto("/?md=mermaid");
+  await gotoWithRunningPi(page, "/?md=mermaid&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("draw it");
   await page.getByTestId("send-btn").click();
@@ -116,7 +117,7 @@ test("every block action button shares one style", async ({ page }) => {
 });
 
 test("a narrow graphic keeps its bar above the art, inside the column, off the text", async ({ page }) => {
-  await page.goto("/?md=svg");
+  await gotoWithRunningPi(page, "/?md=svg&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("draw it");
   await page.getByTestId("send-btn").click();

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 025 — whatever lands in the composer (IDE action, quote, drop, restore)
@@ -41,7 +42,7 @@ async function inject(page: Page, text: string) {
 }
 
 test("US1: a 30-line injection grows to the cap, shows the tail, caret at the end", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("composer-input")).toBeVisible();
 
   await inject(page, LONG_TEXT);
@@ -64,7 +65,7 @@ test("US1: a 30-line injection grows to the cap, shows the tail, caret at the en
 });
 
 test("US2: injecting while hidden still ends up sized and revealed once visible", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("composer-input")).toBeVisible();
 
   // The tool window "hidden" case: no layout to measure.
@@ -91,7 +92,7 @@ test("US2: injecting while hidden still ends up sized and revealed once visible"
 });
 
 test("US3: a short injection is exactly content-height; a draft survives a quote", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("composer-input")).toBeVisible();
 
   const threeLines = "alpha\nbeta\ngamma";
@@ -149,7 +150,7 @@ test("US3: a short injection is exactly content-height; a draft survives a quote
 });
 
 test("US4: a manual scroll-up is never dragged back down by unrelated updates", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("composer-input")).toBeVisible();
 
   await inject(page, LONG_TEXT);

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 // ?dialog=select|input|editor makes the mock ask a non-confirm question between
 // tool calls, the way a pi extension does through ctx.ui.select/input/editor.
@@ -10,7 +11,7 @@ async function send(page: Page, text: string) {
 }
 
 test("a select question offers pi's options and sends the chosen one", async ({ page }) => {
-  await page.goto("/?dialog=select");
+  await gotoWithRunningPi(page, "/?dialog=select&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await send(page, "which tier?");
 
@@ -28,7 +29,7 @@ test("a select question offers pi's options and sends the chosen one", async ({ 
 });
 
 test("a select question can be cancelled without an answer", async ({ page }) => {
-  await page.goto("/?dialog=select");
+  await gotoWithRunningPi(page, "/?dialog=select&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await send(page, "which tier?");
 
@@ -40,7 +41,7 @@ test("a select question can be cancelled without an answer", async ({ page }) =>
 });
 
 test("a free-form question submits the typed text, never an empty value", async ({ page }) => {
-  await page.goto("/?dialog=input");
+  await gotoWithRunningPi(page, "/?dialog=input&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await send(page, "name it");
 
@@ -57,7 +58,7 @@ test("a free-form question submits the typed text, never an empty value", async 
 });
 
 test("an editor question starts from pi's prefill and returns the edited text", async ({ page }) => {
-  await page.goto("/?dialog=editor");
+  await gotoWithRunningPi(page, "/?dialog=editor&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await send(page, "edit the notes");
 
@@ -75,7 +76,7 @@ test("an editor question starts from pi's prefill and returns the edited text", 
 // pi 的 RPC 没有多选：扩展把编号选项写进 input 的标题，插件把那些行抽成可点
 // 条目，点选只是往同一个输入框里写编号——提交的仍是框里的原文。
 test("a numbered multi-select question lists its options and fills the numbers", async ({ page }) => {
-  await page.goto("/?dialog=multi");
+  await gotoWithRunningPi(page, "/?dialog=multi&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await send(page, "which ones first?");
 
@@ -107,7 +108,7 @@ test("a numbered multi-select question lists its options and fills the numbers",
 // 说明经常两行）。几何断言才抓得住——`toBeVisible()` 对溢出的文字照样通过。
 test("a wrapped option grows its button instead of overlapping the next one", async ({ page }) => {
   await page.setViewportSize({ width: 430, height: 760 });
-  await page.goto("/?dialog=multi");
+  await gotoWithRunningPi(page, "/?dialog=multi&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await send(page, "which ones first?");
   await expect(page.getByTestId("approval-pick")).toHaveCount(3);
@@ -163,7 +164,7 @@ test("a wrapped option grows its button instead of overlapping the next one", as
 });
 
 test("a picked option plus custom text are sent as one string", async ({ page }) => {
-  await page.goto("/?dialog=multi");
+  await gotoWithRunningPi(page, "/?dialog=multi&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await send(page, "which ones first?");
 

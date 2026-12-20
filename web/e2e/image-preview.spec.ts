@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 import { attachFiles } from "./helpers/attach";
 
 /**
@@ -29,7 +30,7 @@ async function sendImages(page: Page, count: number) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 
@@ -142,7 +143,7 @@ test("save succeeds with a path; failure and cancel are visible, never faked (T1
   await page.keyboard.press("Escape");
 
   // failure fixtures: the error text shows and NO success note exists
-  await page.goto("/?saveimg=fail");
+  await gotoWithRunningPi(page, "/?saveimg=fail&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await attachFiles(page, [{ name: "x.png", mimeType: "image/png", data: PNG }]);
   await page.getByTestId("composer-input").fill("failing save");
@@ -156,7 +157,7 @@ test("save succeeds with a path; failure and cancel are visible, never faked (T1
   await page.getByTestId("image-copy").click();
   await expect(page.getByTestId("image-result-fail")).toContainText("clipboard is unavailable");
 
-  await page.goto("/?saveimg=cancel");
+  await gotoWithRunningPi(page, "/?saveimg=cancel&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await attachFiles(page, [{ name: "y.png", mimeType: "image/png", data: PNG }]);
   await page.getByTestId("composer-input").fill("cancelled save");

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Spec 007 US1 — message-level Fork.
@@ -36,7 +37,7 @@ async function forkAt(page: Page, round = 0) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 
@@ -170,7 +171,7 @@ test("no Fork on a reply while a run is in flight", async ({ page }) => {
 
 /** US1 scenario 7 / FR-012 — a cancelled branch is visible, the view stays. */
 test("a fork cancelled by a pi extension shows an error and stays put", async ({ page }) => {
-  await page.goto("/?cancelfork=1");
+  await gotoWithRunningPi(page, "/?cancelfork=1&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "q1");
   await sendAndWait(page, "q2");
@@ -190,7 +191,7 @@ test("a fork cancelled by a pi extension shows an error and stays put", async ({
  * appended after the answer must not cost the round its Fork.
  */
 test("a trailing error notice keeps Fork on the round it follows (023 scenario G)", async ({ page }) => {
-  await page.goto("/?cancelfork=1");
+  await gotoWithRunningPi(page, "/?cancelfork=1&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "q1");
 
@@ -213,7 +214,7 @@ test("a trailing error notice keeps Fork on the round it follows (023 scenario G
 test("a fork appends the (fork) suffix to the cloned title, once", async ({ page }) => {
   // The mock normally keeps boot state nameless (the auto-titler owns it);
   // ?sessname gives the session a name so the suffix has something to attach to.
-  await page.goto("/?sessname=My%20Session");
+  await gotoWithRunningPi(page, "/?sessname=My%20Session&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "hello there");
 

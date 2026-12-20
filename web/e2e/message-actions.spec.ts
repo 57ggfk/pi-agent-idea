@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Message-level actions: copy / quote / regenerate / edit-and-resend.
@@ -36,7 +37,7 @@ async function askAndSettle(page: Page, text: string) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 
@@ -102,7 +103,7 @@ test("a failed send is copyable so it can go into a bug report", async ({ page }
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   // The mock rejects this one prompt, which is the only way to get an
   // item-error into the transcript from the UI.
-  await page.goto("/?fail=prompt");
+  await gotoWithRunningPi(page, "/?fail=prompt&pistate=1");
   await expect(page.getByTestId("composer-input")).toBeVisible();
   await ask(page, "this will fail");
 

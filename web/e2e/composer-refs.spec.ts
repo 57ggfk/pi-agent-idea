@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Inline reference tokens (spec 018 US1, on top of 015/016): the IDE pushes
@@ -25,7 +26,7 @@ async function pushIde(page: Page, data: Record<string, unknown>) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await expect(page.getByTestId("composer-input")).toBeVisible();
 });
@@ -178,7 +179,7 @@ test("a project-tree drag (uri-list) becomes a project-relative token", async ({
 });
 
 test("a Chinese IDE still tokenizes injected refs", async ({ page }) => {
-  await page.goto("/?locale=zh");
+  await gotoWithRunningPi(page, "/?locale=zh&pistate=1");
   await expect(page.getByTestId("composer-input")).toBeVisible();
   await pushIde(page, { kind: "refs", files: [{ path: "src", dir: true }] });
   await expect(page.getByTestId("ref-token")).toHaveText("@src");
@@ -189,7 +190,7 @@ test("a Chinese IDE still tokenizes injected refs", async ({ page }) => {
 test("a file drag shows the drop hint and takes the IDE's real path", async ({ page }) => {
   // `?drop=…` makes the mock's files.takeDrop answer like the Kotlin side: the
   // absolute path CEF saw, already made project-relative.
-  await page.goto("/?drop=/tmp/mock-project/src/store/store.ts");
+  await gotoWithRunningPi(page, "/?drop=/tmp/mock-project/src/store/store.ts&pistate=1");
   await expect(page.getByTestId("composer-input")).toBeVisible();
 
   const dataTransfer = await page.evaluateHandle(() => {
@@ -210,7 +211,7 @@ test("a file drag shows the drop hint and takes the IDE's real path", async ({ p
 });
 
 test("a folder drag becomes a token at the caret", async ({ page }) => {
-  await page.goto("/?drop=/tmp/mock-project/src/");
+  await gotoWithRunningPi(page, "/?drop=/tmp/mock-project/src/&pistate=1");
   await expect(page.getByTestId("composer-input")).toBeVisible();
 
   const dataTransfer = await page.evaluateHandle(() => {
@@ -228,7 +229,7 @@ test("a folder drag becomes a token at the caret", async ({ page }) => {
 // -- spec 016 真机修复：IDE 拖拽未必带 Files flavour -------------------------
 
 test("a drop with no Files flavour still takes the IDE's real path", async ({ page }) => {
-  await page.goto("/?drop=/tmp/mock-project/src/store/store.ts");
+  await gotoWithRunningPi(page, "/?drop=/tmp/mock-project/src/store/store.ts&pistate=1");
   await expect(page.getByTestId("composer-input")).toBeVisible();
   const dataTransfer = await page.evaluateHandle(() => {
     const dt = new DataTransfer();

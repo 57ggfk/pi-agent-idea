@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Skill-reference display (011 US4, tasks T015–T018), driven by the mock's
@@ -28,7 +29,7 @@ async function ask(page: Page, text: string) {
 test.describe("skill reference folding", () => {
   test.beforeEach(async ({ page }) => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    await page.goto("/?skillref=1");
+  await gotoWithRunningPi(page, "/?skillref=1&pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
   });
 

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 同轮次 agent 消息合并（specs/20261207-124251-agent-message-merge）
@@ -48,7 +49,7 @@ async function injectCrossRound(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await expect(page.getByTestId("composer-input")).toBeVisible();
 });

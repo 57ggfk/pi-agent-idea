@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 044 FR-014: a draft referencing a temp paste file that the session-level
@@ -30,7 +31,7 @@ async function saveAsFileRef(page: import("@playwright/test").Page) {
 }
 
 test("a send with a stale temp reference is blocked with an explicit hint (044 FR-014)", async ({ page }) => {
-  await page.goto("/?temprefs=gone");
+  await gotoWithRunningPi(page, "/?temprefs=gone&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await saveAsFileRef(page);
 
@@ -45,7 +46,7 @@ test("a send with a stale temp reference is blocked with an explicit hint (044 F
 });
 
 test("dismissing the hint and removing the reference unblocks the send", async ({ page }) => {
-  await page.goto("/?temprefs=gone");
+  await gotoWithRunningPi(page, "/?temprefs=gone&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await saveAsFileRef(page);
   await page.getByTestId("send-btn").click();
@@ -66,7 +67,7 @@ test("dismissing the hint and removing the reference unblocks the send", async (
 });
 
 test("without the knob the send goes through as before (fail-open / existing path)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await saveAsFileRef(page);
   await page.getByTestId("send-btn").click();

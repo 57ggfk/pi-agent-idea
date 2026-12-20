@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 import { attachFiles } from "./helpers/attach";
 
 /**
@@ -60,7 +61,7 @@ for (const [height, tolerance] of [
 ] as const) {
   test(`empty state is centered on the visible message area at ${height}px tall`, async ({ page }) => {
     await page.setViewportSize({ width: 680, height });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
 
     const r = await page.evaluate(() => {
@@ -94,7 +95,7 @@ for (const [height, tolerance] of [
  *  (`min-height: 100%` must not vertically centre the conversation). */
 test("messages still start at the top once the conversation is not empty", async ({ page }) => {
   await page.setViewportSize({ width: 680, height: 760 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await sendAndWait(page, "hello");
 
   const r = await page.evaluate(() => {
@@ -122,7 +123,7 @@ test("messages still start at the top once the conversation is not empty", async
  *  pre-fix height, with the text neither clipped nor shrunk. */
 test("a one-line message bubble is compact and its text is not clipped", async ({ page }) => {
   await page.setViewportSize({ width: 680, height: 760 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await sendAndWait(page, ONE_LINE);
 
   const r = await page.evaluate((label) => {
@@ -160,7 +161,7 @@ test("multi-line, code and image messages stay inside the column", async ({ page
   await page.setViewportSize({ width: 680, height: 760 });
   const png =
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
 
   // (1) five lines of prose
   await sendAndWait(page, ["第一行", "第二行", "第三行", "第四行", "第五行"].join("\n"));
@@ -241,7 +242,7 @@ test("multi-line, code and image messages stay inside the column", async ({ page
 test("20 rounds occupy less height than the pre-010 geometry", async ({ page }) => {
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 680, height: 760 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   for (let i = 1; i <= 20; i++) await sendAndWait(page, `第 ${i} 条`);
 
   const measure = () =>
@@ -289,7 +290,7 @@ test("20 rounds occupy less height than the pre-010 geometry", async ({ page }) 
  *  height is frozen while an IME composition is in flight. */
 test("sending collapses the composer, and composition does not resize it", async ({ page }) => {
   await page.setViewportSize({ width: 680, height: 760 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   const single = await singleLineHeight(page);
 
   const draft = Array.from({ length: 8 }, (_, i) => `line ${i + 1}`).join("\n");
@@ -330,7 +331,7 @@ test("sending collapses the composer, and composition does not resize it", async
 for (const height of [400, 760, 1200]) {
   test(`composer cap follows the window height at ${height}px tall`, async ({ page }) => {
     await page.setViewportSize({ width: 680, height });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
 
     const huge = Array.from({ length: 200 }, (_, i) => `row ${i + 1}`).join("\n");
     await page.getByTestId("composer-input").fill(huge);
@@ -374,7 +375,7 @@ for (const height of [400, 760, 1200]) {
  *  recomputed rather than left stale. */
 test("the composer height is stable across a font load", async ({ page }) => {
   await page.setViewportSize({ width: 680, height: 760 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
   const text = Array.from({ length: 12 }, (_, i) => `font metric ${i + 1}`).join("\n");

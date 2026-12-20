@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Regression guards for docs/UI_ISSUES.md.
@@ -51,7 +52,7 @@ for (const [name, trigger] of [
 ] as const) {
   test(`${name} menu opens on screen, above the composer`, async ({ page }) => {
     await page.setViewportSize({ width: 680, height: 760 });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await page.getByTestId("composer-input").pressSequentially(trigger);
 
     const menuSel = name === "@ file" ? '[data-testid="file-menu"]' : '[data-testid="slash-menu"]';
@@ -72,14 +73,14 @@ for (const [name, trigger] of [
 
 test("a query with no match says so instead of closing silently", async ({ page }) => {
   await page.setViewportSize({ width: 680, height: 760 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await page.getByTestId("composer-input").pressSequentially("@zzzz-no-such-file");
   await expect(page.getByTestId("file-menu-empty")).toBeVisible();
 });
 
 test("@ completion also triggers after a CJK character", async ({ page }) => {
   await page.setViewportSize({ width: 680, height: 760 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   const input = page.getByTestId("composer-input");
   await input.pressSequentially("看@sto");
   const menu = page.getByTestId("file-menu");
@@ -92,7 +93,7 @@ test("@ completion also triggers after a CJK character", async ({ page }) => {
 for (const width of [360, 430, 520, 900]) {
   test(`options menu and its switches stay inside the window at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await page.getByTestId("options-btn").click();
     await expect(page.getByTestId("options-menu")).toBeVisible();
 
@@ -133,7 +134,7 @@ for (const width of [360, 430, 520, 900]) {
 for (const width of [360, 430, 900]) {
   test(`session cards and their actions stay inside the panel at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await page.getByTestId("tab-sessions").click();
     await expect(page.getByTestId("session-row").first()).toBeVisible();
 
@@ -173,7 +174,7 @@ for (const width of [360, 430, 900]) {
  *  test injects enough rows to overflow the panel first. */
 test("session cards keep their content height when the list overflows", async ({ page }) => {
   await page.setViewportSize({ width: 430, height: 600 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await page.getByTestId("tab-sessions").click();
   await expect(page.getByTestId("session-row").first()).toBeVisible();
 
@@ -212,7 +213,7 @@ test("session cards keep their content height when the list overflows", async ({
 
 /** #4 — the `+ New session` button was removed from the Sessions toolbar. */
 test("sessions toolbar only has the filter field", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await page.getByTestId("tab-sessions").click();
   await expect(page.getByTestId("sessions-filter")).toBeVisible();
   await expect(page.locator(".sessions-toolbar button")).toHaveCount(0);
@@ -223,7 +224,7 @@ test("sessions toolbar only has the filter field", async ({ page }) => {
 for (const width of [360, 680, 900, 1440]) {
   test(`message column, composer and empty state share one axis at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
 
     const r = await page.evaluate(() => {
@@ -478,7 +479,7 @@ test("the approval prompt shares the content column at 1200px", async ({ page })
  *  the markdown had been capped at 92% for no reason). */
 test("every block in the message column shares the column's width", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 900 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await page.evaluate(() => {
     const s = (
       window as unknown as { __piStore: { setState: (p: Record<string, unknown>) => void } }
@@ -551,7 +552,7 @@ test("every block in the message column shares the column's width", async ({ pag
  *  `.message-list` has `overflow-x: hidden` — the picture was simply gone). */
 test("a wide image in a message stays inside the content column", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 900 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await page.evaluate(() => {
     const s = (
       window as unknown as { __piStore: { setState: (p: Record<string, unknown>) => void } }
@@ -592,7 +593,7 @@ test("the input box and the message column share one axis while the transcript s
   page,
 }) => {
   await page.setViewportSize({ width: 1200, height: 620 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await page.evaluate(() => {
     const s = (
       window as unknown as { __piStore: { setState: (p: Record<string, unknown>) => void } }

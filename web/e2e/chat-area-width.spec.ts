@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 聊天区留白收窄（specs/20261207-124340-chat-area-width）。
@@ -56,7 +57,7 @@ async function send(page: import("@playwright/test").Page, text: string) {
 /** US1 — 宽窗正文列明显宽于旧的 780px 上限，且正文/输入框仍同轴同宽。 */
 test("US1: wide transcript is wider than the old 780px cap (real send)", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("composer-input")).toBeVisible();
 
   await send(page, "measure the chat column width");
@@ -86,7 +87,7 @@ test("US1: transcript uses more width as the window grows", async ({ page }) => 
   const got: number[] = [];
   for (const width of [1100, 1280, 1440]) {
     await page.setViewportSize({ width, height: 800 });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("composer-input")).toBeVisible();
 
     const m = await measure(page);
@@ -104,7 +105,7 @@ test("US1: transcript uses more width as the window grows", async ({ page }) => 
 test("US2: no horizontal overflow as the window narrows (real send)", async ({ page }) => {
   for (const width of [360, 420, 520, 640, 720, 900]) {
     await page.setViewportSize({ width, height: 760 });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("composer-input")).toBeVisible();
 
     expect(await docOverflow(page), "empty state overflows at " + width + "px").toBeLessThanOrEqual(0);
@@ -118,7 +119,7 @@ test("US2: no horizontal overflow as the window narrows (real send)", async ({ p
 test("US2: message column and composer stay on one axis at every width", async ({ page }) => {
   for (const width of [360, 680, 900, 1280]) {
     await page.setViewportSize({ width, height: 760 });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("composer-input")).toBeVisible();
 
     const m = await measure(page);

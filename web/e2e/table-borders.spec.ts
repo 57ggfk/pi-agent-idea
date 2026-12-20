@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Message-table borders (018 US4). The markdown renderer had zero table
@@ -8,7 +9,7 @@ import { expect, test } from "@playwright/test";
  */
 
 test("markdown tables in messages show weak borders that follow the theme", async ({ page }) => {
-  await page.goto("/?md=table");
+  await gotoWithRunningPi(page, "/?md=table&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("show me a table");
   await page.getByTestId("send-btn").click();
@@ -50,7 +51,7 @@ test("markdown tables in messages show weak borders that follow the theme", asyn
  *  one. The test guards two things: the header is visibly different from the
  *  body, and it is still quiet (a grey that shouts is worse than none). */
 test("the table header row has a quiet grey of its own in both themes", async ({ page }) => {
-  await page.goto("/?md=table");
+  await gotoWithRunningPi(page, "/?md=table&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("show me a table");
   await page.getByTestId("send-btn").click();

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Session titles (012 US1, tasks T105–T109 + the B-stage LLM refinement).
@@ -23,7 +24,7 @@ async function ask(page: Page, text: string) {
 
 test.describe("session titles", () => {
   test("the first message titles the session, then the LLM refinement lands (T105/T109 + B)", async ({ page }) => {
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
 
     await ask(page, "help me refactor the login flow");
@@ -39,7 +40,7 @@ test.describe("session titles", () => {
   });
 
   test("a skill-expanded first message titles with the question — A folds, B refines (T109 + 011 US4)", async ({ page }) => {
-    await page.goto("/?skillref=1");
+  await gotoWithRunningPi(page, "/?skillref=1&pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
 
     await ask(page, "/skill:demo-skill how do I use it");
@@ -49,7 +50,7 @@ test.describe("session titles", () => {
   });
 
   test("row rename: Enter commits, Esc cancels, empty is refused with a visible error (T107)", async ({ page }) => {
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
     await page.getByTestId("tab-sessions").click();
     await expect(page.getByTestId("sessions-view")).toBeVisible();
@@ -82,7 +83,7 @@ test.describe("session titles", () => {
   });
 
   test("every row carries the pencil: a non-current row renames without switching (012 T107)", async ({ page }) => {
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
     await page.getByTestId("tab-sessions").click();
     await expect(page.getByTestId("sessions-view")).toBeVisible();
@@ -112,7 +113,7 @@ test.describe("session titles", () => {
   });
 
   test("status-bar rename syncs the session list; never two editors (T108)", async ({ page }) => {
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
     // a title must exist before it can be edited — the first ask names the session
     await ask(page, "seed the session title");
@@ -134,7 +135,7 @@ test.describe("session titles", () => {
   });
 
   test("a hand rename survives later pi name events (T106, store-backed)", async ({ page }) => {
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
     await ask(page, "seed the session title");
 

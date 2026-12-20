@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 022 — scroll interaction (specs/022-scroll-jank).
@@ -29,7 +30,7 @@ const scrollTop = (page: Page, selector: string) =>
 
 test.describe("model picker scrolling", () => {
   test("a wheel notch right at the bottom moves the list immediately", async ({ page }) => {
-    await page.goto("/?models=now");
+  await gotoWithRunningPi(page, "/?models=now&pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
     await page.getByTestId("model-chip").click();
     const list = page.locator(".model-list");
@@ -50,7 +51,7 @@ test.describe("model picker scrolling", () => {
   });
 
   test("hovering moves no highlight and renders no rows", async ({ page }) => {
-    await page.goto("/?models=now");
+  await gotoWithRunningPi(page, "/?models=now&pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
     await page.getByTestId("model-chip").click();
     await expect(page.getByTestId("model-option").first()).toBeVisible();
@@ -80,7 +81,7 @@ test.describe("model picker scrolling", () => {
   });
 
   test("Enter after hovering picks the hovered row", async ({ page }) => {
-    await page.goto("/?models=now");
+  await gotoWithRunningPi(page, "/?models=now&pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
     await page.getByTestId("model-chip").click();
     const options = page.getByTestId("model-option");
@@ -96,7 +97,7 @@ test.describe("model picker scrolling", () => {
   });
 
   test("hovering never scrolls the list", async ({ page }) => {
-    await page.goto("/?models=now");
+  await gotoWithRunningPi(page, "/?models=now&pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
     await page.getByTestId("model-chip").click();
     const list = page.locator(".model-list");
@@ -125,7 +126,7 @@ test.describe("transcript scrolling", () => {
   /** Four rounds at 400px height overflow the viewport comfortably. */
   async function seed(page: Page) {
     await page.setViewportSize({ width: 680, height: 400 });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
     for (let i = 1; i <= 4; i++) await sendAndWait(page, `第 ${i} 条消息，用来把内容撑出一屏`);
     await expect(page.getByTestId("item-user")).toHaveCount(4);
@@ -266,7 +267,7 @@ test.describe("scroll chaining", () => {
     }, selector);
 
   test("transcript and session list contain their own overscroll", async ({ page }) => {
-    await page.goto("/?models=now");
+  await gotoWithRunningPi(page, "/?models=now&pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
     expect(await overscrollY(page, '[data-testid="message-list"]')).toBe("contain");
 
@@ -276,7 +277,7 @@ test.describe("scroll chaining", () => {
   });
 
   test("a scrollable block inside a message keeps chaining into the transcript", async ({ page }) => {
-    await page.goto("/?models=now");
+  await gotoWithRunningPi(page, "/?models=now&pistate=1");
     await expect(page.getByTestId("empty-state")).toBeVisible();
     // `.tool-output` must stay `auto`: reaching the end of a long tool output
     // should hand the gesture to the transcript, and its own boundary is not

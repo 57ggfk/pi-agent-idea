@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Spec 008 — language selection end to end.
@@ -14,12 +15,12 @@ async function sendAndWait(page: Page, text: string) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 
 test("a Chinese IDE renders Chinese tabs with the default 'system' preference", async ({ page }) => {
-  await page.goto("/?locale=zh");
+  await gotoWithRunningPi(page, "/?locale=zh&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await expect(page.getByTestId("tab-chat")).toHaveText("聊天");
   await expect(page.getByTestId("tab-sessions")).toHaveText("会话");
@@ -51,7 +52,7 @@ test("switching to Chinese applies immediately and persists (US1 scenario 4)", a
   await expect(page.getByTestId("tab-chat")).toHaveText("聊天");
 
   // The choice is persisted through config.setPrefs: a fresh webview keeps it.
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await expect(page.getByTestId("tab-chat")).toHaveText("聊天");
 
@@ -76,14 +77,14 @@ test("switching the language keeps the transcript and scroll position (US2 scena
 });
 
 test("the Chinese UI carries no untranslated ⟦key⟧ markers (FR-009)", async ({ page }) => {
-  await page.goto("/?locale=zh");
+  await gotoWithRunningPi(page, "/?locale=zh&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   const markers = await page.evaluate(() => document.body.innerText.includes("⟦"));
   expect(markers).toBe(false);
 });
 
 test("the outline and search chrome translate (US1 full flow)", async ({ page }) => {
-  await page.goto("/?locale=zh");
+  await gotoWithRunningPi(page, "/?locale=zh&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "中文探针");
   await page.getByTestId("outline-btn").click();

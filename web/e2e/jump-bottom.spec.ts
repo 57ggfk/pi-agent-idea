@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 029 — the "scroll to bottom" pill (specs/029-jump-to-bottom).
@@ -40,7 +41,7 @@ async function seedTranscript(page: Page) {
 }
 
 test("E1/US1: scrolls up → pill appears → click lands at the bottom, geometry unchanged", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await seedTranscript(page);
 
@@ -70,7 +71,7 @@ test("E1/US1: scrolls up → pill appears → click lands at the bottom, geometr
 });
 
 test("E2/US2: pinned + streaming keeps the pill unrendered for a whole second", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await seedTranscript(page);
 
@@ -91,7 +92,7 @@ test("E2/US2: pinned + streaming keeps the pill unrendered for a whole second", 
 });
 
 test("E3/US4: keyboard operable, aria-label localized", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await seedTranscript(page);
 
@@ -112,7 +113,7 @@ test("E3/US4: keyboard operable, aria-label localized", async ({ page }) => {
 });
 
 test("E4/US5: the programmatic scroll re-pins — new content sticks again", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await seedTranscript(page);
 
@@ -137,7 +138,7 @@ test("E4/US5: the programmatic scroll re-pins — new content sticks again", asy
 });
 
 test("E5/US3: new content while unpinned keeps the pill, does not drag the view", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await seedTranscript(page);
 

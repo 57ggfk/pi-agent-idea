@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 // Importing App pulls the whole UI graph (bridge, store, components) — this
 // doubles as a compile/load smoke test outside the browser bundle.
 import App, { ErrorBoundary } from "../src/App";
@@ -9,7 +10,7 @@ import App, { ErrorBoundary } from "../src/App";
  */
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await expect(page.getByTestId("composer-input")).toBeVisible();
 });
@@ -111,7 +112,7 @@ test("edit tool call renders a foldable diff preview", async ({ page }) => {
 
 test("write tool call shows its content unfolded and folds from the head", async ({ page }) => {
   // ?panel=1 的 scripted run 里有一条权威形状的 write（src/feature.ts）。
-  await page.goto("/?panel=1");
+  await gotoWithRunningPi(page, "/?panel=1&pistate=1");
   await page.getByTestId("composer-input").fill("write a file");
   await page.getByTestId("send-btn").click();
   const writeCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "write" }) });
@@ -131,7 +132,7 @@ test("write tool call shows its content unfolded and folds from the head", async
 
 test("a failed edit still shows the output that explains why", async ({ page }) => {
   // ?toolError=1：默认 edit 以错误结果收场。
-  await page.goto("/?toolError=1");
+  await gotoWithRunningPi(page, "/?toolError=1&pistate=1");
   await page.getByTestId("composer-input").fill("edit something");
   await page.getByTestId("send-btn").click();
   const editCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) });

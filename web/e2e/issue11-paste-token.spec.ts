@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Issue #11 — the folded-paste placeholder was hardcoded English.
@@ -27,7 +28,7 @@ const draft = (page: Page) =>
   page.evaluate(() => (document.querySelector('[data-testid="composer-input"]') as HTMLTextAreaElement).value);
 
 test("a Chinese UI writes a Chinese placeholder (issue #11)", async ({ page }) => {
-  await page.goto("/?locale=zh");
+  await gotoWithRunningPi(page, "/?locale=zh&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   await pasteText(page, BIG_MARKDOWN);
@@ -43,7 +44,7 @@ test("a Chinese UI writes a Chinese placeholder (issue #11)", async ({ page }) =
 });
 
 test("an English token survives a switch to Chinese and still expands (issue #11)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   await pasteText(page, BIG_MARKDOWN);
@@ -67,7 +68,7 @@ test("an English token survives a switch to Chinese and still expands (issue #11
 });
 
 test("a Chinese token survives a switch to English and still expands (issue #11)", async ({ page }) => {
-  await page.goto("/?locale=zh");
+  await gotoWithRunningPi(page, "/?locale=zh&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   await pasteText(page, BIG_MARKDOWN);
@@ -87,7 +88,7 @@ test("a Chinese token survives a switch to English and still expands (issue #11)
 });
 
 test("the Chinese placeholder reaches pi as the FULL content, not as a token (issue #11)", async ({ page }) => {
-  await page.goto("/?locale=zh");
+  await gotoWithRunningPi(page, "/?locale=zh&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   await pasteText(page, BIG_MARKDOWN);
@@ -103,7 +104,7 @@ test("the Chinese placeholder reaches pi as the FULL content, not as a token (is
 });
 
 test("prose that looks like a paste token is sent as the user's own words (issue #11)", async ({ page }) => {
-  await page.goto("/?locale=zh");
+  await gotoWithRunningPi(page, "/?locale=zh&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   // A real paste exists now: id 1, BIG_LINES lines.

@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 
@@ -75,7 +76,7 @@ test("forking a middle reply branches the conversation into a new session", asyn
 // depend on how fast the machine is.
 
 test("new session clears the transcript within 150ms, then re-enables sending", async ({ page }) => {
-  await page.goto("/?slow=new_session:1200");
+  await gotoWithRunningPi(page, "/?slow=new_session:1200&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   // Content is required, or the store answers without asking pi at all.
@@ -101,7 +102,7 @@ test("new session clears the transcript within 150ms, then re-enables sending", 
 });
 
 test("clicking a history row switches the view at once and shows a placeholder, not the empty state", async ({ page }) => {
-  await page.goto("/?slow=switch_session:1200");
+  await gotoWithRunningPi(page, "/?slow=switch_session:1200&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("tab-sessions").click();
   await expect(page.getByTestId("session-row").first()).toBeVisible();
@@ -121,7 +122,7 @@ test("clicking a history row switches the view at once and shows a placeholder, 
 });
 
 test("a refused switch lands back on the session list with the error visible", async ({ page }) => {
-  await page.goto("/?failcmd=switch_session");
+  await gotoWithRunningPi(page, "/?failcmd=switch_session&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("tab-sessions").click();
   await expect(page.getByTestId("session-row").first()).toBeVisible();

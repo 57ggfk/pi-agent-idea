@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * spec 20261204-221808（原生菜单改造）：链接把路径交给 CEF 原生菜单的 e2e。
@@ -54,7 +55,7 @@ async function contextMenuPrevented(page: Page, selector: string): Promise<boole
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await expect(page.getByTestId("composer-input")).toBeVisible();
 });
@@ -149,7 +150,7 @@ test("left click on a pi-path link never navigates", async ({ page }) => {
 });
 
 test("a file link the IDE refuses does nothing at all", async ({ page }) => {
-  await page.goto("/?openFile=fail");
+  await gotoWithRunningPi(page, "/?openFile=fail&pistate=1");
   await setKnobs(page, { probe: { "src/App.tsx": "file" } });
   await ask(page, "show me src/App.tsx");
 

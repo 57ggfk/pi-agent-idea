@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 047: the graphic render blocks (SVG / Mermaid figure / KaTeX display) carry
@@ -12,7 +13,9 @@ const mockEcho = (page: import("@playwright/test").Page) =>
   page.evaluate(() => sessionStorage.getItem("pi-mock-copy-image"));
 
 async function send(page: import("@playwright/test").Page, md: string, query = "") {
-  await page.goto(`/?md=${md}${query ? `&${query}` : ""}`);
+  // The fixture rides along: the store refuses to send while pi is not
+  // running, and the mock only reports a running pi with ?pistate=1.
+  await gotoWithRunningPi(page, `/?md=${md}${query ? `&${query}` : ""}&pistate=1`);
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("draw it");
   await page.getByTestId("send-btn").click();

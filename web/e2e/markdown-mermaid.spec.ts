@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Mermaid diagram rendering (040 US2): ```mermaid blocks render as diagrams
@@ -11,7 +12,7 @@ const reply = (page: import("@playwright/test").Page) =>
   page.locator(".markdown", { hasText: "Valid:" });
 
 async function sendMermaidReply(page: import("@playwright/test").Page) {
-  await page.goto("/?md=mermaid");
+  await gotoWithRunningPi(page, "/?md=mermaid&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("draw it");
   await page.getByTestId("send-btn").click();
