@@ -827,6 +827,7 @@ export const en = {
   "manage.mcp.autoError": "This IDE's tools could not be connected automatically; the row below says why.",
   "manage.mcp.sessionHint.portUnknown": "The IDE's MCP server is on, but its port is not known yet — registration happens by itself once the port shows up.",
   "manage.mcp.sessionHint.ideOff": "The IDE's MCP server is switched off. Turn it on in Settings | Tools | MCP Server — it registers automatically, there is no port to type.",
+  "manage.mcp.sessionHint.extensionFailed": "The plugin's MCP registration extension could not be installed, so automatic registration cannot work — see the pi-jetbrains-mcp entries in idea.log.",
   "manage.mcp.disabledKept": "disabled · configuration kept",
   "manage.mcp.overridden": "· overridden in this project",
   "manage.mcp.toolCount": "{{count}} tools",

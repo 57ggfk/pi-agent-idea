@@ -74,6 +74,14 @@ describe("the session-level server row", () => {
     expect(sessionHintKey({ scope: "global", hint: "settings.jetbrainsMcp.notDetected" })).toBeNull();
   });
 
+  it("maps a broken registration extension to its own wording (Edge E)", () => {
+    // The backend sends the settings key; the panel must not render it raw,
+    // and it must not fall back to the "no port yet" wording.
+    expect(sessionHintKey({ readonly: true, hint: "settings.jetbrainsMcp.extensionFailed" }))
+      .toBe("manage.mcp.sessionHint.extensionFailed");
+    expect(sessionHintKey({ scope: "global", hint: "settings.jetbrainsMcp.extensionFailed" })).toBeNull();
+  });
+
   it("maps the backend hint to the panel's wording", () => {
     // The backend sends its own settings key; the panel must not render it raw.
     expect(sessionHintKey({ readonly: true, hint: "settings.jetbrainsMcp.enabledPortUnknown" }))

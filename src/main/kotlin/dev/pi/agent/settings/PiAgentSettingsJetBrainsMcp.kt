@@ -243,6 +243,12 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             // This IDE process's own marker: another instance of the same
             // product has its own, and must never be reported as ours.
             val session = JetBrainsMcpServer.sessionRegistration()
+            // Edge E: a failed extraction of the bundled registration
+            // extension. Recorded by PiJetbrainsMcpExtension next to the
+            // extension itself; null when the last extraction worked.
+            val extensionFailure = runCatching {
+                dev.pi.agent.process.PiJetbrainsMcpExtension.readFailure()
+            }.getOrNull()
             exposure.isEnabled = endpoint != null
             refreshHint()
             // The message follows the state: a switched-off master switch says
@@ -251,6 +257,12 @@ class PiAgentSettingsJetBrainsMcp private constructor() {
             // why (old pi / error); a live registration says it is on.
             message.text = when {
                 !enabledBox.isSelected -> PiAgentBundle.message("settings.jetbrainsMcp.disabled")
+                // Edge E (2026-12-20): the registration extension could not be
+                // installed, so no pi session will ever register this IDE's
+                // server. Say so — the block must not sit at "pending" for
+                // ever, which is what a broken extension used to look like.
+                extensionFailure != null ->
+                    PiAgentBundle.message("settings.jetbrainsMcp.extensionFailed")
                 // #11: no endpoint means two different things — MCP is off
                 // (go turn it on), or MCP is on but no port was published yet
                 // (wait/restart, and see idea.log for the parse failure).

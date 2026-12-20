@@ -813,6 +813,7 @@ export const zh: Dict = {
   "manage.mcp.autoError": "本 IDE 工具的自动接入没有成功，详见下方该行的原因。",
   "manage.mcp.sessionHint.portUnknown": "本 IDE 的 MCP 服务器开着，但端口还没拿到——端口一出现就会自动注册。",
   "manage.mcp.sessionHint.ideOff": "本 IDE 的 MCP 服务器没开。请到 Settings | Tools | MCP Server 开启——开启后会自动注册，不用手填端口。",
+  "manage.mcp.sessionHint.extensionFailed": "插件的 MCP 注册扩展没能装上，自动注册不会生效——请查看 idea.log 里的 pi-jetbrains-mcp 记录。",
   "manage.mcp.disabledKept": "已停用 · 保留配置",
   "manage.mcp.overridden": "· 在本项目中被覆盖",
   "manage.mcp.toolCount": "{{count}} 个工具",

@@ -117,11 +117,15 @@ object JetBrainsMcpServer {
     const val MCP_OFF_REASON = "MCP is off in this IDE"
 
     /**
-     * Edge E (2026-12-20): why the session row says the registration is
+     * Edge E (2026-12-20): the settings key that says the registration is
      * broken rather than still loading. The bundled extension could not be
      * written to disk, so no pi session will ever carry this server.
+     *
+     * A KEY, not a sentence: the manage panel renders it through its own
+     * bundle, so a Chinese IDE never sees an English fragment. The panel
+     * maps it to "manage.mcp.sessionHint.extensionFailed".
      */
-    const val EXTENSION_FAILED_REASON = "the plugin's MCP registration extension could not be installed"
+    const val EXTENSION_FAILED_HINT = "settings.jetbrainsMcp.extensionFailed"
 
     /** The session config file's name prefix (the pid is appended). */
     const val SESSION_FILE_PREFIX = "pi-jetbrains-mcp-"
@@ -1008,11 +1012,17 @@ object JetBrainsMcpServer {
             put("source", "JetBrains IDE (this session)")
             // #5: an off IDE says why the row is unavailable; a real
             // registration error keeps its own message.
-            val message = if (extensionFailure != null) EXTENSION_FAILED_REASON
+            // The extension failure explains itself through the hint below, so
+            // no raw English sentence goes into the row.
+            val message = if (extensionFailure != null) null
                 else if (!mcpAvailable) MCP_OFF_REASON
                 else marker?.message?.takeIf { it.isNotBlank() }
             if (message != null) put("error", message)
-            if (hintKey != null) put("hint", hintKey)
+            // Edge E: the hint says WHY the row is broken, in the panel's own
+            // words. It outranks the "no port yet" hint — a broken extension
+            // is not something that recovers by itself.
+            val hint = if (extensionFailure != null) EXTENSION_FAILED_HINT else hintKey
+            if (hint != null) put("hint", hint)
         }
     }
 

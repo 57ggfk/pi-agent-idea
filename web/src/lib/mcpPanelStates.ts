@@ -70,11 +70,18 @@ export function sessionAutoState(server: McpSessionRowLike): SessionAutoState | 
  */
 export function sessionHintKey(
   server: McpSessionRowLike,
-): "manage.mcp.sessionHint.portUnknown" | "manage.mcp.sessionHint.ideOff" | null {
+):
+  | "manage.mcp.sessionHint.portUnknown"
+  | "manage.mcp.sessionHint.ideOff"
+  | "manage.mcp.sessionHint.extensionFailed"
+  | null {
   if (!isSessionServer(server)) return null;
   const hint = typeof server.hint === "string" ? server.hint : "";
   if (hint.endsWith("enabledPortUnknown")) return "manage.mcp.sessionHint.portUnknown";
   if (hint.endsWith("notDetected")) return "manage.mcp.sessionHint.ideOff";
+  // Edge E: the registration extension could not be installed, so the
+  // session will never register — the row must say that, not "loading".
+  if (hint.endsWith("extensionFailed")) return "manage.mcp.sessionHint.extensionFailed";
   return null;
 }
 

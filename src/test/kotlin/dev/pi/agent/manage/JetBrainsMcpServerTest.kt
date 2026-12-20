@@ -406,7 +406,7 @@ class JetBrainsMcpServerTest {
         // The new default itself is a normal value, not a legacy one.
         assertEquals("jetbrains", JetBrainsMcpServer.resolveServerName("jetbrains", "IU"))
         // A typed name that merely LOOKS like the old prefix is still the
-        // user's: only this IDE's exact old default is rewritten.
+        // user's — and since 2026-12-20 so is the old default itself.
         assertEquals(
             "jetbrains-mcp-myide",
             JetBrainsMcpServer.resolveServerName("jetbrains-mcp-myide", "IU"),
@@ -414,16 +414,18 @@ class JetBrainsMcpServerTest {
     }
 
     @Test
-    fun `a stored old default is not mistaken for a typed name`() {
-        // Older builds pre-filled the field with their own default and saved
-        // it whenever the switch was toggled, so an install that was ever
-        // switched on carries `jetbrains-mcp-iu` without the user typing it.
-        // Honouring that would keep the old name forever.
-        assertEquals("jetbrains", JetBrainsMcpServer.resolveServerName("jetbrains-mcp-iu", "IU"))
-        assertEquals("jetbrains", JetBrainsMcpServer.resolveServerName("jetbrains-mcp", "IU"))
+    fun `a stored old default is kept as a typed name`() {
+        // 2026-12-20: the old automatic rewrite is gone. Older builds
+        // pre-filled the field with their own default and saved it whenever
+        // the switch was toggled, so an install that was ever switched on
+        // carries `jetbrains-mcp-iu` — but the user has decided those two
+        // are ordinary typed names now, so they are kept.
+        assertEquals("jetbrains-mcp-iu", JetBrainsMcpServer.resolveServerName("jetbrains-mcp-iu", "IU"))
+        assertEquals("jetbrains-mcp", JetBrainsMcpServer.resolveServerName("jetbrains-mcp", "IU"))
+        // Only a BLANK field still falls back to the default.
         assertEquals("jetbrains", JetBrainsMcpServer.resolveServerName("  ", "IU"))
         assertEquals("jetbrains", JetBrainsMcpServer.resolveServerName(null, "IU"))
-        // Another product's old default is not this IDE's default: keep it.
+        // Another product's old default was never rewritten either: keep it.
         assertEquals(
             "jetbrains-mcp-ws",
             JetBrainsMcpServer.resolveServerName("jetbrains-mcp-ws", "IU"),

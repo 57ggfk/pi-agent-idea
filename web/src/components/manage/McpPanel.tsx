@@ -219,7 +219,12 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
     const state = String(s.state ?? "");
     if (state === "connected") return t("manage.mcp.sessionActive");
     if (state === "error") {
+      // Edge E: a broken registration extension explains itself through the
+      // hint (already translated) — the raw reason is technical, so it goes
+      // into the details rather than into the sentence.
       const detail = typeof s.error === "string" ? s.error : "";
+      const hint = sessionHintKey(s);
+      if (hint) return t("manage.mcp.sessionFailed", { detail: t(hint) });
       return detail
         ? t("manage.mcp.sessionFailed", { detail })
         : t("manage.mcp.sessionFailed", { detail: t("manage.mcp.sessionUnknownError") });

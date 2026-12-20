@@ -50,10 +50,29 @@ class JetBrainsMcpReleaseFixesTest {
         )
         assertNotNull(entry)
         assertEquals("error", entry["state"]?.toString()?.trim('"'))
-        // The reason reaches the panel, so the user sees what is broken.
-        assertTrue(
-            entry["error"]?.toString()?.contains("could not be installed") == true,
-            "expected the extension failure reason, got ${entry["error"]}",
+        // The reason reaches the panel as a KEY it can translate — a Chinese
+        // IDE must not be shown an English sentence.
+        assertEquals(
+            "settings.jetbrainsMcp.extensionFailed",
+            entry["hint"]?.toString()?.trim('"'),
+        )
+        // No raw sentence goes into the row.
+        assertNull(entry["error"])
+    }
+
+    @Test
+    fun `the extension failure outranks the no-port hint`() {
+        val entry = JetBrainsMcpServer.sessionEntry(
+            enabled = true,
+            extensionFailure = "the bundled extension resource is missing",
+            hintKey = "settings.jetbrainsMcp.enabledPortUnknown",
+        )
+        assertNotNull(entry)
+        // A broken extension does not recover by itself when the port shows
+        // up, so it must not be reported as "waiting for the port".
+        assertEquals(
+            "settings.jetbrainsMcp.extensionFailed",
+            entry["hint"]?.toString()?.trim('"'),
         )
     }
 
