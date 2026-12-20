@@ -22,7 +22,7 @@ async function openPanel(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await gotoWithRunningPi(page, "/?pistate=1");
+  await page.goto("/");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 
