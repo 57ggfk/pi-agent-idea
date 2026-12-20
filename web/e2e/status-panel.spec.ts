@@ -22,7 +22,7 @@ async function openPanel(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 
@@ -43,6 +43,9 @@ test("the status button exists on chat, carries no badge, and toggles the panel 
 });
 
 test("default scene: run status and output sections show; jobs/todo/pending hide (US3-3/US4-4/US5-3)", async ({ page }) => {
+  // This test asserts the NOT-started state, so it navigates without the
+  // running-pi fixture (the original behaviour).
+  await page.goto("/");
   await openPanel(page);
   const panel = page.getByTestId("status-panel");
 
