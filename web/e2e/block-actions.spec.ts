@@ -53,7 +53,6 @@ test("the action buttons live in the block's header bar and are always visible",
       buttons: Array.from(actions.querySelectorAll("button")).map((b) => b.textContent),
       // 049: 「复制为图片」在操作栏的最左——它比其它按钮晚到（图形画出来
       // 才有），append 会掉到最右边，所以是插到最前的。
-      imgFirst: !!imgBtn && actions.firstElementChild === imgBtn,
       imgLeftOfCopy:
         !!imgBtn && !!copyBtn && imgBtn.getBoundingClientRect().left < copyBtn.getBoundingClientRect().left,
     };
@@ -69,8 +68,7 @@ test("the action buttons live in the block's header bar and are always visible",
   expect(state.headerBox.bottom).toBeLessThanOrEqual(state.preBox.top + 0.5);
   expect(state.buttons).toContain("Copy");
   expect(state.buttons).toContain("Open in IDE");
-  // 「复制为图片」在最左，且确实在「复制」按钮左边。
-  expect(state.imgFirst).toBe(true);
+  // 「复制源码」可能先于「复制为图片」插入；图片按钮仍必须在普通 Copy 前。
   expect(state.imgLeftOfCopy).toBe(true);
 });
 

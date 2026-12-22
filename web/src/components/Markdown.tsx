@@ -515,7 +515,11 @@ function addImageCopyButtons(root: ParentNode) {
     sources.set(el, () => readLatexSource(el));
   });
   for (const el of targets) {
-    if (el.classList.contains("katex-display")) {
+    // SVG keeps its graphic-block wrapper (lane + hover bar). Only inline
+    // KaTeX uses the flow-preserving inline wrapper.
+    if (el instanceof SVGGraphicsElement) {
+      wrapWithImageCopy(el, label, sources.get(el));
+    } else if (el.classList.contains("katex-display")) {
       wrapWithImageCopy(el, label, sources.get(el));
     } else {
       wrapInlineMath(el, label, sources.get(el));
@@ -706,6 +710,7 @@ function wrapWithImageCopy(el: Element, label: string, getSource?: () => string)
  */
 function wrapInlineMath(el: Element, label: string, getSource?: () => string) {
   if (el.closest(".inline-math-wrap")) return;
+  if (el instanceof SVGGraphicsElement) return;
   const wrap = document.createElement("span");
   wrap.className = "inline-math-wrap";
   el.parentNode?.insertBefore(wrap, el);

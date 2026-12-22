@@ -51,6 +51,7 @@ test("bare inline SVG gets the button (047 US2)", async ({ page }) => {
   const legal = page.locator(".markdown svg circle[r='8']").first();
   const frame = legal.locator("xpath=ancestor::span[contains(@class,'copyable-frame')][1]");
   await expect(frame).toHaveCount(1);
+  await expect(legal.locator("xpath=ancestor::span[contains(@class,'inline-math-wrap')]")).toHaveCount(0);
   const btn = frame.locator("[data-testid='copy-image-btn']");
   await expect(btn).toHaveCount(1);
   await frame.hover();
