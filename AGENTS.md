@@ -91,7 +91,7 @@ specify init --here --force --ignore-agent-tools --integration codebuddy --scrip
 ## 发版
 
 1. 从 `main` 切 `release/x.y.z`，**此时才定版本号**（已发布号不复用）；release 分支只做冻结，不接功能 PR
-2. 汇总文案：`./gradlew collectChangelog` → `CHANGELOG.md` 顶部生成 `## <version> — <发布日>` 段；商店 What's New 与 GitHub Release notes 都从这一段切，**只维护一处**
+2. 汇总文案：`./gradlew collectChangelog` 生成 `## <version> — <发布日>` 段后，以紧邻的上一版为基线，按新增 / 变更 / 修复归纳本版的用户可见净变化；同类碎片合并成总结性条目，不逐条照抄任务或碎片。商店 What's New 与 GitHub Release notes 都从该段切，**只维护一处**
 3. 校验：`./gradlew build` + `./gradlew verifyPlugin` 全 Compatible + web E2E 全绿
 4. 发布：`PI_MARKETPLACE_TOKEN=… ./gradlew publishPlugin` → 等 Marketplace 审核通过
 5. 合并回 `main`（`--no-ff`）→ 打 tag `v<version>` → 出 Release（notes 从 CHANGELOG 切段，不手写第二版）

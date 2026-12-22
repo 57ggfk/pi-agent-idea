@@ -1,58 +1,36 @@
 # Changelog
 
-## 0.5.12 — 2026-12-20
+## 0.5.12 — 2026-12-22
 
 **新增**
-- 新增 MCP 服务器管理页：可添加、启停、编辑、移除 pi 的 MCP 服务器，按协议切换字段、一键做真实连接测试（显示工具数与耗时，失败区分六类原因）、展开查看工具目录与参数 Schema；新服务器默认 deferred 暴露，编辑走就地重写，保留 OAuth 凭据、启用状态等表单之外的设置，同名添加会被拒绝并引导改用编辑。
-- 新增 JetBrains IDE 自带 MCP 服务器对接，改为**自动注册**：IDE 的 MCP 服务器可用且端口拿到后，本 IDE 的 pi 会话自动接入，不需要手动勾选；设置页开关改为总闸，**默认开启**，关掉即停止注册并注销会话里已经注册的条目。注册为会话级（不写全局 mcp.json），端口自动检测当前 IDE 自己的、默认服务名 `jetbrains`，启用后的服务器在管理页只读展示，可测试连接与查看工具。关掉 IDE 的 MCP 后该会话注册只标记为不可用、不注销，重新开启即自动恢复，无需再次注册。
-- 差异编辑器右键菜单新增「添加到 Pi Agent 上下文」：把光标所在的变更块连同文件路径送进 pi 的输入框。
-- 聊天面板支持 `latex` / `math` 围栏公式块（KaTeX 排版），SVG / Mermaid / LaTeX 渲染块新增「复制源码」，行内公式也补齐「复制源码」与「复制为图片」两个按钮，公式导出的图片不再截断底部；pi 建会话时，系统提示词里会带上面板的渲染能力说明——SVG 与公式可内联或围栏、Mermaid 与 CSV/TSV 表格仅围栏，并各自注明适用场景，由模型自行选择输出方式。
-- 管理页在极窄工具窗下可用：MCP、Auth、扩展包面板的行不再溢出卡片，标签不竖排；打开插件实例即显示界面，不再等 pi 冷启动。
+- 在 0.5.11 已有的管理页基础上，新增完整的 MCP 服务器管理：可添加、编辑、启停和移除服务器，测试连接并查看可用工具；JetBrains IDE 自带的 MCP 服务也可自动接入当前 Pi 会话，并能从设置中统一控制。
+- 差异编辑器新增「添加到 Pi Agent 上下文」，可把光标所在改动及文件路径直接送入聊天输入框，减少手动复制整理。
+- 聊天新增 LaTeX / Math 公式渲染，并补齐 SVG、Mermaid 和公式的源码复制与图片复制操作；管理页也针对窄工具窗优化了布局，常用行和操作不再挤出面板。
 
 **变更**
-- 在上一版基础上继续调整工具卡：头部去掉耗时、± 改动行数移到最右，卡片高度与 bash 卡对齐，折叠态不再留多余分隔线。
-- 在上一版基础上继续收紧聊天区：工具调用框整体收窄、间距更紧凑，正文列上限提到 1040px，宽面板下正文更充分利用横向空间，窄面板仍不溢出。
-- 在上一版基础上继续优化加号菜单：「引用 Skill / 执行命令」两项新增右箭头提示可展开子菜单，子菜单支持键盘往返（回车/右方向键进入，左方向键/Esc 退回）。
-- 同一轮 agent 循环消息现在合并展示，PI 主体只在开头显示一次。
+- 相比 0.5.11，聊天区更紧凑也更易读：工具卡减少多余信息和留白，正文列在宽面板中能使用更多空间；加号菜单的技能与命令子菜单现在可通过键盘进入和返回，同一轮 agent 消息也不再重复显示 Pi 标头。
+- 打开插件面板时先显示界面，再在后台启动 Pi；渲染能力说明也改为每个会话提供一次，避免在每条消息中重复发送。
 
 **修复**
-- 会话标题对无法识别的首条消息给出简短名字，不再生成「输入不清晰」的长标题。
-- MCP 服务器行的「移除」与「测试连接」按该行所在的文件执行：项目级服务器不会再误删或误测同名的用户级服务器。
-- 磁盘上的 pi 比运行中的旧时，版本提示改为说明「重启 pi 会降级」；重启 pi 后运行中版本会重新探测并刷新，提示随之消失，不再需要反复重启。
-- 管理页 MCP tab 的工具目录默认收起为摘要行，刷新清掉残留的探针横幅，失败的服务器显示不可用原因。
-- JetBrains MCP 对接：开启 IDE 的 MCP 后设置页会重新检测端口，不再停留在初次检测的结果；关掉 MCP 后的状态、pi 重启后的残留状态按真实可用性显示，不再误报已连接；2025.2 之前的旧 IDE 不再显示用不到的 MCP 板块。
-- MCP「测试连接」与「加载工具列表」不再依赖 pi 的安装目录或包根：探针改用内置 MCP 客户端直连，pi 由官方安装器装在 `~/.pi/agent/bin` 等非 npm 标准目录时也能测连接与加载工具；探针与工具列表的失败提示统一为正常中文，不再漏出未翻译的文案键。
-- JetBrains MCP 注册扩展装不上时，设置页不再一直停在「加载中」，而是明确报出扩展没能安装，并提示去看 idea.log——坏掉的东西要看得出来，而不是永远像在加载。
-- JetBrains MCP 的端口变了时，设置页会明确提示「端口已变，重启 pi 后生效」；不重启就继续用旧端口这一现状保持不变。
-- IDE 异常退出或插件被禁用再启用后，遗留的旧进程临时文件（按 pid 命名的会话文件与 discovery 记录）会自动清理；只会删确认已经不在运行的进程的文件，当前进程自己的文件永不误删。
-- 手填的服务名按手填保留：旧默认值 `jetbrains-mcp` 与 `jetbrains-mcp-<产品码>` 不再被自动改写成 `jetbrains`，其余手填名照旧原样保留。
-- 渲染能力说明改为建会话时注入一次，不再每条消息都重复注入约 700 字符；说明内容不变，仍写明 SVG 与公式可内联或围栏、Mermaid 与 CSV/TSV 表格仅围栏，以及各自适用的场景。
+- 提升 MCP 管理和 JetBrains 自动接入的可靠性：连接测试、工具目录和服务器状态能更准确地反映实际情况；项目级与用户级同名配置不会互相误操作，端口变化或扩展安装失败也会给出明确反馈。
+- 改善 Pi 启动和消息处理：Pi 尚在启动时即可发送消息，Pi 已退出时会明确拒绝；从队列取回消息后可以马上编辑，不会把旧文本混入新草稿。
+- 修正 Pi 版本提示和会话标题，并清理确认已退出进程留下的临时记录；用户手动填写的 MCP 服务名称也会按原样保留。
+- 修复 SVG 图形的复制为图片入口，让它和其它图形块一样可见、可用。
 
 **Added**
-- The Manage page gains MCP server management: add, enable/disable, edit and remove servers, switch fields by transport, run a one-click connection test (tool count and duration, with six failure classes), and browse each server's tool catalog and parameter schema. New servers default to deferred exposure; editing rewrites in place and keeps OAuth credentials, the enabled state and other fields outside the form, while adding a duplicate name is refused and points you to Edit.
-- The JetBrains IDE's own MCP server is now registered **automatically**: once the IDE's MCP server is available and its port is known, this IDE's pi sessions carry it with nothing to tick. The Settings switch is now a master switch, **on by default**, and turning it off stops registering and unregisters what a running session already carries. Registration is session-scoped (never written to global mcp.json), the port is detected automatically for the current IDE, the default server name is `jetbrains`, and an enabled server shows up read-only in the Manage page with connection testing and tool browsing. Turning the IDE's MCP server off now marks the session registration unavailable instead of removing it, and turning it back on restores it automatically with no need to register again.
-- The diff editor's context menu gains "Add to Pi Agent Context": the change block under the caret, together with its file path, is handed to pi's composer.
-- The chat panel renders `latex` / `math` fenced blocks with KaTeX; SVG, Mermaid and LaTeX blocks gain a Copy source action, inline formulas gain both Copy source and Copy as image, and copy-as-image no longer clips the bottom of a formula. When pi creates a session, the panel's rendering capabilities are added to its system prompt — SVG and formulas inline or fenced, Mermaid and CSV/TSV tables fenced only, each with its scenario — so the model picks the output form itself.
-- The Manage page now works in very narrow tool windows: rows in the MCP, Auth and Packages panels no longer overflow their cards and labels no longer stack vertically; plugin instances open instantly instead of waiting for pi's cold start.
+- Building on the Manage page in 0.5.11, this release adds full MCP server management: add, edit, enable or disable, remove, test connections, and browse available tools. The JetBrains IDE's own MCP server can also be registered automatically with the current Pi session and controlled from Settings.
+- The diff editor gains an "Add to Pi Agent Context" action that sends the change under the caret and its file path straight to the composer, avoiding manual copy and cleanup.
+- The chat now renders LaTeX / Math formulas and provides source-copy and copy-as-image actions for SVG, Mermaid, and formulas. The Manage page is also adapted for narrow tool windows so rows and actions remain inside the panel.
 
 **Changed**
-- Tool cards are further refined on top of the previous release: the duration is gone, ± added/removed counts move to the far right, header height matches bash cards and collapsed diffs no longer leave a stray divider.
-- The chat column is tightened further on top of the previous release: tool call cards are more compact with tighter spacing, the shared content-column ceiling rises to 1040px so wide panels give the prose more width while narrow panels still fit.
-- The plus menu is refined further on top of the previous release: Skill and Command entries now show a right chevron, and submenus are keyboard-reachable (Enter or ArrowRight to enter, ArrowLeft or Escape to return).
-- Same-round agent messages now merge, showing the PI header only once at the top.
+- Compared with 0.5.11, chat is more compact and easier to scan: tool cards use less space, wide panels give the conversation more room, skill and command submenus support keyboard navigation, and the Pi header appears only once per agent turn.
+- The plugin panel appears first while Pi starts in the background. Rendering guidance is now supplied once per session instead of being repeated with every message.
 
 **Fixed**
-- Garbled first messages now get a short, recognisable session title instead of "your input seems unclear".
-- A server row's Remove and Test connection now act on that row's own file, so a project-level server no longer removes or tests a same-named user-level server.
-- When the pi on disk is older than the running one, the hint now says restarting will downgrade; after a restart the running version is probed again and the hint clears, with no need to restart repeatedly.
-- The MCP tab's tool catalog now starts collapsed as a summary line, refresh clears stale probe banners, and a failed server says why its catalog is unavailable.
-- The JetBrains MCP integration now re-detects the port after you turn the IDE's MCP server on, instead of sticking to the first result; states after turning MCP off or restarting pi reflect real availability instead of falsely reporting connected; IDEs older than 2025.2 no longer show a section they cannot use.
-- MCP Test connection and Load tool list no longer depend on pi's install directory or package root at all: the probe now uses a built-in MCP client, so connections and tool listings work even when pi is installed by its own installer into a non-npm layout such as `~/.pi/agent/bin`. Probe and tool-list failures are now fully translated with no raw message keys leaking through.
-- When the JetBrains MCP registration extension cannot be installed, the Settings page no longer sits at "loading" forever: it now reports the failed installation and points at idea.log, so a broken thing looks broken instead of looking like it is still loading.
-- When the JetBrains MCP port changes, the Settings page now says so and asks for a pi restart to pick it up; the existing behaviour of keeping the old port until then is unchanged.
-- Temporary files left behind by an IDE that exited abnormally, or by the plugin being disabled and re-enabled (the pid-named session files and discovery records), are now swept automatically. Only files whose pid is confirmed gone are deleted — the running process's own files are never touched.
-- A server name the user typed is now kept as typed: the old defaults `jetbrains-mcp` and `jetbrains-mcp-<product code>` are no longer silently rewritten to `jetbrains`. Every other typed name is kept as before.
-- The render-capability declaration is now injected once when the session is created instead of on every message, which no longer re-sends about 700 characters per message. Its wording is unchanged: SVG and formulas inline or fenced, Mermaid and CSV/TSV tables fenced only, each with its scenario.
+- MCP management and JetBrains registration now reflect real availability more reliably: connection checks, tool browsing, and status updates work across user and project configuration scopes, while port changes and extension-install failures receive clear feedback.
+- Pi startup and message handling are more predictable: prompts can be sent while Pi starts, sends are rejected clearly after Pi exits, and a queued message can be edited immediately after take-back without mixing in its old text.
+- Pi version hints and session titles are more accurate, stale files from confirmed-exited processes are cleaned up, and user-entered MCP server names are preserved.
+- SVG graphics now expose the same usable copy-as-image action as other rendered graphics.
 
 ## 0.5.11 — 2026-12-06
 
