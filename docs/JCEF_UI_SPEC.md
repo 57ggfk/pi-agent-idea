@@ -92,6 +92,18 @@
 - **规则**：①凡「未经用户操作即生效」的状态，面板必须有一条独立状态条说明「已自动接入 + 手动关闭入口在哪」；②状态条在 360 / 430px 下必须换行、不溢出面板、不得竖排（高度上限 140px）；③「端口还没拿到 / IDE MCP 没开」两种原因必须分别给出文案，且明确「条件满足后自动恢复」；④后端下发的设置键（如 `settings.jetbrainsMcp.*`）不得原样渲染到屏幕。
 - **验证**：`web/e2e/mcp-auto-register.spec.ts` 断言状态条 `data-state`、rect 在 `.app` 内、`scrollWidth <= clientWidth`、提示文案不含后端键；截图 `web/test-results/mcp-auto-*.png`（360 / 430px 实测）。
 
+### R10 — 恢复草稿须先于下一次键入生效（2026-12-22，P1）
+
+- **问题**：取回排队消息后，store 先删除 transcript 副本，再通过普通 effect 把恢复文本送进 Composer。若用户在 effect 生效前开始替换草稿，延后的恢复更新会把旧文本拼到新输入前（例如 `edit meedited version`），发送出错误内容。
+- **规则**：由 store 事件注入 Composer 的恢复 / 替换草稿，必须在提交后、用户可继续输入前完成应用；不得让延后的文本更新覆盖或追加到用户随后开始的编辑。
+- **验证**：`web/e2e/issue8-steer-consistency.spec.ts` 在取回后不等待恢复文本、立即替换输入，断言输入框精确等于新文且发送后 transcript 不含旧文；以 `--repeat-each=20` 重复该用例并运行完整 Playwright 套件。
+
+### R11 — SVG 图形复制操作使用图形块包装器（2026-12-22，P1）
+
+- **问题**：裸 SVG 也需要「复制为图片」操作条；把 SVG 放进行内公式包装器会丢失图形块的操作条槽位，导致按钮不可见或无法按图形块交互。
+- **规则**：SVG 图形必须使用 `copyable-frame` 图形块包装器；只有 KaTeX 行内公式使用保持行内流式的包装器。
+- **验证**：`web/e2e/markdown-copy-image.spec.ts` 断言裸 SVG 恰有图形块包装器和复制按钮，且不在行内公式包装器中；检查按钮可点击并把 PNG 交给 bridge。
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；

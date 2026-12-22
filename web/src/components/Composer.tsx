@@ -768,7 +768,7 @@ export default function Composer() {
   //   replace — overwrite the draft (the original behaviour)
   //   quote   — append after the draft, never overwriting typing (FR-006)
   //   edit    — overwrite, and the store's `editing` flag marks the mode
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!pendingPrompt) return;
     const value = pendingPrompt.text;
     const promptMode = pendingPrompt.mode ?? "replace";
