@@ -142,6 +142,26 @@ describe("message actions: store orchestration", () => {
     expect(usePiStore.getState().pendingPrompt).toBeNull();
   });
 
+  it.each(["notStarted", "starting"] as const)(
+    "sends a prompt while pi is %s so the RPC can start pi on demand",
+    async (piStatus) => {
+      usePiStore.setState({ piStatus });
+      await usePiStore.getState().send("cold start prompt", "auto");
+
+      expect(command("prompt")).toHaveLength(1);
+      expect(command("prompt")[0]["message"]).toBe("cold start prompt");
+      expect(usePiStore.getState().items.at(-1)?.role).toBe("user");
+    },
+  );
+
+  it("refuses to send when pi has exited", async () => {
+    usePiStore.setState({ piStatus: "exited" });
+    await usePiStore.getState().send("dead process prompt", "auto");
+
+    expect(commandTypes()).not.toContain("prompt");
+    expect(usePiStore.getState().items.at(-1)?.isError).toBe(true);
+  });
+
   it("regenerate branches at the last user entry, replays, then re-asks verbatim", async () => {
     await usePiStore.getState().regenerate();
 

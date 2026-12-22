@@ -2262,10 +2262,10 @@ export const usePiStore = create<PiStore>((set, get) => {
     async sendImages(text: string, images: Array<{ data: string; mimeType: string }>, mode: SendMode) {
       if (!bridge) return;
       if (!text.trim() && images.length === 0) return;
-      // 缺陷 2: pi 已退出（实例已删）时绝不把消息发给一个不存在的进程——
-      // 那正是「报已退出却还能干活」的矛盾源头。给用户一条明确的失败提示，
-      // 不再发 rpc、不产生任何会驱动标题生成的 message_end。
-      if (get().piStatus !== "running") {
+      // 缺陷 2: pi 已退出（实例已删）时绝不把消息发给一个不存在的进程。
+      // notStarted / starting 时允许发送：prompt RPC 会按需启动 pi；这也是懒加载
+      // 契约要求的行为，不能要求用户先等 status-dot 变 running 再点击发送。
+      if (get().piStatus === "exited") {
         const item = emptyItem("system", [
           { kind: "text", text: t("notice.send.piNotRunning", { status: get().piStatus }), done: true },
         ]);
