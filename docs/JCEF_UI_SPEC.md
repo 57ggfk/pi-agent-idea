@@ -104,6 +104,12 @@
 - **规则**：SVG 图形必须使用 `copyable-frame` 图形块包装器；只有 KaTeX 行内公式使用保持行内流式的包装器。
 - **验证**：`web/e2e/markdown-copy-image.spec.ts` 断言裸 SVG 恰有图形块包装器和复制按钮，且不在行内公式包装器中；检查按钮可点击并把 PNG 交给 bridge。
 
+### R13 — 聊天与会话留白统一为管理页口径（2026-12-23，P1）
+
+- **问题**：聊天列与会话列表此前各自一套留白（聊天列 gutter 16px、会话列表硬编码 20px），与管理页 `.manage-content` 的 10px 不一致；且聊天列封顶 1040px 在常见工具窗下内容几乎贴满、观感偏「满」。
+- **规则**：①聊天列 `.message-list` 与会话列表 `.sessions-list`、会话工具栏 `.sessions-toolbar` 的留白统一为 **10px**（与管理页 `.manage-content` 一致），不再用 `--col-gutter`（16px）或硬编码 20px；②内容列封顶 `--content-max` 从 1040px 降到 **900px**，宽面板下列宽不超过 900px、左右由 `margin: 0 auto` 均分，窄面板下列宽≈满宽、留白≈10px；③移除窄窗（≤480px）对会话/聊天列的 gutter 切换，统一 10px。
+- **验证**：`web/e2e/chat-area-width.spec.ts` 断言 1100/1280/1440px下列宽 ≤900 且左右对称；480px 下聊天列与输入框留白 ≈10px；1280px 下会话列表容器与聊天列容器左/右边缘一致（≤1px）；`layout.spec.ts` / `layout-regressions.spec.ts` 全档无横向溢出。
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；
