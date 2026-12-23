@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * The UI runs inside an IDE tool window that users drag as narrow as they like,
@@ -25,7 +26,7 @@ const measure = (page: import("@playwright/test").Page) =>
 for (const width of WIDTHS) {
   test(`no horizontal overflow at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("composer-input")).toBeVisible();
 
     let m = await measure(page);
@@ -48,7 +49,7 @@ for (const width of WIDTHS) {
 
 test("extreme 320px window still has no horizontal overflow", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 760 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("composer-input")).toBeVisible();
 
   const m = await measure(page);
@@ -58,7 +59,7 @@ test("extreme 320px window still has no horizontal overflow", async ({ page }) =
 
 test("pickers collapse to icons when the window is narrow", async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 760 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("composer-input")).toBeVisible();
 
   const modelLabel = page.getByTestId("model-chip").locator(".chip-label");
@@ -103,7 +104,7 @@ test("pickers collapse to icons when the window is narrow", async ({ page }) => 
 test("a long model name tightens the row instead of wrapping it", async ({ page }) => {
   for (const width of [480, 560, 620, 680]) {
     await page.setViewportSize({ width, height: 760 });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await expect(page.getByTestId("composer-input")).toBeVisible();
 
     await page.evaluate(() => {

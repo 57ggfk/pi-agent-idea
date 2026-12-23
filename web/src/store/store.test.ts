@@ -120,6 +120,8 @@ describe("message actions: store orchestration", () => {
     h.state.rpc.set("get_state", () => ({ sessionId: "branch-1" }));
     usePiStore.setState({
       items: [userItem("second question"), assistantItem("old answer")],
+      // 缺陷 2: regenerate/sendEdited 都走 sendImages，其守卫只放行 running。
+      piStatus: "running",
       isStreaming: false,
       editing: null,
       pendingPrompt: null,
@@ -138,6 +140,26 @@ describe("message actions: store orchestration", () => {
     item.done = true;
     usePiStore.getState().quoteToComposer(item);
     expect(usePiStore.getState().pendingPrompt).toBeNull();
+  });
+
+  it.each(["notStarted", "starting"] as const)(
+    "sends a prompt while pi is %s so the RPC can start pi on demand",
+    async (piStatus) => {
+      usePiStore.setState({ piStatus });
+      await usePiStore.getState().send("cold start prompt", "auto");
+
+      expect(command("prompt")).toHaveLength(1);
+      expect(command("prompt")[0]["message"]).toBe("cold start prompt");
+      expect(usePiStore.getState().items.at(-1)?.role).toBe("user");
+    },
+  );
+
+  it("refuses to send when pi has exited", async () => {
+    usePiStore.setState({ piStatus: "exited" });
+    await usePiStore.getState().send("dead process prompt", "auto");
+
+    expect(commandTypes()).not.toContain("prompt");
+    expect(usePiStore.getState().items.at(-1)?.isError).toBe(true);
   });
 
   it("regenerate branches at the last user entry, replays, then re-asks verbatim", async () => {
@@ -579,6 +601,9 @@ describe("message queue: store orchestration (spec 005)", () => {
     h.state.calls.length = 0;
     usePiStore.setState({
       items: [],
+      // 缺陷 2: send 只发生在 pi running 时（守卫会拦掉已退出）。这些用例
+      // 模拟「pi 在跑」的队列行为，故显式置 running。
+      piStatus: "running",
       isStreaming: false,
       editing: null,
       pendingPrompt: null,
@@ -805,6 +830,9 @@ describe("session titles (012 US1)", () => {
     });
     h.state.methods.set("sessions.list", () => ({ sessions: [{ ...currentRow }] }));
     usePiStore.setState({
+      // 缺陷 2: 标题只发生在 pi running 时。这些用例模拟「pi 在跑」的会话，
+      // 故显式置 running（init 后默认 notStarted，守卫会拦掉标题动作）。
+      piStatus: "running",
       sessionId: "sess-A",
       sessionName: undefined,
       manualTitle: false,
@@ -1911,7 +1939,8 @@ describe("transcript notices through i18n (031)", () => {
     resetSwitchGate(); // 030: relay gate is module state, not store state
     await usePiStore.getState().init();
     h.state.calls.length = 0;
-    usePiStore.setState({ items: [], isStreaming: false });
+    // 缺陷 2: 失败提示用例里 send/renameSession 需要 pi running（守卫拦已退出）。
+    usePiStore.setState({ items: [], isStreaming: false, piStatus: "running" });
   });
   afterEach(async () => {
     await setLanguage("en");
@@ -2057,5 +2086,18 @@ describe("options switches report their failures", () => {
     // … and the persistence failure is reported on its own.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(usePiStore.getState().settingsError).toContain("disk full");
+  });
+});
+
+describe("manage tab default (20261210 feedback #4)", () => {
+  it("opens on the first tab of the new order (packages), not mcp", () => {
+    // No earlier test in this file switches the manage tab, so the value is
+    // still the store's creation-time default.
+    expect(usePiStore.getState().manageTab).toBe("packages");
+  });
+
+  it("setManageTab records the chosen tab", () => {
+    usePiStore.getState().setManageTab("mcp");
+    expect(usePiStore.getState().manageTab).toBe("mcp");
   });
 });

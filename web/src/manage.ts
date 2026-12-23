@@ -1,4 +1,5 @@
 import { rpc } from "./bridge/types";
+import type { McpEntryConfig } from "./lib/mcpEditForm";
 import type { Bridge, BridgeMethod } from "./bridge/types";
 
 export interface CliOutcome {
@@ -51,7 +52,7 @@ export interface McpServerInfo {
    */
   enabled?: boolean;
   state?: string;
-  /** `global` (the user file) or `project` (`.pi/mcp.json`). */
+  /** `global` (the user file), `project` (`.pi/mcp.json`) or `session`. */
   scope?: string;
   /** File that defines the server. */
   source?: string;
@@ -60,12 +61,57 @@ export interface McpServerInfo {
   transport?: string;
   tools?: unknown[];
   error?: string;
+  /**
+   * The plugin's own session-level server (spec 20261211-145322): it is
+   * registered at runtime and lives in no mcp.json, so the row is read-only —
+   * no removal, no disable, no sign-in. Only the read-only probes apply.
+   */
+  readonly?: boolean;
+  /** The endpoint of a session-level server; the direct-probe target. */
+  url?: string;
+  /** The exposure a session-level server was registered with. */
+  exposure?: string;
+  /** 2026-12-14: true when the plugin registered this row automatically. */
+  auto?: boolean;
+  /** The backend's settings hint key when no port is known yet. */
+  hint?: string;
   [key: string]: unknown;
+}
+
+export interface McpProbeResult extends CliOutcome {
+  ok: boolean;
+  state?: string;
+  /** Failure class from the helper: timeout | auth | format | spawn | protocol | unknown. */
+  errorKind?: "timeout" | "auth" | "format" | "spawn" | "protocol" | "layout" | "unknown";
+  toolCount?: number;
+  durationMs?: number;
+  target?: string;
+  error?: string;
+}
+
+export interface McpToolInfo {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown> | null;
+}
+
+export interface McpToolsResult extends CliOutcome {
+  ok: boolean;
+  state?: string;
+  errorKind?: "timeout" | "auth" | "format" | "spawn" | "protocol" | "layout" | "unknown";
+  durationMs?: number;
+  exposure?: string;
+  tools?: McpToolInfo[];
 }
 
 export interface McpListResult extends CliOutcome {
   raw?: { servers?: McpServerInfo[]; errors?: unknown[]; note?: string };
   text?: string;
+}
+
+/** The saved entry `manage.mcpGet` answers with — only what the edit form owns. */
+export interface McpGetResult extends CliOutcome {
+  entry?: McpEntryConfig;
 }
 
 export interface McpSetEnabledResult extends CliOutcome {
@@ -447,7 +493,17 @@ export function manageApi(bridge: Bridge) {
     /** 028: the explicit Node interpreter; empty clears back to discovery. */
     envSetNodePath: (p: { path: string }) => call<EnvInstallResult>("manage.envSetNodePath", p),
     mcpList: () => call<McpListResult>("manage.mcpList"),
-    mcpAdd: (p: { name: string; command?: string; args?: string[]; url?: string; env?: Record<string, string>; local?: boolean }) =>
+    /** spec 20261209-110300 US4: one-shot connection test; never writes mcp.json. */
+    mcpProbe: (p: { name?: string; command?: string; args?: string[]; url?: string; env?: Record<string, string>; headers?: Record<string, string>; cwd?: string; timeoutMs?: number }) =>
+      call<McpProbeResult>("manage.mcpProbe", p),
+    /**
+     * spec 20261209-110300 US5: the saved entry's tool catalog (schema
+     * included). A session-level server (spec 20261211-145322) is not in any
+     * config file, so it is addressed by its endpoint instead.
+     */
+    mcpTools: (p: { name: string; scope?: string; url?: string; exposure?: string }) =>
+      call<McpToolsResult>("manage.mcpTools", p),
+    mcpAdd: (p: { name: string; command?: string; args?: string[]; url?: string; env?: Record<string, string>; headers?: Record<string, string>; cwd?: string; description?: string; exposure?: string; local?: boolean }) =>
       call<CliOutcome>("manage.mcpAdd", p),
     mcpRemove: (p: { name: string; local?: boolean }) => call<CliOutcome>("manage.mcpRemove", p),
     mcpLogin: (p: { name: string }) => call<CliOutcome>("manage.mcpLogin", p),
@@ -458,6 +514,29 @@ export function manageApi(bridge: Bridge) {
      */
     mcpSetEnabled: (p: { name: string; scope: string; enabled: boolean }) =>
       call<McpSetEnabledResult>("manage.mcpSetEnabled", p),
+    /**
+     * MCP edit (2026-12-12): the saved entry's form fields. The answer never
+     * carries `oauth` / `toolExposure` / `timeout` — the backend keeps them in
+     * the file and copies them across an edit untouched.
+     */
+    mcpGet: (p: { name: string; scope: string }) => call<McpGetResult>("manage.mcpGet", p),
+    /**
+     * Rewrites one saved server in place (pi has no `mcp update`; `pi mcp add`
+     * would replace the whole entry and drop `enabled` / `oauth` /
+     * `toolExposure`). A refusal writes nothing.
+     */
+    mcpUpdate: (p: {
+      name: string;
+      scope: string;
+      command?: string;
+      args?: string[];
+      url?: string;
+      env?: Record<string, string>;
+      headers?: Record<string, string>;
+      cwd?: string;
+      description?: string;
+      exposure?: string;
+    }) => call<CliOutcome & { name?: string; scope?: string }>("manage.mcpUpdate", p),
     /**
      * 033: the explicit registry override travels with the network-touching
      * calls; empty/absent = "follow npm config" (the backend resolves the

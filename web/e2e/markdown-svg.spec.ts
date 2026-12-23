@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Inline SVG rendering (039): legal SVG renders inside the message bubble,
@@ -8,7 +9,7 @@ import { expect, test } from "@playwright/test";
  */
 
 test("legal inline SVG renders inside the bubble, size-constrained (039 US1)", async ({ page }) => {
-  await page.goto("/?md=svg");
+  await gotoWithRunningPi(page, "/?md=svg&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("show icons");
   await page.getByTestId("send-btn").click();
@@ -37,7 +38,7 @@ test("legal inline SVG renders inside the bubble, size-constrained (039 US1)", a
 });
 
 test("malicious SVG vectors are stripped: no script, no foreignObject, no remote href (039 US2)", async ({ page }) => {
-  await page.goto("/?md=svg");
+  await gotoWithRunningPi(page, "/?md=svg&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("show icons");
   await page.getByTestId("send-btn").click();
@@ -72,7 +73,7 @@ test("malicious SVG vectors are stripped: no script, no foreignObject, no remote
 });
 
 test("a malformed SVG degrades without breaking the message (039 FR-004)", async ({ page }) => {
-  await page.goto("/?md=svg");
+  await gotoWithRunningPi(page, "/?md=svg&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("show icons");
   await page.getByTestId("send-btn").click();
@@ -84,7 +85,7 @@ test("a malformed SVG degrades without breaking the message (039 FR-004)", async
 });
 
 test("a fenced SVG block renders as a graphic, its source stays copyable (048 FR-005 / 039 #6 revision)", async ({ page }) => {
-  await page.goto("/?md=svg");
+  await gotoWithRunningPi(page, "/?md=svg&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("show icons");
   await page.getByTestId("send-btn").click();
@@ -133,7 +134,7 @@ test("a fenced SVG block renders as a graphic, its source stays copyable (048 FR
 });
 
 test("a fenced malicious SVG is sanitized and degrades to source (048 FR-005 / 039 US2)", async ({ page }) => {
-  await page.goto("/?md=svg");
+  await gotoWithRunningPi(page, "/?md=svg&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("show icons");
   await page.getByTestId("send-btn").click();
@@ -153,7 +154,7 @@ test("a fenced malicious SVG is sanitized and degrades to source (048 FR-005 / 0
 });
 
 test("zero regression: file links and code blocks still work with SVG enabled (039 FR-005)", async ({ page }) => {
-  await page.goto("/?md=svg");
+  await gotoWithRunningPi(page, "/?md=svg&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("show icons");
   await page.getByTestId("send-btn").click();

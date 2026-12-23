@@ -1,0 +1,184 @@
+{
+  "mcp-default": {
+    "viewport": {
+      "w": 430,
+      "h": 760
+    },
+    "app": {
+      "x": 0,
+      "y": 0,
+      "w": 430,
+      "h": 760,
+      "right": 430,
+      "bottom": 760
+    },
+    "manageContent": {
+      "x": 0,
+      "y": 111,
+      "w": 430,
+      "h": 622,
+      "right": 430,
+      "bottom": 732
+    },
+    "tabs": {
+      "x": 0,
+      "y": 74,
+      "w": 430,
+      "h": 37,
+      "right": 430,
+      "bottom": 111
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "tabsScrollW": 569,
+    "tabsClientW": 430,
+    "rowCount": 4,
+    "rowRects": [
+      {
+        "x": 10,
+        "y": 159,
+        "w": 410,
+        "h": 55,
+        "right": 420,
+        "bottom": 214
+      },
+      {
+        "x": 10,
+        "y": 220,
+        "w": 410,
+        "h": 72,
+        "right": 420,
+        "bottom": 291
+      },
+      {
+        "x": 10,
+        "y": 297,
+        "w": 410,
+        "h": 123,
+        "right": 420,
+        "bottom": 420
+      },
+      {
+        "x": 10,
+        "y": 426,
+        "w": 410,
+        "h": 211,
+        "right": 420,
+        "bottom": 636
+      }
+    ],
+    "addToggleRect": {
+      "x": 79,
+      "y": 121,
+      "w": 93,
+      "h": 28,
+      "right": 171,
+      "bottom": 149
+    },
+    "addToggleVisibleFirstScreen": true,
+    "protoOptionLabels": [],
+    "tabLabels": [
+      "Packages",
+      "Skills",
+      "MCP Servers",
+      "Prompts",
+      "AGENTS.md",
+      "Auth",
+      "Settings",
+      "Diagnostics"
+    ],
+    "activeTab": "MCP Servers",
+    "docOverflowX": 0
+  },
+  "mcp-add-form": {
+    "formRect": {
+      "x": 10,
+      "y": 159,
+      "w": 410,
+      "h": 306,
+      "bottom": 465
+    },
+    "formH": 304,
+    "contentRect": {
+      "x": 0,
+      "y": 111,
+      "w": 430,
+      "h": 622,
+      "bottom": 732
+    },
+    "contentClientH": 622,
+    "submitRect": {
+      "x": 21,
+      "y": 426,
+      "w": 45,
+      "h": 28,
+      "bottom": 454
+    },
+    "submitInFirstScreen": true,
+    "optionTexts": [
+      "$Protocol (stdio / Streamable HTTP)",
+      "$stdio — a local command",
+      "$Streamable HTTP — a URL"
+    ],
+    "hintText": "direct = the model can call the tools directly, but their descriptions count tow"
+  },
+  "mcp-tool-catalog": {
+    "contentScrollH": 682,
+    "contentClientH": 622,
+    "catalogRect": {
+      "x": 10,
+      "y": 220,
+      "w": 410,
+      "h": 140,
+      "bottom": 360
+    },
+    "toolNames": 0,
+    "namesText": "search_filesread_filelist_dir",
+    "summaryText": "3 tools exposedShow tools"
+  },
+  "mcp-narrow": {
+    "viewport": {
+      "w": 360,
+      "h": 600
+    },
+    "tabsScrollW": 569,
+    "tabsClientW": 360,
+    "rowRects": [
+      {
+        "x": 10,
+        "y": 159,
+        "w": 340,
+        "h": 55,
+        "right": 350,
+        "bottom": 214
+      },
+      {
+        "x": 10,
+        "y": 220,
+        "w": 340,
+        "h": 72,
+        "right": 350,
+        "bottom": 291
+      },
+      {
+        "x": 10,
+        "y": 297,
+        "w": 340,
+        "h": 123,
+        "right": 350,
+        "bottom": 420
+      },
+      {
+        "x": 10,
+        "y": 426,
+        "w": 340,
+        "h": 211,
+        "right": 350,
+        "bottom": 636
+      }
+    ],
+    "contentScrollH": 542,
+    "contentClientH": 462,
+    "overflowX": 0
+  }
+}

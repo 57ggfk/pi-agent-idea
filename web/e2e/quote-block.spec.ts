@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Quote rendering (`> ` blockquote), which is also what the "引用消息" action
@@ -43,7 +44,7 @@ async function quoteBox(quote: ReturnType<Page["locator"]>) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 

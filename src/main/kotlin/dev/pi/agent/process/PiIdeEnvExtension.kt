@@ -6,13 +6,21 @@ import java.io.File
 /**
  * Installs the bundled IDE-env extension (spec 032).
  *
- * The extension appends the IDE environment snapshot to pi's system prompt on
- * every agent start (before_agent_start), reading the snapshot file whose path
- * arrives through `PI_IDE_ENV_SNAPSHOT` — so an SDK change reaches pi on the
- * next message, without restarting it. Loaded with `pi --extension <path>`,
- * next to the approval and model-reload extensions, so only plugin-launched pi
- * processes are affected. Extraction failures degrade: pi runs without the
- * extension and the prompt stays exactly as before (FR-001/FR-010).
+ * The extension contributes the IDE environment snapshot to pi's system
+ * prompt on every agent start (before_agent_start), reading the snapshot file
+ * whose path arrives through `PI_IDE_ENV_SNAPSHOT` — so an SDK change reaches
+ * pi on the next message, without restarting it. Loaded with
+ * `pi --extension <path>`, next to the approval and model-reload
+ * extensions, so only plugin-launched pi processes are affected. Extraction
+ * failures degrade: pi runs without the extension and the prompt stays
+ * exactly as before (FR-001/FR-010).
+ *
+ * 2026-12-20: the extension writes the snapshot (and the render-capability
+ * declaration) into pi's structured prompt SECTIONS rather than forcing the
+ * whole prompt on every message. pi diffs the sections against the session
+ * transcript and appends one system message for the changed ones — so the
+ * declaration is injected once per session, and the snapshot only travels
+ * again when it actually changes.
  */
 object PiIdeEnvExtension {
     private val LOG = Logger.getInstance(PiIdeEnvExtension::class.java)

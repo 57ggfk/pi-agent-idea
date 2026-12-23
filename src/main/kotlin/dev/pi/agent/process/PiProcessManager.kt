@@ -98,6 +98,30 @@ internal fun exitDetail(message: String, exitCode: Int?): String {
 }
 
 /**
+ * The installation a start may report.
+ *
+ * [PiLocator.locate] caches the path *and* the version it probed the first
+ * time the plugin found pi, and answers from that cache until something asks
+ * it with `forceRefresh`. A start that reused the cache therefore reported the
+ * version of the process that ran before it: after an external upgrade the new
+ * process ran the new code while the status bar and the diagnostics page kept
+ * showing the old number, so the "restart pi to upgrade" notice never went
+ * away and the user restarted again and again (2026-12-13 finding).
+ *
+ * Every start that is about to spawn a process asks for a fresh probe. The
+ * first start of an IDE session already paid for one (the cache is empty), so
+ * the only starts that pay for a `pi --version` now are the ones that follow an
+ * earlier process — a restart, a reopened tab, a crash recovery — which is
+ * exactly when the answer can have changed.
+ *
+ * The locator is injected so a unit test can pin the contract without a real
+ * installation (see `PiInstallationRefreshTest`).
+ */
+internal fun resolveInstallation(
+    locate: (Boolean) -> PiInstallation? = PiLocator::locate,
+): PiInstallation? = locate(true)
+
+/**
  * One pi instance's mutable state (019 D1). Everything that used to be a
  * field on [PiProcessManager] lives here so a project can host N independent
  * `pi --mode rpc` processes (one per tool-window Content).
@@ -169,6 +193,24 @@ class PiProcessManager(private val project: Project) : Disposable {
         }
     }
 
+    /**
+     * 缺陷 2: 唯一 pi 安装被删除后，所有实例的进程/slot 状态一并失效。
+     *
+     * 与 [stopInstance] 的区别：slot 与状态监听器**保留**，状态显式置为
+     * [PiConnectionState.Exited]，这样监听器（wirePiEvents）会把「exited」
+     * 推给前端——UI 看到的是「实例没了」，而不是一个 stale Running（那会
+     * 让标题/发送继续“干活”）。进程被真正停掉，不再回应任何 RPC。
+     */
+    fun invalidateAll(reason: String) {
+        for (slot in slots.values) {
+            synchronized(slot) {
+                slot.clientRef.getAndSet(null)?.close()
+                shutdownProcessOf(slot, keepState = true)
+                setSlotState(slot, PiConnectionState.Exited(reason, null))
+            }
+        }
+    }
+
     fun addStateListener(instanceId: Int = 1, listener: (PiConnectionState) -> Unit) {
         val slot = slot(instanceId)
         slot.stateListeners.add(listener)
@@ -195,7 +237,10 @@ class PiProcessManager(private val project: Project) : Disposable {
         synchronized(slot) {
             slot.clientRef.get()?.let { return it }
 
-            val installation = PiLocator.locate()
+            // A running client was returned above, so reaching here means a
+            // process is about to be spawned: its version must be probed now,
+            // not read from the snapshot the previous process left behind.
+            val installation = resolveInstallation()
             if (installation == null) {
                 setSlotState(slot, PiConnectionState.Exited("pi executable not found on this machine", null))
                 return null
@@ -238,6 +283,7 @@ class PiProcessManager(private val project: Project) : Disposable {
                     PiApprovalSupport.ensureExtensionInstalled()?.absolutePath,
                     PiModelReload.ensureExtensionInstalled()?.absolutePath,
                     PiIdeEnvExtension.ensureExtensionInstalled()?.absolutePath,
+                    PiJetbrainsMcpExtension.ensureExtensionInstalled()?.absolutePath,
                 ),
                 approveProjectFiles = consumeApproveOnNextStart(slot),
             )
@@ -262,6 +308,49 @@ class PiProcessManager(private val project: Project) : Disposable {
                 System.getenv(),
                 dev.pi.agent.manage.PiIdeEnv.snapshotFile().absolutePath,
             )
+            // 20261211-104919: session-level MCP registration. The extension
+            // reads PI_JETBRAINS_MCP_CONFIG (a small temp-dir JSON) and calls
+            // pi.registerMcpServer() — registered in this pi process only,
+            // never written to mcp.json. The config is REBUILT here on every
+            // start: it lives in the system temp dir, which the OS may clear,
+            // and the port comes from the running IDE's own discovery record.
+            // The files are named after THIS IDE process's pid, so a second
+            // instance of the same product (another IDEA, or another version
+            // of it) has its own pair and neither overwrites the other. Only
+            // this process's file is ever handed to pi. The guard is the one
+            // that was there before: an IDE that cannot tell its product code
+            // still gets no session registration.
+            //
+            // 2026-12-14 (auto registration): the master switch decides, not a
+            // tick the user has to remember, and the FILE is the switch from
+            // the extension's side — present means register, gone means
+            // unregister. So the path is handed over whenever this IDE can
+            // host an MCP server at all, whatever the switch says right now:
+            //
+            //  - a process that started before the IDE published its port must
+            //    still register once the port shows up (the plugin writes the
+            //    file as soon as it is known; the extension polls it);
+            //  - a session started while the switch was off must start
+            //    carrying the server the moment the user turns it on, without
+            //    a pi restart.
+            //
+            // With the switch off the pair is removed and nothing is written
+            // later, so no session registers anything.
+            dev.pi.agent.manage.JetBrainsMcpServer.ideProductCode()?.let {
+                val settings = dev.pi.agent.settings.PiAgentSettings.getInstance()
+                val enabled = settings.jetbrainsMcpEnabled()
+                val name = dev.pi.agent.manage.JetBrainsMcpServer
+                    .resolveServerName(settings.jetbrainsMcpName())
+                val exposure = settings.jetbrainsMcpExposure()
+                    ?: dev.pi.agent.manage.JetBrainsMcpServer.DEFAULT_EXPOSURE
+                dev.pi.agent.manage.JetBrainsMcpServer.syncSessionConfig(
+                    enabled = enabled,
+                    serverName = name,
+                    exposure = exposure,
+                )
+                pb.environment()["PI_JETBRAINS_MCP_CONFIG"] = dev.pi.agent.manage.JetBrainsMcpServer
+                    .sessionConfigFile().absolutePath
+            }
 
             val process: Process = try {
                 pb.start()
@@ -375,7 +464,17 @@ class PiProcessManager(private val project: Project) : Disposable {
     fun restart(instanceId: Int = 1): PiRpcClient? {
         val slot = slot(instanceId)
         synchronized(slot) { shutdownProcessOf(slot, keepState = true) }
-        return start(instanceId)
+        val client = start(instanceId)
+        // The status bar compares two facts — the version the process runs and
+        // the version on disk — and words the difference by direction. A
+        // restart is the moment the running one just moved, so the disk side
+        // must not still be whatever the 30s watcher tick last reported: ask it
+        // to report now. It re-probes only when the installation's stamp
+        // changed, so an unchanged install costs one stat and no subprocess.
+        runCatching {
+            project.getService(PiDiskVersionWatcher::class.java).reportNow()
+        }.onFailure { LOG.debug("disk version re-probe after restart failed: " + it.message) }
+        return client
     }
 
     /**

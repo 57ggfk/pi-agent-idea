@@ -17,6 +17,7 @@ import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.UIUtil
 import dev.pi.agent.process.PiConnectionState
+import dev.pi.agent.process.PiLocator
 import dev.pi.agent.process.PiModelReload
 import dev.pi.agent.process.PiProcessManager
 import dev.pi.agent.rpc.PiRpcClient
@@ -189,21 +190,42 @@ class BridgeService(private val project: Project) : Disposable {
                 // 028: the vendor script install + the explicit Node path.
                 "manage.envSetNodePath" -> dev.pi.agent.manage.PiEnvironment.setNodePath(params)
                 "manage.mcpList" -> dev.pi.agent.manage.PiManage.mcpList(project.basePath)
+                // spec 20261209-110300 US4: one-shot connection test; the config
+                // travels in params and is never written to mcp.json.
+                "manage.mcpProbe" -> dev.pi.agent.manage.PiMcpProbe.probe(withProjectPath(params))
+                // spec 20261209-110300 US5: the saved entry's tool catalog.
+                "manage.mcpTools" -> dev.pi.agent.manage.PiMcpProbe.mcpTools(withProjectPath(params))
                 "manage.mcpAdd" -> dev.pi.agent.manage.PiManage.mcpAdd(withProjectPath(params))
                 "manage.mcpRemove" -> dev.pi.agent.manage.PiManage.mcpRemove(withProjectPath(params))
+                // MCP edit (2026-12-12): the saved entry for prefilling the form,
+                // and the in-place rewrite itself. Both resolve .pi/mcp.json
+                // against the project, like setEnabled.
+                "manage.mcpGet" -> dev.pi.agent.manage.PiManage.mcpGet(withProjectPath(params))
+                "manage.mcpUpdate" -> dev.pi.agent.manage.PiManage.mcpUpdate(withProjectPath(params))
                 "manage.mcpSetEnabled" -> dev.pi.agent.manage.PiManage.mcpSetEnabled(withProjectPath(params))
                 "manage.mcpLogin" -> dev.pi.agent.manage.PiManage.mcpLogin(params)
                 "manage.mcpLogout" -> dev.pi.agent.manage.PiManage.mcpLogout(params)
                 "manage.packagesList" -> dev.pi.agent.manage.PiManage.packagesList()
                 "manage.packageInstall" -> dev.pi.agent.manage.PiManage.packageInstall(params)
-                "manage.packageRemove" -> dev.pi.agent.manage.PiManage.packageRemove(params)
+                "manage.packageRemove" -> {
+                    val result = dev.pi.agent.manage.PiManage.packageRemove(params)
+                    // 缺陷 2: 删的是 pi 安装本身（唯一实例）时，运行中的进程
+                    // 与 slot 状态全部失效——否则 UI 会看到一个已不存在的
+                    // 实例仍在 Running（stale），标题/发送仍能“干活”，而
+                    // 实例其实已经没了。刷新定位后把「exited」推给前端，
+                    // 整条链路一致。
+                    if (PiLocator.locate(forceRefresh = true) == null) {
+                        PiProcessManager.getInstance(project).invalidateAll("pi installation removed")
+                    }
+                    result
+                }
                 // 033: version check and gallery search; the broken single-package
                 // `pi update <source>` RPC is gone (FR-004) — upgrades are
                 // version-pinned installs issued by the frontend.
                 "manage.packageCheck" -> dev.pi.agent.manage.PiManage.packageCheck(params)
                 "manage.marketSearch" -> dev.pi.agent.manage.PiManage.marketSearch(params)
                 "manage.packageUpdateAll" -> dev.pi.agent.manage.PiManage.packageUpdateAll(params)
-                "manage.envUpdate" -> dev.pi.agent.manage.PiManage.envUpdate()
+                "manage.envUpdate" -> envUpdateAndRefreshDiskVersion(instanceId)
                 "manage.modelsReadProvider" -> dev.pi.agent.manage.PiManage.modelsReadProvider(params)
                 "manage.providerGet" -> dev.pi.agent.manage.PiModels.providerGet(params)
                 "manage.providerSave" -> providerSaveWithReload(params)
@@ -1370,6 +1392,28 @@ class BridgeService(private val project: Project) : Disposable {
         watcher.addListener { version -> pushDiskVersionEvent(version, instanceId) }
         watcher.start()
     }
+
+    /**
+     * Runs pi's self-update and refreshes the disk-version fact on success.
+     *
+     * [dev.pi.agent.manage.PiManage.envUpdate] swaps the binary under a live
+     * IDE. The disk version is an application-wide cached snapshot
+     * ([dev.pi.agent.process.PiDiskVersion]); the 30s watcher tick only
+     * re-probes when the installation stamp moves, which an npm self-update
+     * need not do. So after our own update we drop that cache and force the
+     * watcher to re-probe and re-publish, letting the diagnostics card and
+     * status bar show the new version immediately — without an IDE restart.
+     */
+    private fun envUpdateAndRefreshDiskVersion(instanceId: Int = 1): JsonObject =
+        dev.pi.agent.manage.PiManage.envUpdate(
+            afterUpdate = {
+                dev.pi.agent.process.PiDiskVersion.invalidate()
+                runCatching {
+                    project.getService(dev.pi.agent.process.PiDiskVersionWatcher::class.java)
+                        .reportNow(force = true)
+                }.onFailure { LOG.debug("disk version re-probe after update failed: " + it.message) }
+            },
+        )
 
     fun push(record: JsonObject, instanceId: Int = 1) {
         transport.push(record, instanceId)

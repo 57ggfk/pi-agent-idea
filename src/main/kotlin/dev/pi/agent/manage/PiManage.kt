@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
+import dev.pi.agent.settings.PiAgentSettings
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -35,41 +36,173 @@ object PiManage {
     fun mcpList(projectPath: String? = null): JsonObject {
         val result = PiCliRunner.run(
             listOf("mcp", "list", "--json"),
+            // pi really connects every enabled server to list its tools, so an
+            // unreachable one (a hung npx) pushes the whole command past the
+            // 60s CLI default. The list is only as slow as its slowest server;
+            // give it room rather than returning a killed half-result.
+            timeoutSeconds = 120,
             workingDir = projectPath?.takeIf { it.isNotBlank() }?.let { File(it) },
         )
         val parsed = PiCliRunner.parseJsonOrNull(result)
         if (parsed is JsonObject && parsed.containsKey("servers")) {
             return buildJsonObject {
                 put("ok", result.success)
-                put("raw", parsed)
+                put("raw", withSessionServer(parsed))
                 put("error", result.stderr.takeIf { it.isNotBlank() && !result.success } ?: "")
             }
         }
         // Non-JSON output (older pi): surface raw text.
         return buildJsonObject {
             put("ok", result.success)
-            put("raw", buildJsonObject { put("servers", JsonArray(emptyList())); put("errors", JsonArray(emptyList())) })
+            put("raw", withSessionServer(
+                buildJsonObject { put("servers", JsonArray(emptyList())); put("errors", JsonArray(emptyList())) },
+            ))
             put("text", (result.stdout + "\n" + result.stderr).trim())
             put("error", if (result.success) "" else result.stderr)
         }
     }
 
-    fun mcpAdd(params: JsonObject): JsonObject {
-        val name = params.string("name") ?: return error("missing name")
-        val args = mutableListOf("mcp", "add", name)
-        params.string("url")?.let {
-            args += listOf("--url", it)
-        } ?: run {
-            val command = params.string("command") ?: return error("missing command")
-            args += listOf("--", command)
-            params.array("args")?.forEach { args += it }
-            params.objectEntries("env").forEach { (k, v) -> args += listOf("--env", "$k=$v") }
+    /**
+     * Adds this IDE's own session-level MCP server to pi's list.
+     *
+     * The server is registered at runtime by the pi extension, so it lives in
+     * no mcp.json and pi's own list never reports it — the panel would
+     * otherwise leave the user in the dark about what the session carries
+     * (FR-015). The row is read-only: its lifecycle belongs to the IDE's
+     * switch, not to pi's config files (FR-016).
+     *
+     * Nothing is written anywhere: the entry is a projection of the session
+     * state, and the isolation invariant (no global / project mcp.json
+     * entries) stays intact (FR-019).
+     *
+     * [mcpCapable] is the #15/#16 capability gate, and it is NOT optional in
+     * effect: an IDE without the bundled MCP Server (older than 2025.2) has
+     * no session row at all. Before automatic registration the row was hidden
+     * there by accident — the switch defaulted to off and the settings block
+     * was hidden — and the default flipping to ON must not resurrect it on an
+     * IDE that cannot host the server. Unknown capability hides the row too
+     * (same fail-closed rule as the settings block).
+     */
+    internal fun withSessionServer(
+        raw: JsonObject,
+        mcpCapable: Boolean = runCatching {
+            dev.pi.agent.settings.PiAgentSettingsJetBrainsMcp.currentIdeMcpCapable()
+        }.getOrDefault(false),
+    ): JsonObject {
+        if (!mcpCapable) return raw
+        val settings = runCatching { PiAgentSettings.getInstance() }.getOrNull()
+        // 2026-12-14: the master switch defaults to on, so an install that
+        // never touched it still shows the row — that is the whole point of
+        // automatic registration. A settings service that cannot be reached
+        // falls back to the default rather than hiding the row. (The
+        // capability gate above is what keeps this off an old IDE.)
+        val enabled = runCatching { settings?.jetbrainsMcpEnabled() }.getOrNull()
+            ?: PiAgentSettings.JETBRAINS_MCP_DEFAULT
+        // #5/#6: availability follows the IDE's own MCP switch. When it is
+        // off the row is shown unavailable (reason "MCP is off") but the
+        // session registration is left intact, so turning it back on restores
+        // the row with no re-registration.
+        val liveState = runCatching { JetBrainsMcpServer.currentIdeEndpoint() }.getOrNull()
+        // 2026-12-14: no port yet is not a silent failure — the row says which
+        // of the two reasons applies (IDE MCP off / port not published yet),
+        // so the user knows what to do and that it recovers by itself.
+        val hint = JetBrainsMcpServer.hintKey(
+            enabled = liveState?.enabled ?: false,
+            endpoint = liveState?.endpoint?.url,
+        )
+        val entry = JetBrainsMcpServer.sessionEntry(
+            enabled = enabled,
+            mcpAvailable = liveState?.enabled ?: true,
+            // The temp session config may have been cleared by the OS; the
+            // endpoint and the exposure the user picked are still known, so
+            // the row keeps working (its read-only probes need the URL).
+            endpointUrl = liveState?.endpoint?.url,
+            exposureOverride = runCatching { settings?.jetbrainsMcpExposure() }.getOrNull(),
+            hintKey = hint,
+            // Edge E (2026-12-20): a failed extraction of the bundled
+            // registration extension must read as a broken row, not as a
+            // session that is still loading forever.
+            extensionFailure = runCatching {
+                dev.pi.agent.process.PiJetbrainsMcpExtension.readFailure()
+            }.getOrNull(),
+        ) ?: return raw
+        val servers = raw["servers"] as? JsonArray ?: return raw
+        // pi already lists a server of this name only if a stale config file
+        // says so; the session entry is the truth for this IDE, so it wins
+        // over the file-based one instead of showing the user two rows.
+        val kept = servers.filterNot { server ->
+            (server as? JsonObject)?.get("name")?.jsonPrimitive?.content == entry["name"]?.jsonPrimitive?.content
         }
+        return buildJsonObject {
+            raw.forEach { (key, value) -> if (key != "servers") put(key, value) }
+            put("servers", buildJsonArray {
+                kept.forEach { add(it) }
+                add(entry)
+            })
+        }
+    }
+
+    /**
+     * Adds a server through pi's own CLI so its validation stays the source
+     * of truth. The form's advanced fields ride the flags pi 1.7.0 accepts
+     * (--exposure / --cwd / --header / --description); a blank exposure
+     * falls back to pi's CLI default rather than forcing one here — the
+     * settings panel is the surface that pins "direct" for new servers.
+     */
+    fun mcpAdd(
+        params: JsonObject,
+        runner: (List<String>, File?) -> CliResult = { a, d -> PiCliRunner.run(a, workingDir = d) },
+        existingEntry: (String, String, String?) -> JsonObject? = { n, s, p ->
+            PiMcpConfig.entryConfig(n, s, p)
+        },
+    ): JsonObject {
+        val name = params.string("name") ?: return error("missing name")
         val local = params.boolean("local") == true
+        // `pi mcp add` is an add-or-replace: it writes the entry whole, so a
+        // name the target file already defines would lose everything the form
+        // does not carry — the stored OAuth credentials, the enabled state,
+        // `timeout`, `toolExposure` — with a success message on top. The panel
+        // refuses such a name too, but its list can be stale (a server added in
+        // the terminal after the panel was opened), so the file is checked
+        // again here, before anything is spawned. Editing is the way to change
+        // an existing entry: it rewrites only the form's fields (R8).
+        val scope = if (local) PiMcpConfig.SCOPE_PROJECT else PiMcpConfig.SCOPE_GLOBAL
+        if (existingEntry(name, scope, params.string("projectPath")) != null) {
+            return error(
+                "a server named \"$name\" already exists in the $scope MCP configuration; " +
+                    "nothing was changed — edit that entry instead, because adding it again would " +
+                    "replace the whole entry and drop its saved credentials and settings",
+            )
+        }
+        // pi's grammar is `pi mcp add <server> [options] -- <command> [args…]`:
+        // everything after the `--` separator is the server's own argv, so
+        // every option has to be emitted BEFORE it. Options appended after the
+        // command landed inside the entry's args array (measured on the real
+        // machine: --exposure deferred was written into args, and the server
+        // got pi's CLI default exposure instead of the one the form chose).
+        val args = mutableListOf("mcp", "add", name)
+        val url = params.string("url")
+        val command = params.string("command")
+        if (url == null && command == null) return error("missing command or url")
+
+        // Options first (both transports share these).
+        params.objectEntries("env").forEach { (k, v) -> args += listOf("--env", "$k=$v") }
+        params.string("cwd")?.takeIf { it.isNotBlank() }?.let { args += listOf("--cwd", it) }
+        params.objectEntries("headers").forEach { (k, v) -> args += listOf("--header", "$k=$v") }
+        params.string("exposure")?.takeIf { it.isNotBlank() }?.let { args += listOf("--exposure", it) }
+        params.string("description")?.takeIf { it.isNotBlank() }?.let { args += listOf("--description", it) }
         if (local) args += "--local"
+
+        // Then the transport itself: a URL, or the command with its own argv.
+        if (url != null) {
+            args += listOf("--url", url)
+        } else {
+            args += listOf("--", command!!)
+            params.array("args")?.forEach { args += it }
+        }
         // `--local` writes `<cwd>/.pi/mcp.json`, so the cwd has to be the project.
         val dir = if (local) params.string("projectPath")?.let { File(it) } else null
-        return cliToElement(PiCliRunner.run(args, workingDir = dir))
+        return cliToElement(runner(args, dir))
     }
 
     fun mcpRemove(params: JsonObject): JsonObject {
@@ -102,6 +235,40 @@ object PiManage {
             put("name", name)
             put("scope", scope)
             outcome.enabled?.let { put("enabled", it) }
+            put("error", outcome.error ?: "")
+            put("warning", outcome.warning ?: "")
+        }
+    }
+
+    /**
+     * One saved server's editable fields, for prefilling the edit form.
+     *
+     * The answer carries only what the form owns — `oauth` client secrets,
+     * `toolExposure` and `timeout` never cross the bridge.
+     */
+    fun mcpGet(params: JsonObject): JsonObject {
+        val name = params.string("name") ?: return error("missing name")
+        val scope = params.string("scope") ?: PiMcpConfig.SCOPE_GLOBAL
+        val entry = PiMcpConfig.formEntry(name, scope, params.string("projectPath"))
+            ?: return error("no MCP server named \"$name\" in scope \"$scope\"")
+        return buildJsonObject {
+            put("ok", true)
+            put("entry", entry)
+        }
+    }
+
+    /**
+     * Edits a saved server in place (pi has no `mcp update`; see
+     * [PiMcpConfig.updateServer]). A failed edit writes nothing.
+     */
+    fun mcpUpdate(params: JsonObject): JsonObject {
+        val name = params.string("name") ?: return error("missing name")
+        val scope = params.string("scope") ?: PiMcpConfig.SCOPE_GLOBAL
+        val outcome = PiMcpConfig.updateServer(params, scope, params.string("projectPath"))
+        return buildJsonObject {
+            put("ok", outcome.ok)
+            put("name", name)
+            put("scope", scope)
             put("error", outcome.error ?: "")
             put("warning", outcome.warning ?: "")
         }
@@ -884,6 +1051,7 @@ object PiManage {
         refresh: () -> Unit = { dev.pi.agent.process.PiLocator.locate(forceRefresh = true) },
         currentVersion: () -> String? = { dev.pi.agent.process.PiLocator.locate()?.version },
         fallback: () -> CliResult? = { PiSelfUpdate.npmUpdate(dev.pi.agent.process.PiLocator.locatePath()) },
+        afterUpdate: () -> Unit = {},
     ): JsonObject {
         var result = runner(envUpdateArgs(), UPDATE_TIMEOUT_SECONDS)
         var usedFallback = false
@@ -895,7 +1063,17 @@ object PiManage {
                 usedFallback = true
             }
         }
-        if (result.success) refresh()
+        if (result.success) {
+            refresh()
+            // The install on disk just changed under a live IDE. The disk-version
+            // cache is an application-wide snapshot; nothing in the 30s watcher
+            // tick is guaranteed to invalidate it (the npm shim's stamp can stay
+            // byte-for-byte identical while package.json moves to a new version).
+            // Let the caller drop that cache and re-publish the fresh version so
+            // the diagnostics card and status bar stop showing the pre-update
+            // number — no IDE restart required.
+            afterUpdate()
+        }
         return buildJsonObject {
             put("ok", result.success)
             put("exitCode", result.exitCode)

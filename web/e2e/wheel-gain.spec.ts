@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 import { WHEEL_GAIN } from "../src/lib/wheel";
 
 /**
@@ -65,7 +66,7 @@ async function watchGestures(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 

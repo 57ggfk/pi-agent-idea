@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Status panel (specs/20261128-092912-status-panel) — FR-001 entry/geometry/
@@ -21,7 +22,7 @@ async function openPanel(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 
@@ -42,6 +43,9 @@ test("the status button exists on chat, carries no badge, and toggles the panel 
 });
 
 test("default scene: run status and output sections show; jobs/todo/pending hide (US3-3/US4-4/US5-3)", async ({ page }) => {
+  // This test asserts the NOT-started state, so it navigates without the
+  // running-pi fixture (the original behaviour).
+  await page.goto("/");
   await openPanel(page);
   const panel = page.getByTestId("status-panel");
 
@@ -120,7 +124,7 @@ test("US1-3: exited pi shows Exited + the status-bar hint and no restart button 
 });
 
 test("US1-4: a setStatus entry appears while set and disappears when cleared (FR-003)", async ({ page }) => {
-  await page.goto("/?panel=1");
+  await gotoWithRunningPi(page, "/?panel=1&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("status entry probe");
   await page.getByTestId("send-btn").click();
@@ -134,7 +138,7 @@ test("US1-4: a setStatus entry appears while set and disappears when cleared (FR
 });
 
 test("US2: pending count, title summary, confirm badge, click jumps to the card, answering zeroes it (FR-004)", async ({ page }) => {
-  await page.goto("/?approval=1");
+  await gotoWithRunningPi(page, "/?approval=1&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("pending probe");
   await page.getByTestId("send-btn").click();
@@ -164,7 +168,7 @@ test("US2: pending count, title summary, confirm badge, click jumps to the card,
 });
 
 test("US2-4: dialog kinds are distinguishable — a select shows the select badge", async ({ page }) => {
-  await page.goto("/?dialog=select");
+  await gotoWithRunningPi(page, "/?dialog=select&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("dialog kind probe");
   await page.getByTestId("send-btn").click();
@@ -176,7 +180,7 @@ test("US2-4: dialog kinds are distinguishable — a select shows the select badg
 });
 
 test("US3: checklist renders the Cursor tri-state with active first and highlighted (FR-012)", async ({ page }) => {
-  await page.goto("/?panel=todo");
+  await gotoWithRunningPi(page, "/?panel=todo&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "checklist probe");
   await openPanel(page);
@@ -201,7 +205,7 @@ test("US3: checklist renders the Cursor tri-state with active first and highligh
 });
 
 test("US4: output dedupes 3 paths (one edited twice), badges kinds, click opens the IDE diff (FR-006)", async ({ page }) => {
-  await page.goto("/?panel=1");
+  await gotoWithRunningPi(page, "/?panel=1&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "output probe");
   await openPanel(page);
@@ -241,7 +245,7 @@ test("US4: output dedupes 3 paths (one edited twice), badges kinds, click opens 
 });
 
 test("US4: a refused diff falls back to opening the file (FR-006 fallback)", async ({ page }) => {
-  await page.goto("/?panel=1&showFileDiff=fail");
+  await gotoWithRunningPi(page, "/?panel=1&showFileDiff=fail&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "diff fallback probe");
   await openPanel(page);
@@ -255,7 +259,7 @@ test("US4: a refused diff falls back to opening the file (FR-006 fallback)", asy
 });
 
 test("US4-3/FR-007: a new session recomputes the output section from zero", async ({ page }) => {
-  await page.goto("/?panel=1");
+  await gotoWithRunningPi(page, "/?panel=1&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "session isolation probe");
   await openPanel(page);
@@ -279,7 +283,7 @@ test("default scene: no skill or MCP traces → both sections stay hidden (FR-01
 });
 
 test("FR-014: the skills section lists the skills this session used, with their source", async ({ page }) => {
-  await page.goto("/?panel=skills");
+  await gotoWithRunningPi(page, "/?panel=skills&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "skills probe");
   await openPanel(page);
@@ -306,7 +310,7 @@ test("FR-014: the skills section lists the skills this session used, with their 
 });
 
 test("FR-015: the MCP section groups calls by server and leaves extension tools out", async ({ page }) => {
-  await page.goto("/?panel=skills");
+  await gotoWithRunningPi(page, "/?panel=skills&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "mcp probe");
   await openPanel(page);
@@ -325,7 +329,7 @@ test("FR-015: the MCP section groups calls by server and leaves extension tools 
 });
 
 test("FR-014/FR-015: the sections hide again in a fresh session (per-session isolation)", async ({ page }) => {
-  await page.goto("/?panel=skills");
+  await gotoWithRunningPi(page, "/?panel=skills&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "isolation probe");
   await openPanel(page);
@@ -343,7 +347,7 @@ test("FR-014/FR-015: the sections hide again in a fresh session (per-session iso
 
 
 test("FR-014: a long skill list is capped so later section headers stay reachable", async ({ page }) => {
-  await page.goto("/?panel=skills-many");
+  await gotoWithRunningPi(page, "/?panel=skills-many&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "long skills probe");
   await openPanel(page);
@@ -377,14 +381,14 @@ test("FR-014: a long skill list is capped so later section headers stay reachabl
 });
 
 test("FR-009: the new section titles are translated", async ({ page }) => {
-  await page.goto("/?panel=skills");
+  await gotoWithRunningPi(page, "/?panel=skills&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "i18n probe");
   await openPanel(page);
   await expect(page.getByTestId("panel-skills-head")).toContainText("Skills");
   await expect(page.getByTestId("panel-mcp-head")).toContainText("MCP");
 
-  await page.goto("/?panel=skills&locale=zh");
+  await gotoWithRunningPi(page, "/?panel=skills&locale=zh&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "i18n probe zh");
   await openPanel(page);
@@ -394,7 +398,7 @@ test("FR-009: the new section titles are translated", async ({ page }) => {
 
 
 test("FR-011: jobs section registers, shows the running chain 2/3, then the completed job; a session switch resets the snapshot", async ({ page }) => {
-  await page.goto("/?panel=1");
+  await gotoWithRunningPi(page, "/?panel=1&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await openPanel(page);
   const jobs = page.getByTestId("panel-jobs");
@@ -436,7 +440,7 @@ test("FR-011: jobs section registers, shows the running chain 2/3, then the comp
 });
 
 test("FR-011 channel D: sub-agents recovered from the transcript get their own section", async ({ page }) => {
-  await page.goto("/?panel=1");
+  await gotoWithRunningPi(page, "/?panel=1&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await openPanel(page);
 
@@ -489,7 +493,7 @@ test("FR-001: the three popovers are mutually exclusive with the status panel", 
 });
 
 test("FR-010: at 360px the panel never causes horizontal overflow and stays inside the app", async ({ page }) => {
-  await page.goto("/?panel=todo");
+  await gotoWithRunningPi(page, "/?panel=todo&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.setViewportSize({ width: 360, height: 760 });
   await sendAndWait(page, "narrow geometry probe");
@@ -513,7 +517,7 @@ test("FR-010: at 360px the panel never causes horizontal overflow and stays insi
 });
 
 test("FR-010/plan U6: in a short viewport the panel caps at max-height and scrolls inside (not the window)", async ({ page }) => {
-  await page.goto("/?panel=todo");
+  await gotoWithRunningPi(page, "/?panel=todo&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.setViewportSize({ width: 480, height: 600 });
   await sendAndWait(page, "short viewport probe");

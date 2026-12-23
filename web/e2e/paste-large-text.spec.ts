@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Paste folding for large text (044): a >3-line / >800-char plain-text paste
@@ -38,7 +39,7 @@ const BIG_MARKDOWN = Array.from({ length: 10 }, (_, i) => `## section ${i}\n\n- 
 const BIG_LINES = BIG_MARKDOWN.split("\n").length;
 
 test("a large paste folds into a chip and the box stays compact (044 US1)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   const heightBefore = await page.evaluate(() => document.querySelector('[data-testid="composer-input"]')!.clientHeight);
@@ -57,7 +58,7 @@ test("a large paste folds into a chip and the box stays compact (044 US1)", asyn
 });
 
 test("clicking the chip expands the full content; collapse folds it back (044 US2)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await pasteText(page, BIG_MARKDOWN);
   await expect(page.getByTestId("paste-chip")).toHaveCount(1);
@@ -75,7 +76,7 @@ test("clicking the chip expands the full content; collapse folds it back (044 US
 });
 
 test("expanded content stays foldable after edits; the fold captures the edited text (044 #2b)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await pasteText(page, BIG_MARKDOWN);
   await expect(page.getByTestId("paste-chip")).toHaveCount(1);
@@ -114,7 +115,7 @@ test("expanded content stays foldable after edits; the fold captures the edited 
 });
 
 test("a fold of sub-threshold content degenerates to plain text (044 #2b)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await pasteText(page, BIG_MARKDOWN);
   await page.getByTestId("paste-chip").click();
@@ -134,7 +135,7 @@ test("a fold of sub-threshold content degenerates to plain text (044 #2b)", asyn
 });
 
 test("hovering a chip shows a read-only preview (044 US3)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await pasteText(page, BIG_MARKDOWN);
   await expect(page.getByTestId("paste-chip")).toHaveCount(1);
@@ -149,7 +150,7 @@ test("hovering a chip shows a read-only preview (044 US3)", async ({ page }) => 
 });
 
 test("Shift+paste skips folding and inserts the full text (044 US4)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   await page.keyboard.down("Shift");
@@ -162,7 +163,7 @@ test("Shift+paste skips folding and inserts the full text (044 US4)", async ({ p
 });
 
 test("short pastes insert directly — no chip (044 US6)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await pasteText(page, "two short\nlines only", true);
   await expect(page.getByTestId("paste-chip")).toHaveCount(0);
@@ -171,7 +172,7 @@ test("short pastes insert directly — no chip (044 US6)", async ({ page }) => {
 });
 
 test("the fold's caret placement never overrides a caret the user already took (044 #2a)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   // Deterministic race: the fold moves the caret in a requestAnimationFrame,
@@ -209,7 +210,7 @@ test("the fold's caret placement never overrides a caret the user already took (
 });
 
 test("sending a folded paste delivers the full original to the transcript (044 US5)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   const content = BIG_MARKDOWN + "\n\nmarker-final-line";
   await pasteText(page, content);
@@ -231,7 +232,7 @@ test("sending a folded paste delivers the full original to the transcript (044 U
 });
 
 test("pastes beyond 2000 lines auto-save to a temp file reference (044 #4)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   const huge = Array.from({ length: 2100 }, (_, i) => `line ${i}`).join("\n");
   await pasteText(page, huge);
@@ -261,7 +262,7 @@ test("pastes beyond 2000 lines auto-save to a temp file reference (044 #4)", asy
 });
 
 test("a failed auto temp write keeps the folded chip, shows a dismissible notice (044 #4/FR-013)", async ({ page }) => {
-  await page.goto("/?saveTemp=fail");
+  await gotoWithRunningPi(page, "/?saveTemp=fail&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   const huge = Array.from({ length: 2100 }, (_, i) => `line ${i}`).join("\n");
   await pasteText(page, huge);
@@ -277,7 +278,7 @@ test("a failed auto temp write keeps the folded chip, shows a dismissible notice
 });
 
 test("hover preview survives the chip→overlay trip and the save button works (044 #1/#3)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await pasteText(page, BIG_MARKDOWN);
   await expect(page.getByTestId("paste-chip")).toHaveCount(1);
@@ -299,7 +300,7 @@ test("hover preview survives the chip→overlay trip and the save button works (
 });
 
 test("Esc closes the hover preview without touching the draft (044 #3)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await pasteText(page, BIG_MARKDOWN);
   await expect(page.getByTestId("paste-chip")).toHaveCount(1);

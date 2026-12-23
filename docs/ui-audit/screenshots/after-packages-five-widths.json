@@ -1,0 +1,227 @@
+{
+  "packages@260": {
+    "viewport": {
+      "w": 260,
+      "h": 760
+    },
+    "contentRight": 260,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": [
+      {
+        "name": "npm:@example/pi-tools@1.0.0",
+        "rowH": 122,
+        "rowRight": 250,
+        "mainW": 218,
+        "titleH": 17,
+        "scopeH": 17,
+        "scopeW": 40,
+        "btnBottomBeyondRow": -9,
+        "btnRightBeyondRow": -58
+      }
+    ]
+  },
+  "auth@260": {
+    "viewport": {
+      "w": 260,
+      "h": 760
+    },
+    "contentRight": 260,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": []
+  },
+  "mcp@260": {
+    "viewport": {
+      "w": 260,
+      "h": 760
+    },
+    "contentRight": 260,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": []
+  },
+  "packages@290": {
+    "viewport": {
+      "w": 290,
+      "h": 760
+    },
+    "contentRight": 290,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": [
+      {
+        "name": "npm:@example/pi-tools@1.0.0",
+        "rowH": 90,
+        "rowRight": 280,
+        "mainW": 248,
+        "titleH": 17,
+        "scopeH": 17,
+        "scopeW": 40,
+        "btnBottomBeyondRow": -9,
+        "btnRightBeyondRow": -19
+      }
+    ]
+  },
+  "auth@290": {
+    "viewport": {
+      "w": 290,
+      "h": 760
+    },
+    "contentRight": 290,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": []
+  },
+  "mcp@290": {
+    "viewport": {
+      "w": 290,
+      "h": 760
+    },
+    "contentRight": 290,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": []
+  },
+  "packages@360": {
+    "viewport": {
+      "w": 360,
+      "h": 760
+    },
+    "contentRight": 360,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": [
+      {
+        "name": "npm:@example/pi-tools@1.0.0",
+        "rowH": 90,
+        "rowRight": 350,
+        "mainW": 318,
+        "titleH": 17,
+        "scopeH": 17,
+        "scopeW": 40,
+        "btnBottomBeyondRow": -9,
+        "btnRightBeyondRow": -89
+      }
+    ]
+  },
+  "auth@360": {
+    "viewport": {
+      "w": 360,
+      "h": 760
+    },
+    "contentRight": 360,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": []
+  },
+  "mcp@360": {
+    "viewport": {
+      "w": 360,
+      "h": 760
+    },
+    "contentRight": 360,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": []
+  },
+  "packages@430": {
+    "viewport": {
+      "w": 430,
+      "h": 760
+    },
+    "contentRight": 430,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": [
+      {
+        "name": "npm:@example/pi-tools@1.0.0",
+        "rowH": 90,
+        "rowRight": 420,
+        "mainW": 388,
+        "titleH": 17,
+        "scopeH": 17,
+        "scopeW": 40,
+        "btnBottomBeyondRow": -9,
+        "btnRightBeyondRow": -159
+      }
+    ]
+  },
+  "auth@430": {
+    "viewport": {
+      "w": 430,
+      "h": 760
+    },
+    "contentRight": 430,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": []
+  },
+  "mcp@430": {
+    "viewport": {
+      "w": 430,
+      "h": 760
+    },
+    "contentRight": 430,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": []
+  },
+  "packages@760": {
+    "viewport": {
+      "w": 760,
+      "h": 760
+    },
+    "contentRight": 760,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": [
+      {
+        "name": "npm:@example/pi-tools@1.0.0",
+        "rowH": 54,
+        "rowRight": 750,
+        "mainW": 468,
+        "titleH": 17,
+        "scopeH": 17,
+        "scopeW": 40,
+        "btnBottomBeyondRow": -16,
+        "btnRightBeyondRow": -11
+      }
+    ]
+  },
+  "auth@760": {
+    "viewport": {
+      "w": 760,
+      "h": 760
+    },
+    "contentRight": 760,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": []
+  },
+  "mcp@760": {
+    "viewport": {
+      "w": 760,
+      "h": 760
+    },
+    "contentRight": 760,
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "overflow": [],
+    "rows": []
+  }
+}

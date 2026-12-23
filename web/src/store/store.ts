@@ -405,6 +405,38 @@ function writeLocalLanguagePreference(pref: string) {
   }
 }
 
+// 051: the stale-model fallback the user dismissed. A banner the user closed
+// must not re-surface on every pi restart that reports the *same* fallback —
+// that is the "常驻 / 每次都弹" the user complained about. Keyed to the notice
+// (provider + model) so a genuinely different fallback still surfaces. Kept in
+// localStorage (not PiUserPrefs) because it is browser-local UI state, like the
+// theme fallback above: the authoritative notice comes from the pi-state event.
+const DISMISSED_NOTICE_STORAGE_KEY = "pi-agent.stale-model-notice-dismissed";
+
+function readDismissedNotice(): PiNotice | null {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(DISMISSED_NOTICE_STORAGE_KEY);
+    if (!raw) return null;
+    const o = JSON.parse(raw) as { provider?: unknown; model?: unknown };
+    if (typeof o?.provider === "string" && typeof o?.model === "string") {
+      return { kind: "staleModel", provider: o.provider, model: o.model };
+    }
+  } catch {
+    // A corrupt record is just "not dismissed"; the banner shows again.
+  }
+  return null;
+}
+
+function writeDismissedNotice(notice: PiNotice | null) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    if (notice) localStorage.setItem(DISMISSED_NOTICE_STORAGE_KEY, JSON.stringify(notice));
+    else localStorage.removeItem(DISMISSED_NOTICE_STORAGE_KEY);
+  } catch {
+    // Non-fatal: an in-memory dismissal still covers this browser session.
+  }
+}
+
 function applyDocumentTheme(theme: AppTheme) {
   if (typeof document === "undefined") return;
   document.documentElement.dataset.theme = theme;
@@ -477,6 +509,24 @@ interface PiStore {
    * null 表示没什么要说的。
    */
   piNotice: PiNotice | null;
+  /**
+   * 051: the [piNotice] the user dismissed, if any. The banner is visible
+   * while there is a notice that is not the dismissed one. Keying the dismiss
+   * to the notice (not a bare flag) is what makes it a *temporary* notice that
+   * still survives a pi restart reporting the same fallback — the provider is
+   * still gone, so re-surfacing the identical notice would be the
+   * "常驻 / 每次都弹" the user complained about — while a genuinely different
+   * fallback (a different provider fell back) still surfaces.
+   */
+  dismissedNotice: PiNotice | null;
+  /** Clears the stale-model banner for the current notice (051 dismiss). */
+  dismissPiNotice(): void;
+  /**
+   * 051: after a stale-model fallback, make the session's model reflect the
+   * default pi actually started on (instead of a silent override that only
+   * the process knows about).
+   */
+  reconcileFallbackModel(): Promise<void>;
 
   items: ChatItem[];
   isStreaming: boolean;
@@ -677,7 +727,7 @@ interface PiStore {
   composerPreview: { images: Array<{ src: string; label: string }>; index: number } | null;
   /** Manage sub-tab, persisted across ManageView mounts (0.5.4 real-machine
    *  UX: leaving Manage and returning no longer resets to MCP). */
-  manageTab: "mcp" | "packages" | "skills" | "prompts" | "agents" | "auth" | "settings" | "diagnostics";
+  manageTab: "packages" | "skills" | "mcp" | "prompts" | "agents" | "auth" | "settings" | "diagnostics";
 
   /**
    * Per-data-source status (spec 003). "Empty" and "failed" must be
@@ -1639,7 +1689,11 @@ export const usePiStore = create<PiStore>((set, get) => {
     // 012 T109: pi never names sessions on its own (T101 evidence) — the first
     // real user message becomes the title, written back via set_session_name.
     // Stage B then refines it once the first assistant reply is in.
-    if (type === "message_end") {
+    // 缺陷 2: 只有 pi 在跑才有资格命名。一个已退出（实例已删）的进程发出的
+    // message_end 是残留/重放，绝不能据此把标题写进会话——那会造成「已退出
+    // 却还能生成并保存标题」的矛盾。running 之外的任何状态（notStarted /
+    // starting / exited）都不产生标题动作。
+    if (type === "message_end" && get().piStatus === "running") {
       const message = event["message"] as Record<string, unknown> | undefined;
       if (message && message["role"] === "user") maybeAutoTitle();
       else if (message && message["role"] === "assistant") maybeLlmTitle();
@@ -1711,7 +1765,9 @@ export const usePiStore = create<PiStore>((set, get) => {
       }, 45_000)) as Record<string, unknown>;
       const title = sanitizeLlmTitle(String(r["title"] ?? ""));
       const isCurrent = get().sessionId === sid;
-      if (!title || (isCurrent && get().manualTitle)) return;
+      // 缺陷 2: 标题生成期间 pi 可能已退出（实例被删）——此时写回是给一个
+      // 已死的进程/已悬空的会话写标题，必须放弃（A 的启发式标题仍是兜底）。
+      if (!title || get().piStatus !== "running" || (isCurrent && get().manualTitle)) return;
       const row = get().sessions.find((x) => x.id === sid);
       if (row && !isCurrent) {
         // Renamed while we were generating (a row rename never switches
@@ -1744,6 +1800,7 @@ export const usePiStore = create<PiStore>((set, get) => {
     exitMessage: "",
     exitStderr: "",
     piNotice: null,
+    dismissedNotice: readDismissedNotice(),
 
     items: [],
     isStreaming: false,
@@ -1802,7 +1859,7 @@ export const usePiStore = create<PiStore>((set, get) => {
     providerStep: "hidden",
     imagePreview: null,
     composerPreview: null,
-    manageTab: "mcp",
+    manageTab: "packages",
     sources: emptySources(),
 
     setTab(tab: Tab) {
@@ -2044,6 +2101,18 @@ export const usePiStore = create<PiStore>((set, get) => {
             cause?: string;
             notice?: PiNotice;
           };
+          // 051: 插件改了启动参数时要说出来（provider 没了 → 改用默认模型）。
+          // But the notice is *temporary*, not a fixture: the banner shows only
+          // when it differs from the one the user already dismissed. The
+          // dismissal is remembered (per browser) so a pi restart reporting the
+          // same fallback stays down; a genuinely different fallback surfaces.
+          const reportedNotice = st.notice ?? null;
+          const dismissed = get().dismissedNotice;
+          const noticeGone =
+            reportedNotice != null &&
+            dismissed != null &&
+            dismissed.provider === reportedNotice.provider &&
+            dismissed.model === reportedNotice.model;
           set({
             piStatus: st.status,
             piVersion: st.version ?? get().piVersion,
@@ -2052,14 +2121,31 @@ export const usePiStore = create<PiStore>((set, get) => {
             // (exit code 1)`）。
             exitMessage: st.cause || st.message || "",
             exitStderr: st.stderr ?? "",
-            // 051: 插件改了启动参数时要说出来（provider 没了 → 改用默认模型）。
-            piNotice: st.notice ?? null,
+            piNotice: noticeGone ? null : reportedNotice,
             // D1: setStatus entries belong to the pi process. Leaving running
             // (exited, or a new process starting) clears the mirror wholesale —
             // old entries would be residue of a dead process.
             ...(st.status !== "running" ? { extensionStatuses: [] } : {}),
+            // 缺陷 2: pi 退出（含实例被删）时，标题状态必须一并作废，否则
+            // 重启 pi 后的新会话会沿用旧标题——autoTitled/llmTitled/manualTitle
+            // 拦着不再命名，sessionName 又显示旧名。实例已不在，这条会话链路
+            // 就该整体重置（磁盘上的会话文件保留，可恢复；只是在内存里不再
+            // 假装它还是当前会话）。
+            ...(st.status === "exited"
+              ? { sessionName: undefined, manualTitle: false, autoTitled: false, llmTitled: false }
+              : {}),
           });
-          if (st.status === "running") refreshMeta();
+          if (st.status === "running") {
+            refreshMeta();
+            // 051: the fallback must be the session's model, not a silent
+            // override. pi started on its own default (the plugin withheld the
+            // stale `--provider/--model`), so make the session reflect it —
+            // on a live restart the store still holds the dead provider/model,
+            // and nothing else re-reads get_state here (a fresh page's init()
+            // already does, so this is a no-op there). Best-effort: a failed
+            // read keeps the banner, which is still the actionable part.
+            if (st.notice) void get().reconcileFallbackModel();
+          }
         }
       });
 
@@ -2176,6 +2262,18 @@ export const usePiStore = create<PiStore>((set, get) => {
     async sendImages(text: string, images: Array<{ data: string; mimeType: string }>, mode: SendMode) {
       if (!bridge) return;
       if (!text.trim() && images.length === 0) return;
+      // 缺陷 2: pi 已退出（实例已删）时绝不把消息发给一个不存在的进程。
+      // notStarted / starting 时允许发送：prompt RPC 会按需启动 pi；这也是懒加载
+      // 契约要求的行为，不能要求用户先等 status-dot 变 running 再点击发送。
+      if (get().piStatus === "exited") {
+        const item = emptyItem("system", [
+          { kind: "text", text: t("notice.send.piNotRunning", { status: get().piStatus }), done: true },
+        ]);
+        item.done = true;
+        item.isError = true;
+        set({ items: [...get().items, item] });
+        return;
+      }
       const { isStreaming } = get();
       if (isStreaming) {
         // pi is busy (spec 005): the message joins the queue instead of
@@ -3097,8 +3195,9 @@ export const usePiStore = create<PiStore>((set, get) => {
       try {
         const model = await rpc<ModelInfo>(bridge, { type: "set_model", provider, modelId });
         // 051: 用户自己选了模型，之前那条「provider 没了，已改用默认模型」的
-        // 告知就此作废。
-        set({ model, piNotice: null });
+        // 告知就此作废。清掉 dismissed 记忆，让将来一次真正的回退能再次弹出。
+        set({ model, piNotice: null, dismissedNotice: null });
+        writeDismissedNotice(null);
         // Remember across restarts: the next pi process starts with this model.
         void bridge.request("config.setLastModel", { provider, model: modelId }).catch(() => undefined);
       } catch (e) {
@@ -3108,6 +3207,34 @@ export const usePiStore = create<PiStore>((set, get) => {
         item.done = true;
         item.isError = true;
         set({ items: [...get().items, item] });
+      }
+    },
+
+    dismissPiNotice() {
+      // 051: the notice is temporary, not a fixture — the user closes it and it
+      // stays down. Keyed to the notice itself (not a flag) so the *same*
+      // fallback stays dismissed across a pi restart / page reload while a
+      // genuinely different fallback still surfaces. The banner hides at once;
+      // the pi-state handler later reconciles it against the dismissal.
+      const n = get().piNotice;
+      if (n) {
+        set({ piNotice: null, dismissedNotice: n });
+        writeDismissedNotice(n);
+      }
+    },
+
+    async reconcileFallbackModel() {
+      if (!bridge) return;
+      try {
+        // pi runs on its own default (the plugin withheld the stale
+        // --provider/--model). get_state reports the model the process is
+        // actually on, so reading it here makes the session reflect the default
+        // instead of leaving the dead provider/model in the picker.
+        const s = await rpc<{ model?: ModelInfo }>(bridge, { type: "get_state" });
+        if (s.model) set({ model: s.model });
+      } catch {
+        // A failed read must not break anything: the banner already says the
+        // session fell back, which is the actionable part.
       }
     },
 

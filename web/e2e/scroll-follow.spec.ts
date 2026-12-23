@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 浮框式 + 异步渲染内容的滚动跟随（022/029 的滚动机器补强）：
@@ -36,7 +37,7 @@ const bottomDist = (page: import("@playwright/test").Page) =>
   });
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 

@@ -43,7 +43,10 @@ object TitleGenerator {
     private val SYSTEM_PROMPT = "You generate concise titles for coding-assistant conversations. " +
         "Reply with ONLY the title on a single line: no quotes, no surrounding punctuation, " +
         "no explanation. At most 6 words, or 12 characters when writing Chinese/Japanese/Korean. " +
-        "Use the same language as the user's message."
+        "Use the same language as the user's message. " +
+        "Label the subject of the exchange, not your judgement of it: never reply with a comment about " +
+        "whether the input is clear, a possible typo, or a request to rephrase — if the message is garbled " +
+        "or unrecognizable, still give a short label quoting its core words verbatim."
 
     /** `{title: …}` on success, `{error: …}` otherwise — never throws. */
     fun generate(

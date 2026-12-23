@@ -1,5 +1,17 @@
 import { test, expect } from "@playwright/test";
 
+/**
+ * Opens the MCP Servers sub-tab.
+ *
+ * The manage view now starts on Packages (20261210 feedback), so every MCP
+ * test has to switch to the tab itself — the panel is not on screen by
+ * default any more.
+ */
+async function openMcp(page: import("@playwright/test").Page) {
+  await page.getByTestId("manage-tab-mcp").click();
+  await expect(page.getByTestId("mcp-panel")).toBeVisible();
+}
+
 async function openManage(page: import("@playwright/test").Page, query: string) {
   await page.goto(query ? `/?${query}` : "/");
   await expect(page.getByTestId("empty-state")).toBeVisible();
@@ -23,19 +35,58 @@ test.describe("manage view (MockBridge)", () => {
   });
 
   test("mcp panel lists servers and supports add/remove flow", async ({ page }) => {
-    await expect(page.getByTestId("mcp-server-row")).toHaveCount(3);
+    await openMcp(page);
+    // Three from the config files plus the plugin's own session-level server
+    // (spec 20261211-145322), which the panel shows read-only.
+    await expect(page.getByTestId("mcp-server-row")).toHaveCount(4);
     await expect(page.getByTestId("mcp-server-row").first()).toContainText("filesystem");
 
-    // Add form submits and refreshes
+    // Add form: pick the protocol first, then fill only its fields (US2)
     await page.getByTestId("mcp-add-toggle").click();
-    await page.locator('[data-testid="mcp-add-form"] input').first().fill("tools");
-    await page.locator('[data-testid="mcp-add-form"] input').nth(1).fill("uvx");
+    await page.getByTestId("mcp-add-protocol").selectOption("stdio");
+    await page.getByTestId("mcp-add-name").fill("tools");
+    await page.getByTestId("mcp-add-command").fill("uvx");
+    // url lives in the hidden protocol's field — not rendered
+    await expect(page.getByTestId("mcp-add-url")).toHaveCount(0);
     await page.getByTestId("mcp-add-submit").click();
     await expect(page.getByTestId("outcome-banner")).toContainText("✓");
 
     // Remove keeps the panel consistent
     await page.getByTestId("mcp-remove-filesystem").click();
     await expect(page.getByTestId("outcome-banner")).toContainText("✓");
+  });
+
+  test("the add form refuses a name that already exists", async ({ page }) => {
+    await openMcp(page);
+    await page.getByTestId("mcp-add-toggle").click();
+    await page.getByTestId("mcp-add-protocol").selectOption("stdio");
+    // "docs" is already in the list, and `pi mcp add` replaces the whole entry:
+    // its stored OAuth credentials and settings would go silently.
+    await page.getByTestId("mcp-add-name").fill("docs");
+    await page.getByTestId("mcp-add-command").fill("uvx");
+    await page.getByTestId("mcp-add-submit").click();
+
+    const banner = page.getByTestId("outcome-banner");
+    await expect(banner).toContainText("already exists");
+    await expect(banner).toContainText("Edit");
+    // Nothing was written: the row is untouched and the form keeps its input.
+    await expect(page.getByTestId("mcp-server-row")).toHaveCount(4);
+    await expect(page.getByTestId("mcp-add-name")).toHaveValue("docs");
+  });
+
+  test("the plugin's session-level server is shown read-only", async ({ page }) => {
+    await openMcp(page);
+    // The user asked for exactly this: visible, but no remove / disable /
+    // sign-in — those belong to the IDE's switch, not to this panel.
+    const row = page.locator('[data-testid="mcp-server-row"]', { hasText: "jetbrains" });
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("this IDE's session");
+    await expect(page.getByTestId("mcp-remove-jetbrains")).toHaveCount(0);
+    await expect(page.getByTestId("mcp-toggle-jetbrains")).toHaveCount(0);
+    await expect(page.getByTestId("mcp-readonly-jetbrains")).toBeVisible();
+    // The read-only probes are still there.
+    await expect(page.getByTestId("mcp-probe-jetbrains")).toBeVisible();
+    await expect(page.getByTestId("mcp-tools-jetbrains")).toBeVisible();
   });
 
   test("the prompts panel explains why a command name is refused", async ({ page }) => {
@@ -128,6 +179,7 @@ test.describe("manage view (MockBridge)", () => {
   // -- MCP enable / disable (spec 001 US1) ---------------------------------
 
   test("disabling a server keeps its configuration and enables it again", async ({ page }) => {
+    await openMcp(page);
     const row = page.locator('[data-testid="mcp-server-row"]', { hasText: "filesystem" });
     await expect(row).toHaveAttribute("data-enabled", "true");
     await expect(row.getByTestId("mcp-scope-filesystem")).toHaveText("user");
@@ -150,6 +202,7 @@ test.describe("manage view (MockBridge)", () => {
   });
 
   test("the scope badge tells a project server from a user-level one", async ({ page }) => {
+    await openMcp(page);
     const project = page.locator('[data-testid="mcp-server-row"]', { hasText: "internal-tools" });
     await expect(project.getByTestId("mcp-scope-internal-tools")).toHaveText("project");
     // pi reports a disabled entry with `enabled: false` and state "disabled".
@@ -164,6 +217,7 @@ test.describe("manage view (MockBridge)", () => {
 
   test("an override that still decides the value is reported, not glossed over", async ({ page }) => {
     await openManage(page, "mcpoverride=1");
+    await openMcp(page);
     await page.getByTestId("mcp-toggle-filesystem").click();
 
     // The write landed …
@@ -175,6 +229,7 @@ test.describe("manage view (MockBridge)", () => {
 
   test("a failed write leaves the switch alone and shows the reason", async ({ page }) => {
     await openManage(page, "fail=mcp");
+    await openMcp(page);
     await page.getByTestId("mcp-toggle-filesystem").click();
 
     await expect(page.getByTestId("outcome-banner")).toContainText("not valid JSON");

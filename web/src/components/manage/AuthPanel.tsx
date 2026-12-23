@@ -196,8 +196,11 @@ export default function AuthPanel({ api }: { api: ReturnType<typeof manageApi> }
         <button className="btn" data-testid="auth-refresh" onClick={() => void refresh()}>
           {t("auth.refresh")}
         </button>
-        <span className="panel-row-sub">{t("auth.checkHint")}</span>
       </div>
+      {/* The hint is a full sentence: squeezed between three buttons it wrapped
+          into a 14-line vertical column at 360px (audit 20261212, spec R5). It
+          takes its own row instead of competing for the toolbar's width. */}
+      <div className="panel-row-sub auth-check-hint">{t("auth.checkHint")}</div>
       {/* Spec 016: the credential is saved either way; only the in-process
           refresh was missing, so this is an instruction, not an error. */}
       {staleModels ? (
@@ -308,7 +311,7 @@ export default function AuthPanel({ api }: { api: ReturnType<typeof manageApi> }
                       });
                     }}
                   >
-                    {t("common.delete")}
+                    {t("cprov.deleteDef")}
                   </button>
                 ) : null}
                 {withCreds.has(p) ? (
@@ -317,7 +320,7 @@ export default function AuthPanel({ api }: { api: ReturnType<typeof manageApi> }
                     data-testid={`provider-delete-${p}`}
                     onClick={() => removeCredential(p)}
                   >
-                    {t("common.delete")}
+                    {t("provider.deleteCred")}
                   </button>
                 ) : null}
                 <button

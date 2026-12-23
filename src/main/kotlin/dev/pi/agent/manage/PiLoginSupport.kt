@@ -37,6 +37,8 @@ object PiLoginSupport {
     // No leading slash: PluginClassLoader resolves root-relative paths.
     private const val SCRIPT_RESOURCE = "pi-login/pi-login.mjs"
     private const val SCRIPT_FILE_NAME = "pi-login.mjs"
+    // 058: the login script imports the shared package-root resolver.
+    private const val PKG_ROOT_RESOURCE = "pi-package-root/pi-package-root.mjs"
 
     /** Classifier result for one protocol line from the helper. */
     internal sealed class Line {
@@ -102,6 +104,14 @@ object PiLoginSupport {
                 return null
             }
             resource.use { input -> out.outputStream().use { input.copyTo(it) } }
+            // 058: extract the shared package-root resolver next to the
+            // script; pi-login.mjs imports "<./pi-package-root/pi-package-root.mjs".
+            runCatching {
+                val sharedOut = File(out.parentFile, "pi-package-root/pi-package-root.mjs")
+                sharedOut.parentFile?.mkdirs()
+                val shared = PiLoginSupport::class.java.classLoader.getResourceAsStream(PKG_ROOT_RESOURCE)
+                shared?.use { input -> sharedOut.outputStream().use { input.copyTo(it) } }
+            }
             out
         } catch (e: Exception) {
             LOG.warn("failed to install pi-login helper", e)

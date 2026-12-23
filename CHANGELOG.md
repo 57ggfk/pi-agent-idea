@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.5.12 — 2026-12-22
+
+**新增**
+- 在 0.5.11 已有的管理页基础上，新增完整的 MCP 服务器管理：可添加、编辑、启停和移除服务器，测试连接并查看可用工具；JetBrains IDE 自带的 MCP 服务也可自动接入当前 Pi 会话，并能从设置中统一控制。
+- 差异编辑器新增「添加到 Pi Agent 上下文」，可把光标所在改动及文件路径直接送入聊天输入框，减少手动复制整理。
+- 聊天新增 LaTeX / Math 公式渲染，并补齐 SVG、Mermaid 和公式的源码复制与图片复制操作；管理页也针对窄工具窗优化了布局，常用行和操作不再挤出面板。
+
+**变更**
+- 相比 0.5.11，聊天区更紧凑也更易读：工具卡减少多余信息和留白，正文列在宽面板中能使用更多空间；加号菜单的技能与命令子菜单现在可通过键盘进入和返回，同一轮 agent 消息也不再重复显示 Pi 标头。
+- 打开插件面板时先显示界面，再在后台启动 Pi；渲染能力说明也改为每个会话提供一次，避免在每条消息中重复发送。
+
+**修复**
+- 提升 MCP 管理和 JetBrains 自动接入的可靠性：连接测试、工具目录和服务器状态能更准确地反映实际情况；项目级与用户级同名配置不会互相误操作，端口变化或扩展安装失败也会给出明确反馈。
+- 改善 Pi 启动和消息处理：Pi 尚在启动时即可发送消息，Pi 已退出时会明确拒绝；从队列取回消息后可以马上编辑，不会把旧文本混入新草稿。
+- 修正 Pi 版本提示和会话标题，并清理确认已退出进程留下的临时记录；用户手动填写的 MCP 服务名称也会按原样保留。
+- 修复 SVG 图形的复制为图片入口，让它和其它图形块一样可见、可用。
+
+**Added**
+- Building on the Manage page in 0.5.11, this release adds full MCP server management: add, edit, enable or disable, remove, test connections, and browse available tools. The JetBrains IDE's own MCP server can also be registered automatically with the current Pi session and controlled from Settings.
+- The diff editor gains an "Add to Pi Agent Context" action that sends the change under the caret and its file path straight to the composer, avoiding manual copy and cleanup.
+- The chat now renders LaTeX / Math formulas and provides source-copy and copy-as-image actions for SVG, Mermaid, and formulas. The Manage page is also adapted for narrow tool windows so rows and actions remain inside the panel.
+
+**Changed**
+- Compared with 0.5.11, chat is more compact and easier to scan: tool cards use less space, wide panels give the conversation more room, skill and command submenus support keyboard navigation, and the Pi header appears only once per agent turn.
+- The plugin panel appears first while Pi starts in the background. Rendering guidance is now supplied once per session instead of being repeated with every message.
+
+**Fixed**
+- MCP management and JetBrains registration now reflect real availability more reliably: connection checks, tool browsing, and status updates work across user and project configuration scopes, while port changes and extension-install failures receive clear feedback.
+- Pi startup and message handling are more predictable: prompts can be sent while Pi starts, sends are rejected clearly after Pi exits, and a queued message can be edited immediately after take-back without mixing in its old text.
+- Pi version hints and session titles are more accurate, stale files from confirmed-exited processes are cleaned up, and user-entered MCP server names are preserved.
+- SVG graphics now expose the same usable copy-as-image action as other rendered graphics.
+
 ## 0.5.11 — 2026-12-06
 
 **新增**

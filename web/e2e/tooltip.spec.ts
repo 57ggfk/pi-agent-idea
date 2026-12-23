@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * App-wide tooltip (012 US2, tasks T110–T114). The bubble is one delegated
@@ -10,7 +11,7 @@ import { test, expect } from "@playwright/test";
 const BUBBLE = ".tooltip";
 
 test("hovering an icon button shows the bubble; the click still works (T110)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   const chip = page.getByTestId("model-chip");
@@ -26,7 +27,7 @@ test("hovering an icon button shows the bubble; the click still works (T110)", a
 });
 
 test("focus triggers the bubble; Esc dismisses it (T110)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   await page.getByTestId("model-chip").focus();
@@ -37,7 +38,7 @@ test("focus triggers the bubble; Esc dismisses it (T110)", async ({ page }) => {
 
 test("the bubble stays inside the viewport for edge anchors (T110)", async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 700 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   // the options button sits in the bottom row — the bubble must flip above
@@ -58,7 +59,7 @@ test("the bubble stays inside the viewport for edge anchors (T110)", async ({ pa
 
 test("density-collapsed pickers surface the current value (T112)", async ({ page }) => {
   await page.setViewportSize({ width: 420, height: 760 });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   // Density is measured from real text widths, so the exact collapse width
@@ -86,7 +87,7 @@ test("density-collapsed pickers surface the current value (T112)", async ({ page
 });
 
 test("a confirm dialog is never covered by the tooltip (T114)", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 
   // 007: an empty session quits without a dialog — give it content first
@@ -111,7 +112,7 @@ test("a confirm dialog is never covered by the tooltip (T114)", async ({ page })
 });
 
 test("manage panels show no hardcoded English in zh (T113)", async ({ page }) => {
-  await page.goto("/?locale=zh");
+  await gotoWithRunningPi(page, "/?locale=zh&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("tab-manage").click();
   await expect(page.getByTestId("manage-view")).toBeVisible();

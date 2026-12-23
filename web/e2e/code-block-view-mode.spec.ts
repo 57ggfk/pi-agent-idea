@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 049 代码块「渲染 ⇄ 源码」模式切换：
@@ -12,7 +13,7 @@ import { expect, test } from "@playwright/test";
 type Page = import("@playwright/test").Page;
 
 async function sendMock(page: Page, md: string) {
-  await page.goto(`/?md=${md}`);
+  await gotoWithRunningPi(page, `/?md=${md}&pistate=1`);
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("draw it");
   await page.getByTestId("send-btn").click();
@@ -176,7 +177,7 @@ test("an ordinary code block has no mode switch and keeps its wrap switch (049 F
 });
 
 test("the chosen mode survives the streaming rebuild (049 FR-004)", async ({ page }) => {
-  await page.goto("/?md=mermaid");
+  await gotoWithRunningPi(page, "/?md=mermaid&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("draw it");
   await page.getByTestId("send-btn").click();

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Spec 006 US2 — in-session search: Ctrl+F / toolbar button open the same
@@ -14,7 +15,7 @@ async function sendAndWait(page: Page, text: string) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 
@@ -110,7 +111,7 @@ test("the overlay fallback paints one rect per hit when the Highlight API is abs
     Object.defineProperty(CSS, "highlights", { configurable: true, get: () => undefined });
     (window as unknown as { Highlight?: unknown }).Highlight = undefined;
   });
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "fallback turn one");
   await sendAndWait(page, "fallback turn two");
@@ -189,7 +190,7 @@ test("a query with no matches says so and mentions the scan (T019)", async ({ pa
 });
 
 test("a truncated scan says so instead of looking complete (T019)", async ({ page }) => {
-  await page.goto("/?searchtruncate=1");
+  await gotoWithRunningPi(page, "/?searchtruncate=1&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await sendAndWait(page, "truncation probe message");
   await page.getByTestId("tab-sessions").click();

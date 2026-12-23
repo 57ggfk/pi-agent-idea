@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Markdown format extensions, "easy" tier (038): ```diff highlighting and
@@ -7,7 +8,7 @@ import { expect, test } from "@playwright/test";
  */
 
 test("```diff blocks highlight added and removed lines (038 US1)", async ({ page }) => {
-  await page.goto("/?md=diff");
+  await gotoWithRunningPi(page, "/?md=diff&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("apply it");
   await page.getByTestId("send-btn").click();
@@ -32,7 +33,7 @@ test("```diff blocks highlight added and removed lines (038 US1)", async ({ page
 });
 
 test("GFM footnotes render sup refs, a footnotes section and an in-page jump (038 US2)", async ({ page }) => {
-  await page.goto("/?md=diff");
+  await gotoWithRunningPi(page, "/?md=diff&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("apply it");
   await page.getByTestId("send-btn").click();
@@ -68,7 +69,7 @@ test("GFM footnotes render sup refs, a footnotes section and an in-page jump (03
 });
 
 test("zero regression: copy button still lands on diff blocks (038 FR-005)", async ({ page }) => {
-  await page.goto("/?md=diff");
+  await gotoWithRunningPi(page, "/?md=diff&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("apply it");
   await page.getByTestId("send-btn").click();
@@ -79,7 +80,7 @@ test("zero regression: copy button still lands on diff blocks (038 FR-005)", asy
 });
 
 test("diff block header paths are clickable file links (041 #9)", async ({ page }) => {
-  await page.goto("/?md=diff");
+  await gotoWithRunningPi(page, "/?md=diff&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("apply it");
   await page.getByTestId("send-btn").click();

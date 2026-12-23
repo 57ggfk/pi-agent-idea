@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Spec 007 US3 — one in-app confirmation dialog for every action that switches
@@ -24,7 +25,7 @@ function countNativeDialogs(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 
@@ -81,7 +82,7 @@ test("Tab cycles inside the dialog instead of reaching the composer", async ({ p
 for (const width of [360, 430, 900]) {
   test(`the dialog stays inside the tool window at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 700 });
-    await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
     await sendAndWait(page, "q1");
     await page.getByTestId("new-session").click();
 

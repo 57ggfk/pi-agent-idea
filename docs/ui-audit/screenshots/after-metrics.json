@@ -1,0 +1,139 @@
+{
+  "rowDetail430": [
+    {
+      "name": "filesystem",
+      "row": {
+        "x": 10,
+        "y": 159,
+        "w": 410,
+        "h": 123,
+        "right": 420,
+        "bottom": 282
+      },
+      "titleH": 19,
+      "actionsW": 388,
+      "buttonsRightMax": 350,
+      "hintRight": null,
+      "overflowRight": -70
+    },
+    {
+      "name": "docs",
+      "row": {
+        "x": 10,
+        "y": 288,
+        "w": 410,
+        "h": 123,
+        "right": 420,
+        "bottom": 411
+      },
+      "titleH": 19,
+      "actionsW": 388,
+      "buttonsRightMax": 350,
+      "hintRight": null,
+      "overflowRight": -70
+    },
+    {
+      "name": "internal-tools",
+      "row": {
+        "x": 10,
+        "y": 417,
+        "w": 410,
+        "h": 123,
+        "right": 420,
+        "bottom": 540
+      },
+      "titleH": 19,
+      "actionsW": 388,
+      "buttonsRightMax": 350,
+      "hintRight": null,
+      "overflowRight": -70
+    },
+    {
+      "name": "jetbrains-mcp-iu",
+      "row": {
+        "x": 10,
+        "y": 546,
+        "w": 410,
+        "h": 115,
+        "right": 420,
+        "bottom": 661
+      },
+      "titleH": 19,
+      "actionsW": 388,
+      "buttonsRightMax": 165,
+      "hintRight": 409,
+      "overflowRight": -11
+    }
+  ],
+  "rowDetail360": [
+    {
+      "name": "filesystem",
+      "row": {
+        "x": 10,
+        "y": 159,
+        "w": 340,
+        "h": 123,
+        "right": 350,
+        "bottom": 282
+      },
+      "titleH": 19,
+      "actionsW": 318,
+      "buttonsRightMax": 293,
+      "hintRight": null,
+      "overflowRight": -57
+    },
+    {
+      "name": "docs",
+      "row": {
+        "x": 10,
+        "y": 288,
+        "w": 340,
+        "h": 123,
+        "right": 350,
+        "bottom": 411
+      },
+      "titleH": 19,
+      "actionsW": 318,
+      "buttonsRightMax": 293,
+      "hintRight": null,
+      "overflowRight": -57
+    },
+    {
+      "name": "internal-tools",
+      "row": {
+        "x": 10,
+        "y": 417,
+        "w": 340,
+        "h": 123,
+        "right": 350,
+        "bottom": 540
+      },
+      "titleH": 19,
+      "actionsW": 318,
+      "buttonsRightMax": 293,
+      "hintRight": null,
+      "overflowRight": -57
+    },
+    {
+      "name": "jetbrains-mcp-iu",
+      "row": {
+        "x": 10,
+        "y": 546,
+        "w": 340,
+        "h": 133,
+        "right": 350,
+        "bottom": 679
+      },
+      "titleH": 19,
+      "actionsW": 318,
+      "buttonsRightMax": 165,
+      "hintRight": 339,
+      "overflowRight": -11
+    }
+  ],
+  "optionTexts": [
+    "Protocol (stdio / Streamable HTTP)",
+    "stdio — a local command",
+    "Streamable HTTP — a URL"
+  ]
+}

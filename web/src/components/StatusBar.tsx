@@ -2,7 +2,7 @@ import { usePiStore } from "../store/store";
 import { useT } from "../i18n/useT";
 import SessionTitleInput from "./SessionTitleInput";
 import Icon from "./Icon";
-import { piVersionDisplay } from "../lib/piVersion";
+import { piVersionDisplay, piVersionNoteKey } from "../lib/piVersion";
 
 export default function StatusBar() {
   const { t } = useT();
@@ -13,6 +13,7 @@ export default function StatusBar() {
   const exitMessage = usePiStore((s) => s.exitMessage);
   const exitStderr = usePiStore((s) => s.exitStderr);
   const piNotice = usePiStore((s) => s.piNotice);
+  const dismissPiNotice = usePiStore((s) => s.dismissPiNotice);
   const sessionName = usePiStore((s) => s.sessionName);
   const bridgeKind = usePiStore((s) => s.bridgeKind);
   const isStreaming = usePiStore((s) => s.isStreaming);
@@ -59,12 +60,23 @@ export default function StatusBar() {
     <div className="statusbar-wrap">
       {piNotice ? (
         // 051: 插件替用户改了启动参数（provider 没了 → 改用默认模型）时，
-        // 当面说出来。不是错误：pi 正常跑着，只是没用上次那个模型。
+        // 当面说出来。不是错误：pi 正常跑着，只是没用上次那个模型。临时提示，
+        // 用户可以关掉（不再重复弹同一条），不常驻。
         <div className="notice-banner" data-testid="notice-banner">
           <Icon name="info" className="ic-sm" />
           <span className="notice-banner-msg" data-testid="notice-banner-msg">
             {t("status.staleModel", { provider: piNotice.provider, model: piNotice.model })}
           </span>
+          <button
+            type="button"
+            className="notice-banner-dismiss"
+            data-testid="notice-banner-dismiss"
+            title={t("common.dismiss")}
+            aria-label={t("common.dismiss")}
+            onClick={dismissPiNotice}
+          >
+            <Icon name="x" className="ic-sm" />
+          </button>
         </div>
       ) : null}
       {piStatus === "exited" ? (
@@ -97,7 +109,10 @@ export default function StatusBar() {
           <span
             className="status-version status-version-split"
             data-testid="status-version"
-            title={t("status.diskVersionTitle", { version: piDiskVersion })}
+            title={t(piVersionNoteKey(version), {
+              version: version.disk,
+              running: version.running,
+            })}
           >
             pi {version.running || "—"} <span className="status-version-arrow">→</span> {version.disk}
           </span>

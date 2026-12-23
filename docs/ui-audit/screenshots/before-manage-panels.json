@@ -1,0 +1,701 @@
+{
+  "packages@360": {
+    "viewport": {
+      "w": 360,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 360,
+      "h": 622,
+      "right": 360,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [
+      {
+        "testid": "package-row",
+        "name": "npm:@example/pi-tools@1.0.0",
+        "rowH": 93,
+        "titleH": 33,
+        "buttonCount": 3,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -340
+      }
+    ],
+    "overflowing": [
+      {
+        "tag": "BUTTON",
+        "cls": "btn",
+        "testid": "packages-refresh",
+        "right": 386,
+        "contentRight": 360,
+        "over": 26
+      }
+    ],
+    "clipped": []
+  },
+  "skills@360": {
+    "viewport": {
+      "w": 360,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 360,
+      "h": 622,
+      "right": 360,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [
+      {
+        "testid": "skill-row",
+        "name": "pdf-toolsuser",
+        "rowH": 77,
+        "titleH": 19,
+        "buttonCount": 3,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -258
+      },
+      {
+        "testid": "skill-row",
+        "name": "project-conventionsproject",
+        "rowH": 77,
+        "titleH": 19,
+        "buttonCount": 3,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -148
+      }
+    ],
+    "overflowing": [],
+    "clipped": []
+  },
+  "prompts@360": {
+    "viewport": {
+      "w": 360,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 360,
+      "h": 622,
+      "right": 360,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [
+      {
+        "testid": "prompts-row",
+        "name": "/review",
+        "rowH": 72,
+        "titleH": 17,
+        "buttonCount": 2,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -500
+      },
+      {
+        "testid": "prompts-row",
+        "name": "/commit-msg",
+        "rowH": 53,
+        "titleH": 17,
+        "buttonCount": 2,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -441
+      },
+      {
+        "testid": "prompts-row",
+        "name": "/release-notes",
+        "rowH": 70,
+        "titleH": 17,
+        "buttonCount": 2,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -335
+      }
+    ],
+    "overflowing": [],
+    "clipped": []
+  },
+  "settings@360": {
+    "viewport": {
+      "w": 360,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 360,
+      "h": 622,
+      "right": 360,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [],
+    "overflowing": [],
+    "clipped": []
+  },
+  "diagnostics@360": {
+    "viewport": {
+      "w": 360,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 360,
+      "h": 622,
+      "right": 360,
+      "bottom": 732
+    },
+    "contentScrollH": 822,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [
+      {
+        "testid": "diag-row-files",
+        "name": "Project files",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -207
+      },
+      {
+        "testid": "diag-row-commands",
+        "name": "Slash commands",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -155
+      },
+      {
+        "testid": "diag-row-models",
+        "name": "Models",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -103
+      },
+      {
+        "testid": "diag-row-thinkingLevels",
+        "name": "Thinking levels",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -51
+      },
+      {
+        "testid": "diag-row-policy",
+        "name": "Approval policy",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": 1
+      },
+      {
+        "testid": "diag-row-prefs",
+        "name": "Preferences",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": 53
+      },
+      {
+        "testid": "diag-row-sessions",
+        "name": "Sessions",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": 105
+      },
+      {
+        "testid": "diag-row-stats",
+        "name": "Session stats",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": 157
+      }
+    ],
+    "overflowing": [],
+    "clipped": []
+  },
+  "packages@430": {
+    "viewport": {
+      "w": 430,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 430,
+      "h": 622,
+      "right": 430,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [
+      {
+        "testid": "package-row",
+        "name": "npm:@example/pi-tools@1.0.0",
+        "rowH": 70,
+        "titleH": 33,
+        "buttonCount": 3,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -389
+      }
+    ],
+    "overflowing": [],
+    "clipped": []
+  },
+  "skills@430": {
+    "viewport": {
+      "w": 430,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 430,
+      "h": 622,
+      "right": 430,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [
+      {
+        "testid": "skill-row",
+        "name": "pdf-toolsuser",
+        "rowH": 77,
+        "titleH": 19,
+        "buttonCount": 3,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -303
+      },
+      {
+        "testid": "skill-row",
+        "name": "project-conventionsproject",
+        "rowH": 77,
+        "titleH": 19,
+        "buttonCount": 3,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -193
+      }
+    ],
+    "overflowing": [],
+    "clipped": []
+  },
+  "prompts@430": {
+    "viewport": {
+      "w": 430,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 430,
+      "h": 622,
+      "right": 430,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [
+      {
+        "testid": "prompts-row",
+        "name": "/review",
+        "rowH": 72,
+        "titleH": 17,
+        "buttonCount": 2,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -500
+      },
+      {
+        "testid": "prompts-row",
+        "name": "/commit-msg",
+        "rowH": 53,
+        "titleH": 17,
+        "buttonCount": 2,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -441
+      },
+      {
+        "testid": "prompts-row",
+        "name": "/release-notes",
+        "rowH": 53,
+        "titleH": 17,
+        "buttonCount": 2,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -352
+      }
+    ],
+    "overflowing": [],
+    "clipped": []
+  },
+  "settings@430": {
+    "viewport": {
+      "w": 430,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 430,
+      "h": 622,
+      "right": 430,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [],
+    "overflowing": [],
+    "clipped": []
+  },
+  "diagnostics@430": {
+    "viewport": {
+      "w": 430,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 430,
+      "h": 622,
+      "right": 430,
+      "bottom": 732
+    },
+    "contentScrollH": 702,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [
+      {
+        "testid": "diag-row-files",
+        "name": "Project files",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -327
+      },
+      {
+        "testid": "diag-row-commands",
+        "name": "Slash commands",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -275
+      },
+      {
+        "testid": "diag-row-models",
+        "name": "Models",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -223
+      },
+      {
+        "testid": "diag-row-thinkingLevels",
+        "name": "Thinking levels",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -171
+      },
+      {
+        "testid": "diag-row-policy",
+        "name": "Approval policy",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -119
+      },
+      {
+        "testid": "diag-row-prefs",
+        "name": "Preferences",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -67
+      },
+      {
+        "testid": "diag-row-sessions",
+        "name": "Sessions",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -15
+      },
+      {
+        "testid": "diag-row-stats",
+        "name": "Session stats",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": 37
+      }
+    ],
+    "overflowing": [],
+    "clipped": []
+  },
+  "packages@760": {
+    "viewport": {
+      "w": 760,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 760,
+      "h": 622,
+      "right": 760,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [
+      {
+        "testid": "package-row",
+        "name": "npm:@example/pi-tools@1.0.0",
+        "rowH": 54,
+        "titleH": 17,
+        "buttonCount": 3,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -432
+      }
+    ],
+    "overflowing": [],
+    "clipped": []
+  },
+  "skills@760": {
+    "viewport": {
+      "w": 760,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 760,
+      "h": 622,
+      "right": 760,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [
+      {
+        "testid": "skill-row",
+        "name": "pdf-toolsuser",
+        "rowH": 77,
+        "titleH": 19,
+        "buttonCount": 3,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -336
+      },
+      {
+        "testid": "skill-row",
+        "name": "project-conventionsproject",
+        "rowH": 77,
+        "titleH": 19,
+        "buttonCount": 3,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -226
+      }
+    ],
+    "overflowing": [],
+    "clipped": []
+  },
+  "prompts@760": {
+    "viewport": {
+      "w": 760,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 760,
+      "h": 622,
+      "right": 760,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [
+      {
+        "testid": "prompts-row",
+        "name": "/review",
+        "rowH": 72,
+        "titleH": 17,
+        "buttonCount": 2,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -500
+      },
+      {
+        "testid": "prompts-row",
+        "name": "/commit-msg",
+        "rowH": 53,
+        "titleH": 17,
+        "buttonCount": 2,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -441
+      },
+      {
+        "testid": "prompts-row",
+        "name": "/release-notes",
+        "rowH": 53,
+        "titleH": 17,
+        "buttonCount": 2,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -352
+      }
+    ],
+    "overflowing": [],
+    "clipped": []
+  },
+  "settings@760": {
+    "viewport": {
+      "w": 760,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 760,
+      "h": 622,
+      "right": 760,
+      "bottom": 732
+    },
+    "contentScrollH": 622,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [],
+    "overflowing": [],
+    "clipped": []
+  },
+  "diagnostics@760": {
+    "viewport": {
+      "w": 760,
+      "h": 760
+    },
+    "content": {
+      "x": 0,
+      "y": 111,
+      "w": 760,
+      "h": 622,
+      "right": 760,
+      "bottom": 732
+    },
+    "contentScrollH": 702,
+    "contentClientH": 622,
+    "docOverflowX": 0,
+    "rows": [
+      {
+        "testid": "diag-row-files",
+        "name": "Project files",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -327
+      },
+      {
+        "testid": "diag-row-commands",
+        "name": "Slash commands",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -275
+      },
+      {
+        "testid": "diag-row-models",
+        "name": "Models",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -223
+      },
+      {
+        "testid": "diag-row-thinkingLevels",
+        "name": "Thinking levels",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -171
+      },
+      {
+        "testid": "diag-row-policy",
+        "name": "Approval policy",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -119
+      },
+      {
+        "testid": "diag-row-prefs",
+        "name": "Preferences",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -67
+      },
+      {
+        "testid": "diag-row-sessions",
+        "name": "Sessions",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": -15
+      },
+      {
+        "testid": "diag-row-stats",
+        "name": "Session stats",
+        "rowH": 46,
+        "titleH": 18,
+        "buttonCount": 1,
+        "overflowRight": -11,
+        "bottomBeyondViewport": 37
+      }
+    ],
+    "overflowing": [],
+    "clipped": []
+  }
+}

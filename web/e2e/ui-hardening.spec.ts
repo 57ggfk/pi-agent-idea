@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 0510 — shell hardening.
@@ -13,7 +14,7 @@ import { expect, test } from "@playwright/test";
  */
 
 test.beforeEach(async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 });
 
@@ -53,7 +54,7 @@ test("the exit banner headlines the failure and keeps stderr behind a collapsed 
 });
 
 test("the exit banner is translated for a Chinese IDE", async ({ page }) => {
-  await page.goto("/?locale=zh");
+  await gotoWithRunningPi(page, "/?locale=zh&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.evaluate(() => {
     const s = (
@@ -125,7 +126,7 @@ test("the tool card file path is keyboard reachable and never navigates", async 
 });
 
 test("a file link the IDE refuses does nothing at all", async ({ page }) => {
-  await page.goto("/?openFile=fail");
+  await gotoWithRunningPi(page, "/?openFile=fail&pistate=1");
   await page.getByTestId("composer-input").fill("edit something");
   await page.getByTestId("send-btn").click();
   const editCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) });

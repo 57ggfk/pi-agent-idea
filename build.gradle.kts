@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "dev.pi"
-version = "0.5.11"
+version = "0.5.12"
 
 repositories {
     mavenCentral()
@@ -199,6 +199,46 @@ sourceSets {
     }
 }
 
+// ---------------------------------------------------------------------------
+// node --test for the shipped .mjs helpers (the pi extensions and the MCP probe)
+//
+// These tests live under src/test/resources and are run with `node --test`;
+// nothing else executed them, so a broken extension shipped green and only a
+// developer reading the file header would notice. CI runs `./gradlew build`,
+// which runs `test`, so hooking them here puts them on every build.
+//
+// Scope is deliberate: only the tests that need nothing but node (no pi
+// install, no network) are wired in. The probe's stdio/HTTP e2e files are left
+// out — they spawn the probe against a fake pi path and are run by hand.
+// ---------------------------------------------------------------------------
+val nodeTestScripts = listOf(
+    "src/test/resources/pi-package-root/pi-package-root.test.mjs",
+    "src/test/resources/pi-mcp-probe/mcp-client-lite.test.mjs",
+    "src/test/resources/pi-jetbrains-mcp/pi-jetbrains-mcp.test.mjs",
+)
+
+val nodeExtensionTests = tasks.register<Exec>("nodeExtensionTests") {
+    group = "verification"
+    description = "Runs the shipped .mjs helpers' node --test suites (no pi install, no network)."
+    // node is required by the web build already; a machine without it cannot
+    // build the plugin at all.
+    val nodeExecutable = providers.environmentVariable("NODE_BINARY").orElse("node")
+    commandLine(
+        buildList {
+            add(nodeExecutable.get())
+            add("--test")
+            nodeTestScripts.forEach { add(layout.projectDirectory.file(it).asFile.absolutePath) }
+        },
+    )
+    inputs.files(nodeTestScripts.map { layout.projectDirectory.file(it) })
+    // The extension under test is an input too: a change to it must re-run
+    // the suite even when the test file itself did not change.
+    inputs.file(layout.projectDirectory.file("src/main/resources/pi-jetbrains-mcp/pi-jetbrains-mcp.js"))
+    inputs.file(layout.projectDirectory.file("src/main/resources/pi-package-root/pi-package-root.mjs"))
+    inputs.file(layout.projectDirectory.file("src/main/resources/pi-mcp-probe/mcp-client-lite.mjs"))
+    outputs.upToDateWhen { false }
+}
+
 tasks {
     processResources {
         dependsOn(syncWebUi, generateBuildInfo)
@@ -209,6 +249,7 @@ tasks {
         testLogging {
             events("passed", "failed", "skipped")
         }
+        dependsOn(nodeExtensionTests)
     }
 
     wrapper {

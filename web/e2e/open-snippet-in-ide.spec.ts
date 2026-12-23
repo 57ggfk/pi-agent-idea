@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * "Open in IDE" on fenced code blocks (041): every block gets Copy + an IDE
@@ -12,7 +13,7 @@ import { expect, test } from "@playwright/test";
 
 async function sendDiffReply(page: import("@playwright/test").Page, extra = "") {
   const query = ["md=diff", ...extra.split(",").filter(Boolean)].join("&");
-  await page.goto(`/?${query}`);
+  await gotoWithRunningPi(page, `/?${query}&pistate=1`);
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("apply it");
   await page.getByTestId("send-btn").click();

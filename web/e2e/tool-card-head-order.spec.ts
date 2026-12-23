@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * edit/write 工具卡头部布局（spec 20261207-124311-edit-count-position）：
@@ -56,7 +57,7 @@ async function editHeadGeom(page: Page) {
 }
 
 test("edit head drops the duration while other tools keep theirs", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await sendRound(page, "head probe");
   const editCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) }).first();
   await expect(editCard).toBeVisible({ timeout: 30_000 });
@@ -70,7 +71,7 @@ test("edit head drops the duration while other tools keep theirs", async ({ page
 });
 
 test("diff count is the rightmost element, flush right, stable in the current head", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await sendRound(page, "head probe");
   await expect(
     page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) }).first(),
@@ -93,7 +94,7 @@ test("a long path ellipses instead of pushing the diff count away", async ({ pag
   // 默认 1280 宽面板里整条放得下、不再省略。用例要考的正是「省略态下计数不被挤走」，
   // 所以固定到窄列让省略真的发生（实测 760 视口：argsEllipsing=true、rightGap=0、头 38px）。
   await page.setViewportSize({ width: 760, height: 800 });
-  await page.goto("/?longPath=1");
+  await gotoWithRunningPi(page, "/?longPath=1&pistate=1");
   await sendRound(page, "long path probe");
   await expect(
     page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) }).first(),
@@ -110,7 +111,7 @@ test("a long path ellipses instead of pushing the diff count away", async ({ pag
 });
 
 test("clicking the diff count neither folds nor opens; the tool name still toggles", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await sendRound(page, "head probe");
   const card = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) }).first();
   await expect(card).toBeVisible({ timeout: 30_000 });
@@ -141,7 +142,7 @@ test("compact head (merging tool-call-box-compact): count still flush right, pat
   // ?longPath=1 的长路径整条放得下、不省略。用例要考「紧凑头部里省略发生且计数不被挤走」，
   // 所以固定到窄列让省略真的发生。
   await page.setViewportSize({ width: 760, height: 800 });
-  await page.goto("/?longPath=1");
+  await gotoWithRunningPi(page, "/?longPath=1&pistate=1");
   await sendRound(page, "compact head probe");
   await expect(
     page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) }).first(),
@@ -167,7 +168,7 @@ test("write/edit card heads are exactly as compact as the bash head", async ({ p
   // 只剩 border-top 1px → 整卡 41px（bash 32px，+1px）。文件路径不换行（单行
   // 17.59px）、±计数 16px 都不是来源。
   // ?panel=1 一轮里 bash / write / edit 同框，直接互相对照。
-  await page.goto("/?panel=1");
+  await gotoWithRunningPi(page, "/?panel=1&pistate=1");
   await sendRound(page, "compact parity probe");
 
   const bashCard = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "bash" }) }).first();

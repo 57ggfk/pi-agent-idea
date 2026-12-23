@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Issue #8 — the steer (插话) lives in two places: the queue mirror and the
@@ -9,7 +10,10 @@ import { expect, test, type Page } from "@playwright/test";
  */
 
 async function open(page: Page, query = "") {
-  await page.goto(query ? `/?${query}` : "/");
+  // The fixture rides along: the store refuses to send while pi is not
+  // running, and the mock only reports a running pi with ?pistate=1.
+  const url = query ? `/?${query}` : "/";
+  await gotoWithRunningPi(page, url + (url.includes("?") ? "&" : "?") + "pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 }
 
@@ -68,8 +72,10 @@ test("taking a steer back and sending it leaves ONE copy in the transcript (FR-0
 
   await page.getByTestId("queue-edit-0").click();
   await expect(page.getByTestId("steer-tag")).toHaveCount(0);
-
+  // Type immediately after take-back. Waiting for the restored value here
+  // would hide the race where a delayed restore lands on top of new input.
   await page.getByTestId("composer-input").fill("edited version");
+  await expect(page.getByTestId("composer-input")).toHaveValue("edited version");
   await page.getByTestId("send-btn").click();
 
   // The transcript holds the edited message once — the withdrawn copy is not
@@ -79,6 +85,15 @@ test("taking a steer back and sending it leaves ONE copy in the transcript (FR-0
   await expect(users.last()).toContainText("edited version");
   const body = await page.locator(".message-list").innerText();
   expect(body).not.toContain("edit me");
+});
+
+test("taking a steer back never appends the old draft to immediate edits", async ({ page }) => {
+  await startRun(page);
+  await sendQueued(page, "steer", "edit me");
+
+  await page.getByTestId("queue-edit-0").click();
+  await page.getByTestId("composer-input").fill("edited version");
+  await expect(page.getByTestId("composer-input")).toHaveValue("edited version");
 });
 
 test("deleting a queued steer removes the transcript copy too", async ({ page }) => {

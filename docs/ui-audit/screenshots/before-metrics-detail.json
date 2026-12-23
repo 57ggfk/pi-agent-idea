@@ -1,0 +1,565 @@
+{
+  "rowDetail430": [
+    {
+      "name": "filesystem",
+      "row": {
+        "x": 10,
+        "y": 159,
+        "w": 410,
+        "h": 55,
+        "right": 420,
+        "bottom": 214
+      },
+      "titleH": 19,
+      "actionsW": 405,
+      "actionsRight": 436,
+      "buttons": [
+        {
+          "text": "Enabled",
+          "x": 35,
+          "y": 172,
+          "w": 74,
+          "h": 28,
+          "right": 109,
+          "bottom": 200
+        },
+        {
+          "text": "Test connectio",
+          "x": 115,
+          "y": 172,
+          "w": 96,
+          "h": 28,
+          "right": 211,
+          "bottom": 200
+        },
+        {
+          "text": "Tools",
+          "x": 217,
+          "y": 172,
+          "w": 44,
+          "h": 28,
+          "right": 261,
+          "bottom": 200
+        },
+        {
+          "text": "Login",
+          "x": 267,
+          "y": 172,
+          "w": 46,
+          "h": 28,
+          "right": 313,
+          "bottom": 200
+        },
+        {
+          "text": "Logout",
+          "x": 319,
+          "y": 172,
+          "w": 54,
+          "h": 28,
+          "right": 372,
+          "bottom": 200
+        },
+        {
+          "text": "Remove",
+          "x": 378,
+          "y": 172,
+          "w": 58,
+          "h": 28,
+          "right": 436,
+          "bottom": 200
+        }
+      ],
+      "hint": null,
+      "overflowRight": 16
+    },
+    {
+      "name": "docs",
+      "row": {
+        "x": 10,
+        "y": 220,
+        "w": 410,
+        "h": 72,
+        "right": 420,
+        "bottom": 291
+      },
+      "titleH": 19,
+      "actionsW": 405,
+      "actionsRight": 436,
+      "buttons": [
+        {
+          "text": "Enabled",
+          "x": 35,
+          "y": 241,
+          "w": 74,
+          "h": 28,
+          "right": 109,
+          "bottom": 269
+        },
+        {
+          "text": "Test connectio",
+          "x": 115,
+          "y": 241,
+          "w": 96,
+          "h": 28,
+          "right": 211,
+          "bottom": 269
+        },
+        {
+          "text": "Tools",
+          "x": 217,
+          "y": 241,
+          "w": 44,
+          "h": 28,
+          "right": 261,
+          "bottom": 269
+        },
+        {
+          "text": "Login",
+          "x": 267,
+          "y": 241,
+          "w": 46,
+          "h": 28,
+          "right": 313,
+          "bottom": 269
+        },
+        {
+          "text": "Logout",
+          "x": 319,
+          "y": 241,
+          "w": 54,
+          "h": 28,
+          "right": 372,
+          "bottom": 269
+        },
+        {
+          "text": "Remove",
+          "x": 378,
+          "y": 241,
+          "w": 58,
+          "h": 28,
+          "right": 436,
+          "bottom": 269
+        }
+      ],
+      "hint": null,
+      "overflowRight": 16
+    },
+    {
+      "name": "internal-tools",
+      "row": {
+        "x": 10,
+        "y": 297,
+        "w": 410,
+        "h": 123,
+        "right": 420,
+        "bottom": 420
+      },
+      "titleH": 37,
+      "actionsW": 405,
+      "actionsRight": 436,
+      "buttons": [
+        {
+          "text": "Disabled",
+          "x": 35,
+          "y": 344,
+          "w": 74,
+          "h": 28,
+          "right": 109,
+          "bottom": 372
+        },
+        {
+          "text": "Test connectio",
+          "x": 115,
+          "y": 344,
+          "w": 96,
+          "h": 28,
+          "right": 211,
+          "bottom": 372
+        },
+        {
+          "text": "Tools",
+          "x": 217,
+          "y": 344,
+          "w": 44,
+          "h": 28,
+          "right": 261,
+          "bottom": 372
+        },
+        {
+          "text": "Login",
+          "x": 267,
+          "y": 344,
+          "w": 46,
+          "h": 28,
+          "right": 313,
+          "bottom": 372
+        },
+        {
+          "text": "Logout",
+          "x": 319,
+          "y": 344,
+          "w": 54,
+          "h": 28,
+          "right": 372,
+          "bottom": 372
+        },
+        {
+          "text": "Remove",
+          "x": 378,
+          "y": 344,
+          "w": 58,
+          "h": 28,
+          "right": 436,
+          "bottom": 372
+        }
+      ],
+      "hint": null,
+      "overflowRight": 16
+    },
+    {
+      "name": "jetbrains-mcp-iu",
+      "row": {
+        "x": 10,
+        "y": 426,
+        "w": 410,
+        "h": 211,
+        "right": 420,
+        "bottom": 636
+      },
+      "titleH": 92,
+      "actionsW": 530,
+      "actionsRight": 561,
+      "buttons": [
+        {
+          "text": "Test connectio",
+          "x": 35,
+          "y": 517,
+          "w": 96,
+          "h": 28,
+          "right": 131,
+          "bottom": 545
+        },
+        {
+          "text": "Tools",
+          "x": 137,
+          "y": 517,
+          "w": 44,
+          "h": 28,
+          "right": 181,
+          "bottom": 545
+        }
+      ],
+      "hint": {
+        "text": "Read-only — provided by this IDE; switch",
+        "x": 183,
+        "y": 517,
+        "w": 378,
+        "h": 28,
+        "right": 561,
+        "bottom": 545
+      },
+      "overflowRight": -239
+    }
+  ],
+  "rowDetail360": [
+    {
+      "name": "filesystem",
+      "row": {
+        "x": 10,
+        "y": 159,
+        "w": 340,
+        "h": 55,
+        "right": 350,
+        "bottom": 214
+      },
+      "titleH": 19,
+      "actionsW": 405,
+      "actionsRight": 436,
+      "buttons": [
+        {
+          "text": "Enabled",
+          "x": 35,
+          "y": 172,
+          "w": 74,
+          "h": 28,
+          "right": 109,
+          "bottom": 200
+        },
+        {
+          "text": "Test connectio",
+          "x": 115,
+          "y": 172,
+          "w": 96,
+          "h": 28,
+          "right": 211,
+          "bottom": 200
+        },
+        {
+          "text": "Tools",
+          "x": 217,
+          "y": 172,
+          "w": 44,
+          "h": 28,
+          "right": 261,
+          "bottom": 200
+        },
+        {
+          "text": "Login",
+          "x": 267,
+          "y": 172,
+          "w": 46,
+          "h": 28,
+          "right": 313,
+          "bottom": 200
+        },
+        {
+          "text": "Logout",
+          "x": 319,
+          "y": 172,
+          "w": 54,
+          "h": 28,
+          "right": 372,
+          "bottom": 200
+        },
+        {
+          "text": "Remove",
+          "x": 378,
+          "y": 172,
+          "w": 58,
+          "h": 28,
+          "right": 436,
+          "bottom": 200
+        }
+      ],
+      "hint": null,
+      "overflowRight": 86
+    },
+    {
+      "name": "docs",
+      "row": {
+        "x": 10,
+        "y": 220,
+        "w": 340,
+        "h": 72,
+        "right": 350,
+        "bottom": 291
+      },
+      "titleH": 19,
+      "actionsW": 405,
+      "actionsRight": 436,
+      "buttons": [
+        {
+          "text": "Enabled",
+          "x": 35,
+          "y": 241,
+          "w": 74,
+          "h": 28,
+          "right": 109,
+          "bottom": 269
+        },
+        {
+          "text": "Test connectio",
+          "x": 115,
+          "y": 241,
+          "w": 96,
+          "h": 28,
+          "right": 211,
+          "bottom": 269
+        },
+        {
+          "text": "Tools",
+          "x": 217,
+          "y": 241,
+          "w": 44,
+          "h": 28,
+          "right": 261,
+          "bottom": 269
+        },
+        {
+          "text": "Login",
+          "x": 267,
+          "y": 241,
+          "w": 46,
+          "h": 28,
+          "right": 313,
+          "bottom": 269
+        },
+        {
+          "text": "Logout",
+          "x": 319,
+          "y": 241,
+          "w": 54,
+          "h": 28,
+          "right": 372,
+          "bottom": 269
+        },
+        {
+          "text": "Remove",
+          "x": 378,
+          "y": 241,
+          "w": 58,
+          "h": 28,
+          "right": 436,
+          "bottom": 269
+        }
+      ],
+      "hint": null,
+      "overflowRight": 86
+    },
+    {
+      "name": "internal-tools",
+      "row": {
+        "x": 10,
+        "y": 297,
+        "w": 340,
+        "h": 123,
+        "right": 350,
+        "bottom": 420
+      },
+      "titleH": 37,
+      "actionsW": 405,
+      "actionsRight": 436,
+      "buttons": [
+        {
+          "text": "Disabled",
+          "x": 35,
+          "y": 344,
+          "w": 74,
+          "h": 28,
+          "right": 109,
+          "bottom": 372
+        },
+        {
+          "text": "Test connectio",
+          "x": 115,
+          "y": 344,
+          "w": 96,
+          "h": 28,
+          "right": 211,
+          "bottom": 372
+        },
+        {
+          "text": "Tools",
+          "x": 217,
+          "y": 344,
+          "w": 44,
+          "h": 28,
+          "right": 261,
+          "bottom": 372
+        },
+        {
+          "text": "Login",
+          "x": 267,
+          "y": 344,
+          "w": 46,
+          "h": 28,
+          "right": 313,
+          "bottom": 372
+        },
+        {
+          "text": "Logout",
+          "x": 319,
+          "y": 344,
+          "w": 54,
+          "h": 28,
+          "right": 372,
+          "bottom": 372
+        },
+        {
+          "text": "Remove",
+          "x": 378,
+          "y": 344,
+          "w": 58,
+          "h": 28,
+          "right": 436,
+          "bottom": 372
+        }
+      ],
+      "hint": null,
+      "overflowRight": 86
+    },
+    {
+      "name": "jetbrains-mcp-iu",
+      "row": {
+        "x": 10,
+        "y": 426,
+        "w": 340,
+        "h": 211,
+        "right": 350,
+        "bottom": 636
+      },
+      "titleH": 92,
+      "actionsW": 530,
+      "actionsRight": 561,
+      "buttons": [
+        {
+          "text": "Test connectio",
+          "x": 35,
+          "y": 517,
+          "w": 96,
+          "h": 28,
+          "right": 131,
+          "bottom": 545
+        },
+        {
+          "text": "Tools",
+          "x": 137,
+          "y": 517,
+          "w": 44,
+          "h": 28,
+          "right": 181,
+          "bottom": 545
+        }
+      ],
+      "hint": {
+        "text": "Read-only — provided by this IDE; switch",
+        "x": 183,
+        "y": 517,
+        "w": 378,
+        "h": 28,
+        "right": 561,
+        "bottom": 545
+      },
+      "overflowRight": -169
+    }
+  ],
+  "chatEmpty": {
+    "viewport": {
+      "w": 430,
+      "h": 760
+    },
+    "app": {
+      "x": 0,
+      "y": 0,
+      "w": 430,
+      "h": 760,
+      "right": 430,
+      "bottom": 760
+    },
+    "composer": {
+      "x": 0,
+      "y": 641,
+      "w": 430,
+      "h": 91,
+      "right": 430,
+      "bottom": 732
+    },
+    "messageCol": {
+      "x": 18,
+      "y": 52,
+      "w": 394,
+      "h": 577,
+      "right": 412,
+      "bottom": 629
+    },
+    "emptyLogo": {
+      "x": 193,
+      "y": 289,
+      "w": 44,
+      "h": 44,
+      "right": 237,
+      "bottom": 333
+    },
+    "statusBar": null
+  }
+}

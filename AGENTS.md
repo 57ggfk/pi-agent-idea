@@ -55,6 +55,7 @@ specify init --here --force --ignore-agent-tools --integration codebuddy --scrip
 |---|---|
 | 功能规格三件套 | `specs/<时间戳>-<主题>/{spec,plan,tasks}.md` |
 | 长期文档（架构 / 产品设计 / 竞品 / 编号规则） | `docs/` |
+| 插件侧 JCEF UI 规范（工具窗 webview） | `docs/JCEF_UI_SPEC.md` |
 | 发布文案碎片 | `changelog.d/<时间戳>-<主题>.<type>.md` |
 | 规则与约束基准 | `.specify/memory/constitution.md` |
 | 本机私有约定 | `AGENTS.local.md`（不入库） |
@@ -90,7 +91,7 @@ specify init --here --force --ignore-agent-tools --integration codebuddy --scrip
 ## 发版
 
 1. 从 `main` 切 `release/x.y.z`，**此时才定版本号**（已发布号不复用）；release 分支只做冻结，不接功能 PR
-2. 汇总文案：`./gradlew collectChangelog` → `CHANGELOG.md` 顶部生成 `## <version> — <发布日>` 段；商店 What's New 与 GitHub Release notes 都从这一段切，**只维护一处**
+2. 汇总文案：`./gradlew collectChangelog` 生成 `## <version> — <发布日>` 段后，以紧邻的上一版为基线，按新增 / 变更 / 修复归纳本版的用户可见净变化；同类碎片合并成总结性条目，不逐条照抄任务或碎片。商店 What's New 与 GitHub Release notes 都从该段切，**只维护一处**
 3. 校验：`./gradlew build` + `./gradlew verifyPlugin` 全 Compatible + web E2E 全绿
 4. 发布：`PI_MARKETPLACE_TOKEN=… ./gradlew publishPlugin` → 等 Marketplace 审核通过
 5. 合并回 `main`（`--no-ff`）→ 打 tag `v<version>` → 出 Release（notes 从 CHANGELOG 切段，不手写第二版）
@@ -106,6 +107,7 @@ specify init --here --force --ignore-agent-tools --integration codebuddy --scrip
 - **凭据零托管**：插件只读凭据的键名与就绪状态，不读值、不存储、不打印
 - **对 `~/.pi/agent/` 的写入**：先备份 → 本地 JSON 校验 → 失败原样呈现错误
 - **JCEF 是单向的**：前端资源走 `LocalUiServer` 的 HTTP bridge，不注入 JS
+- **改 JCEF UI 先读规范**：改 `web/src` 工具窗界面前先读 `docs/JCEF_UI_SPEC.md`；每修一处 UI 问题，先往该文件追加一条规则（含反例与验证方法），再改实现。
 
 完整约束基准：`.specify/memory/constitution.md` · 编号与命名：[docs/SPEC_NUMBERING.md](docs/SPEC_NUMBERING.md) · 贡献细则：[CONTRIBUTING.md](CONTRIBUTING.md)
 

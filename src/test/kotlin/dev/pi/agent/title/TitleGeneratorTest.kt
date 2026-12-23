@@ -26,6 +26,23 @@ class TitleGeneratorTest {
         assertTrue(promptAt >= 0 && cmd[promptAt + 1].contains("title"), cmd.toString())
     }
 
+    /**
+     * The garbled-input regression: a free-form first message ("莫骄傲普票美国")
+     * made the model answer with meta-commentary ("您输入的内容…似乎不太清晰…")
+     * instead of a title. The prompt must forbid judging the input and require
+     * a short label even when it is unrecognizable.
+     */
+    @Test
+    fun `the title prompt forbids clarity commentary and demands a label for garbled input`() {
+        val promptAt = TitleGenerator.buildCommand("/pi", null, null).indexOf("--system-prompt")
+        assertTrue(promptAt >= 0, "no system prompt")
+        val sp = TitleGenerator.buildCommand("/pi", null, null)[promptAt + 1]
+        assertTrue(sp.contains("label", ignoreCase = true), sp)
+        assertTrue(sp.contains("judgement"), sp)
+        assertTrue(sp.contains("garbled"), sp)
+        assertTrue(sp.contains("verbatim"), sp)
+    }
+
     @Test
     fun `provider and model ride along only when both are known`() {
         val with = TitleGenerator.buildCommand("/pi", "openrouter", "openrouter/free")

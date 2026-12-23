@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * KaTeX math rendering (040 US1): inline $…$ and block $$…$$ render as KaTeX,
@@ -11,7 +12,7 @@ const reply = (page: import("@playwright/test").Page) => page.locator(".markdown
 
 /** The mock streams word-by-word — math assertions need the settled round. */
 async function sendMathPrompt(page: import("@playwright/test").Page) {
-  await page.goto("/?md=math");
+  await gotoWithRunningPi(page, "/?md=math&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("do the math");
   await page.getByTestId("send-btn").click();

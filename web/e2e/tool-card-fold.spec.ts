@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 工具卡折叠的三条行为（真机内测反馈）：
@@ -15,7 +16,7 @@ async function sendRound(page: Page, text: string) {
 }
 
 test("clicking inside the tool output does not fold the card", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await sendRound(page, "fold probe");
   const card = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "bash" }) }).first();
   await expect(card).toBeVisible({ timeout: 30_000 });
@@ -32,7 +33,7 @@ test("clicking inside the tool output does not fold the card", async ({ page }) 
 });
 
 test("the blank next to the file path folds the card, the path text opens the file", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await sendRound(page, "fold probe");
   const card = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "edit" }) }).first();
   await expect(card).toBeVisible({ timeout: 30_000 });
@@ -70,7 +71,7 @@ test("the blank next to the file path folds the card, the path text opens the fi
 });
 
 test("expanding a tool card pushes the content below down instead of jumping to the bottom", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   // 列表必须溢出，「往上跳」才是 pinned（贴底）状态下的行为；否则断言恒绿。
   let overflow = false;
   for (let i = 0; i < 4 && !overflow; i++) {
@@ -105,7 +106,7 @@ test("expanding a tool card pushes the content below down instead of jumping to 
 });
 
 test("compact tool card geometry: real click still folds and output stays readable", async ({ page }) => {
-  await page.goto("/");
+  await gotoWithRunningPi(page, "/?pistate=1");
   await sendRound(page, "compact probe");
   const card = page.locator(".tool-card", { has: page.locator(".tool-name", { hasText: "bash" }) }).first();
   await expect(card).toBeVisible({ timeout: 30_000 });

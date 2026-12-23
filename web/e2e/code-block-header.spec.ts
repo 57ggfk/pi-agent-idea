@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 048 代码块标题栏 / 换行开关 / 行号：
@@ -8,7 +9,7 @@ import { expect, test } from "@playwright/test";
  */
 
 async function sendDiffReply(page: import("@playwright/test").Page) {
-  await page.goto("/?md=diff");
+  await gotoWithRunningPi(page, "/?md=diff&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("apply it");
   await page.getByTestId("send-btn").click();
@@ -65,7 +66,7 @@ test("the wrap toggle turns wrapping on and off again (048 FR-003)", async ({ pa
 });
 
 test("the wrap state survives the streaming rebuild (048 FR-003/FR-007)", async ({ page }) => {
-  await page.goto("/?md=diff");
+  await gotoWithRunningPi(page, "/?md=diff&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("apply it");
   await page.getByTestId("send-btn").click();
@@ -168,7 +169,7 @@ test("a long line cannot push the line numbers onto their own row (048 FR-004)",
   // 代码最长行一超过面板宽，pre 就被 wrap 到行号槽下面自己一行 —— 行号和代码分家。
   // 真机面板只有 450px；e2e 默认 1280px 复现不了，必须收窄视口再断言。
   await page.setViewportSize({ width: 460, height: 800 });
-  await page.goto("/?md=longline");
+  await gotoWithRunningPi(page, "/?md=longline&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("show it");
   await page.getByTestId("send-btn").click();
@@ -228,7 +229,7 @@ test("selecting the code does not drag the line numbers along (048 FR-004)", asy
 });
 
 test("a rendered graphic block hides its line numbers (048 FR-004)", async ({ page }) => {
-  await page.goto("/?md=mermaid");
+  await gotoWithRunningPi(page, "/?md=mermaid&pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("draw it");
   await page.getByTestId("send-btn").click();

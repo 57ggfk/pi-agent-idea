@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 import { attachFiles } from "./helpers/attach";
 
 /**
@@ -9,7 +10,10 @@ import { attachFiles } from "./helpers/attach";
  */
 
 async function open(page: import("@playwright/test").Page, query = "") {
-  await page.goto(query ? `/?${query}` : "/");
+  // The fixture rides along: the store refuses to send while pi is not
+  // running, and the mock only reports a running pi with ?pistate=1.
+  const url = query ? `/?${query}` : "/";
+  await gotoWithRunningPi(page, url + (url.includes("?") ? "&" : "?") + "pistate=1");
   await expect(page.getByTestId("empty-state")).toBeVisible();
 }
 

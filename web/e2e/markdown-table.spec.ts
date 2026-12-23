@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * 050 — CSV / TSV 代码块渲染成表格。
@@ -19,7 +20,7 @@ import { expect, test, type Page } from "@playwright/test";
 async function sendMock(page: Page, md: string, locale?: string) {
   const q = new URLSearchParams({ md });
   if (locale) q.set("locale", locale);
-  await page.goto(`/?${q.toString()}`);
+  await gotoWithRunningPi(page, `/?${q.toString()}&pistate=1`);
   await expect(page.getByTestId("empty-state")).toBeVisible();
   await page.getByTestId("composer-input").fill("show me the data");
   await page.getByTestId("send-btn").click();

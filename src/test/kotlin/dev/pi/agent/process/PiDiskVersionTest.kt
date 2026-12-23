@@ -91,4 +91,31 @@ class PiDiskVersionTest {
             prefix.deleteRecursively()
         }
     }
+
+    @Test
+    fun `invalidate makes the next read pick up the new version`() {
+        // The stale-value bug (pi 1.8.0 -> 1.10.0): after a self-update the
+        // package.json moves but a stamp-equivalent install can keep serving
+        // the cached value. invalidate() must force a fresh probe.
+        val (prefix, pkgJson) = fakeNpmInstall("1.8.0")
+        try {
+            val shim = File(prefix, "pi.cmd").absolutePath
+            PiDiskVersion.invalidate()
+            assertEquals("1.8.0", PiDiskVersion.current(shim))
+
+            Thread.sleep(1100)
+            pkgJson.writeText("""{"name":"@earendil-works/pi-coding-agent","version":"1.10.0"}""")
+            // Without invalidation the changed stamp already triggers a probe;
+            // the explicit invalidate is the guarantee the update path relies on.
+            PiDiskVersion.invalidate()
+            assertEquals("1.10.0", PiDiskVersion.current(shim))
+
+            // forceRefresh is the other half: no invalidation needed, still fresh.
+            pkgJson.writeText("""{"name":"@earendil-works/pi-coding-agent","version":"1.8.0"}""")
+            assertEquals("1.8.0", PiDiskVersion.current(shim, forceRefresh = true))
+        } finally {
+            PiDiskVersion.invalidate()
+            prefix.deleteRecursively()
+        }
+    }
 }
