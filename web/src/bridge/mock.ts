@@ -337,6 +337,17 @@ export class MockBridge implements Bridge {
       return "system";
     }
   })();
+  /** Issue #39 streaming send mode; localStorage fallback for standalone runs. */
+  private sendModePreference: "immediate" | "steer" | "followUp" = (() => {
+    const raw = (() => {
+      try {
+        return globalThis.localStorage?.getItem("pi-agent.send-mode") ?? null;
+      } catch {
+        return null;
+      }
+    })();
+    return raw === "immediate" || raw === "followUp" ? raw : "steer";
+  })();
   // Project trust. Defaults to trusted so the standalone UI looks like a
   // normal working project; `?trusted=0` exercises the untrusted banner and
   // `?trust=broken` the unreadable-store path.
@@ -1268,6 +1279,7 @@ export class MockBridge implements Bridge {
         ...(this.autoRetryEnabled == null ? {} : { autoRetry: this.autoRetryEnabled }),
         theme: this.themePreference,
         language: this.languagePreference,
+        sendMode: this.sendModePreference,
         providerSetupSkipped: this.providerSetupSkipped,
         // 033: explicit npm registry override; absent = follow npm config.
         ...(this.registryOverride == null ? {} : { registryOverride: this.registryOverride }),
@@ -1278,6 +1290,7 @@ export class MockBridge implements Bridge {
         autoRetry?: boolean;
         theme?: string;
         language?: string;
+        sendMode?: string;
         providerSetupSkipped?: boolean;
         registryOverride?: string | null;
       } | undefined;
@@ -1286,6 +1299,14 @@ export class MockBridge implements Bridge {
         this.themePreference = prefs.theme;
       }
       if (typeof prefs?.language === "string") this.languagePreference = prefs.language;
+      if (prefs?.sendMode === "immediate" || prefs?.sendMode === "steer" || prefs?.sendMode === "followUp") {
+        this.sendModePreference = prefs.sendMode;
+        try {
+          globalThis.localStorage?.setItem("pi-agent.send-mode", prefs.sendMode);
+        } catch {
+          // node test env has no localStorage
+        }
+      }
       if (typeof prefs?.providerSetupSkipped === "boolean") this.providerSetupSkipped = prefs.providerSetupSkipped;
       if (prefs && "registryOverride" in prefs) {
         this.registryOverride = typeof prefs.registryOverride === "string" && prefs.registryOverride.trim()

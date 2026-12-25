@@ -130,7 +130,9 @@ test("queue mode lives on the send button dropdown, grayed out when idle", async
 
   await page.getByTestId("send-mode-caret").click();
   await expect(page.getByTestId("send-mode-menu")).toBeVisible();
-  await expect(page.getByTestId("send-mode-auto")).toHaveAttribute("aria-disabled", "true"); // auto invalid mid-run
+  await expect(page.getByTestId("send-mode-immediate")).toBeVisible();
+  await expect(page.getByTestId("send-mode-auto")).toHaveCount(0);
+  await expect(page.getByTestId("send-mode-steer")).toHaveAttribute("aria-disabled", "false");
   await page.getByTestId("send-mode-followUp").click();
   await expect(page.getByTestId("send-mode-menu")).toBeHidden();
 

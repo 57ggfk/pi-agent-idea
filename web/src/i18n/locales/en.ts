@@ -183,12 +183,12 @@ export const en = {
 
   // -- send button & queue modes ---------------------------------------------
   "send.label": "Send",
-  "send.queueMode": "Queue mode",
-  "send.queueModeHint": "Queue modes apply while the agent is running",
-  "send.mode.auto": "Send now",
-  "send.mode.autoHint": "Immediate prompt",
+  "send.queueMode": "Send mode",
+  "send.queueModeHint": "Send mode applies only while the agent is running",
+  "send.mode.immediate": "Send now",
+  "send.mode.immediateHint": "Interrupt the current run and send a new message",
   "send.mode.steer": "Steer",
-  "send.mode.steerHint": "Deliver after the current tool round",
+  "send.mode.steerHint": "Steer into the current run without interrupting",
   "send.mode.followUp": "Follow-up",
   "send.mode.followUpHint": "Deliver when the run finishes",
 
@@ -458,6 +458,8 @@ export const en = {
   "error.edit.cancelled": "edit cancelled by a pi extension",
   "error.queueEnqueue.failed": "Failed to queue: {{msg}}",
   "error.queueEnqueue.unknown": "Failed to queue: unknown error",
+  "error.sendImmediate.abortFailed": "Send now failed: could not interrupt the current run ({{msg}}); no new message was sent",
+  "error.sendImmediate.timeout": "Send now failed: timed out waiting for the current run to settle; no new message was sent",
   "error.queueMove.failed": "queue.move failed: {{msg}}",
   "error.queueRemove.failed": "queue.remove failed: {{msg}}",
   "error.queueRestore.failed": "queue.restore failed: {{msg}}",

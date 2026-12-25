@@ -51,6 +51,23 @@ class PiUserPrefs(private val project: Project) {
     }
 
     /**
+     * Issue #39: mode used only while the agent is streaming.
+     * "immediate" interrupts the run and sends a new prompt, "steer" injects
+     * into the current run, "followUp" waits for the run to finish.
+     * A legacy "auto" value is treated as unset (default "steer") so the
+     * removed option migrates without losing any other preference.
+     */
+    fun sendMode(): String? = properties.getValue(KEY_SEND_MODE)?.takeIf {
+        it == "immediate" || it == "steer" || it == "followUp"
+    }
+
+    fun setSendMode(value: String) {
+        if (value == "immediate" || value == "steer" || value == "followUp") {
+            properties.setValue(KEY_SEND_MODE, value)
+        }
+    }
+
+    /**
      * Explicit npm registry for package metadata and installs (spec 033
      * FR-016): null means "follow npm's own configuration" — no override is
      * passed anywhere. A URL here is validated by the caller
@@ -71,6 +88,7 @@ class PiUserPrefs(private val project: Project) {
         private const val KEY_AUTO_RETRY = "dev.pi.agent.autoRetry"
         private const val KEY_THEME = "dev.pi.agent.themePreference"
         private const val KEY_LANGUAGE = "dev.pi.agent.languagePreference"
+        private const val KEY_SEND_MODE = "dev.pi.agent.sendMode"
         private const val KEY_REGISTRY_OVERRIDE = "dev.pi.agent.registryOverride"
 
         @JvmStatic

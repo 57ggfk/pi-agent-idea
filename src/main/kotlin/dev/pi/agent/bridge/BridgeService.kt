@@ -446,10 +446,12 @@ class BridgeService(private val project: Project) : Disposable {
         val autoRetry = prefs.autoRetry()
         val themePreference = prefs.themePreference()
         val languagePreference = prefs.languagePreference()
+        val sendMode = prefs.sendMode()
         return buildJsonObject {
             if (autoRetry != null) put("autoRetry", autoRetry)
             if (themePreference != null) put("theme", themePreference)
             if (languagePreference != null) put("language", languagePreference)
+            if (sendMode != null) put("sendMode", sendMode)
             // 033 FR-016: explicit npm registry override; absent = follow npm.
             prefs.registryOverride()?.let { put("registryOverride", it) }
         }
@@ -463,6 +465,8 @@ class BridgeService(private val project: Project) : Disposable {
         if (themePreference != null) prefs.setThemePreference(themePreference)
         val languagePreference = (params["language"] as? JsonPrimitive)?.content
         if (languagePreference != null) prefs.setLanguagePreference(languagePreference)
+        val sendMode = (params["sendMode"] as? JsonPrimitive)?.content
+        if (sendMode != null) prefs.setSendMode(sendMode)
         // The key present with a null/blank value clears the override; a value
         // that cannot be a registry URL is refused by storing "follow npm"
         // instead — the frontend shows the reason, the backend stays sane.

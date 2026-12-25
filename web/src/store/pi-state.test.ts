@@ -208,7 +208,7 @@ describe("pi-state: exit cause and stale-model notice", () => {
 
   it("does not send a message when pi is not running (no rpc, visible failure)", async () => {
     usePiStore.setState({ piStatus: "exited", items: [] });
-    await usePiStore.getState().send("hello", "auto");
+    await usePiStore.getState().send("hello", "steer");
     const items = usePiStore.getState().items;
     // The failure is visible (defect 2: "报已退出却还能干活" must not happen).
     expect(items.length).toBeGreaterThan(0);
