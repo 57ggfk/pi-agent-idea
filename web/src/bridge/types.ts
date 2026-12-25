@@ -56,6 +56,7 @@ export type BridgeMethod =
   | "config.setPrefs"
   | "approval.getPolicy"
   | "approval.setPolicy"
+  | "status.publish"
   | "manage.env"
   | "manage.envDetect"
   | "manage.envInstall"

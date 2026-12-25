@@ -38,6 +38,7 @@ import {
 } from "../manage";
 import { FLASH_CLASS, prefersReducedMotion } from "../lib/scrollToItem";
 import { localSuggestion, type SuggestionContext } from "../lib/composerSuggestions";
+import { buildStatusSnapshot } from "./statusSnapshot";
 
 /**
  * Panel-side mirror of one pi OAuth login. `events` is capped: providers emit
@@ -1137,6 +1138,7 @@ interface PiStore {
 export const usePiStore = create<PiStore>((set, get) => {
   let bridge: Bridge | null = null;
   let initStarted = false;
+  let lastPublishedStatus = "";
   let promptSeq = 0;
   /** 20261204-221808: platform abilities never change mid-session, so one query is enough. */
   let capabilitiesCache: PathCapabilities | null = null;
@@ -2399,6 +2401,23 @@ export const usePiStore = create<PiStore>((set, get) => {
       set((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
       bridge = await getBridge();
       set({ bridgeKind: bridge.kind });
+      // Issue #36: keep Kotlin's status bar popup in sync with the whitelisted
+      // subset the webview knows. Deduplicate by serialized payload so
+      // unrelated state changes (streaming text, panels, etc.) stay silent.
+      usePiStore.subscribe((state) => {
+        if (!state.ready) return;
+        const snapshot = buildStatusSnapshot({
+          piStatus: state.piStatus,
+          model: state.model,
+          autoCompaction: state.autoCompaction,
+          autoRetry: state.autoRetry,
+          approvalMode: state.approvalMode,
+        });
+        const serialized = JSON.stringify(snapshot);
+        if (serialized === lastPublishedStatus) return;
+        lastPublishedStatus = serialized;
+        void bridge?.request("status.publish", snapshot).catch(() => undefined);
+      });
       bridge.onEvent((name, data) => {
         if (name === "pi") {
           handlePiEvent(data as Record<string, unknown>);

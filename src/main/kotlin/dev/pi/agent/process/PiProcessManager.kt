@@ -164,9 +164,25 @@ class PiProcessManager(private val project: Project) : Disposable {
     private val LOG = Logger.getInstance(PiProcessManager::class.java)
 
     private val slots = ConcurrentHashMap<Int, InstanceSlot>()
+    private val projectStateListeners = CopyOnWriteArrayList<(Int, PiConnectionState) -> Unit>()
+    private val instanceSetListeners = CopyOnWriteArrayList<() -> Unit>()
 
-    /** The slot for [id], created on demand (facade target = 1). */
-    private fun slot(id: Int = 1): InstanceSlot = slots.computeIfAbsent(id) { InstanceSlot(it) }
+    /**
+     * The slot for [id], created on demand (facade target = 1).
+     *
+     * Read paths ([stateOf], [client]) may briefly materialize a slot for an
+     * instance that has not started yet. Only starting or explicitly
+     * registering an instance changes the live instance set.
+     */
+    private fun slot(id: Int = 1, notify: Boolean = false): InstanceSlot {
+        var created = false
+        val slot = slots.computeIfAbsent(id) {
+            created = true
+            InstanceSlot(it)
+        }
+        if (created && notify) notifyInstanceSetChanged()
+        return slot
+    }
 
     /** Facade: instance 1's connection state (pre-019 callers read this). */
     val state: PiConnectionState
@@ -187,9 +203,12 @@ class PiProcessManager(private val project: Project) : Disposable {
 
     /** Stops one instance's process and drops its slot (019 D7 close path). */
     fun stopInstance(instanceId: Int) {
-        slots.remove(instanceId)?.let { slot ->
+        val removed = slots.remove(instanceId)
+        if (removed != null) {
+            val slot = removed
             slot.clientRef.getAndSet(null)?.close()
             shutdownProcessOf(slot, keepState = false)
+            notifyInstanceSetChanged()
         }
     }
 
@@ -217,6 +236,28 @@ class PiProcessManager(private val project: Project) : Disposable {
         listener(slot.state)
     }
 
+    /**
+     * Project-wide state feed for observers that summarize whichever instance
+     * is active (the status bar widget). Per-instance listeners above remain
+     * unchanged for the bridge and queue mirrors.
+     */
+    fun addProjectStateListener(listener: (Int, PiConnectionState) -> Unit) {
+        projectStateListeners.add(listener)
+    }
+
+    fun removeProjectStateListener(listener: (Int, PiConnectionState) -> Unit) {
+        projectStateListeners.remove(listener)
+    }
+
+    /** Fires when an instance slot is created or removed. */
+    fun addInstanceSetListener(listener: () -> Unit) {
+        instanceSetListeners.add(listener)
+    }
+
+    fun removeInstanceSetListener(listener: () -> Unit) {
+        instanceSetListeners.remove(listener)
+    }
+
     fun addEventListener(instanceId: Int = 1, listener: (JsonObject) -> Unit) {
         slot(instanceId).eventListeners.add(listener)
     }
@@ -233,7 +274,7 @@ class PiProcessManager(private val project: Project) : Disposable {
 
     @Synchronized
     fun start(instanceId: Int = 1): PiRpcClient? {
-        val slot = slot(instanceId)
+        val slot = slot(instanceId, notify = true)
         synchronized(slot) {
             slot.clientRef.get()?.let { return it }
 
@@ -496,6 +537,15 @@ class PiProcessManager(private val project: Project) : Disposable {
     private fun setSlotState(slot: InstanceSlot, newState: PiConnectionState) {
         slot.state = newState
         slot.stateListeners.forEach { it(newState) }
+        projectStateListeners.forEach { listener ->
+            runCatching { listener(slot.id, newState) }
+        }
+    }
+
+    private fun notifyInstanceSetChanged() {
+        instanceSetListeners.forEach { listener ->
+            runCatching { listener() }
+        }
     }
 
     private fun shutdownProcessOf(slot: InstanceSlot, keepState: Boolean) {
@@ -524,6 +574,8 @@ class PiProcessManager(private val project: Project) : Disposable {
             slot.eventListeners.clear()
         }
         slots.clear()
+        projectStateListeners.clear()
+        instanceSetListeners.clear()
     }
 
     init {
