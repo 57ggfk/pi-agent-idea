@@ -155,6 +155,13 @@
 - **反例**：在 `window` 上 `preventDefault` 所有 `Ctrl+Z`；把 `Ctrl+Z` 重映射为 `Ctrl+Y` 或别的键；用 `execCommand("undo")` 替代受控状态恢复（会与 React 状态脱节）；发送/重置草稿后仍保留旧撤销历史。
 - **验证**：`web/e2e/composer-undo.spec.ts` 在真实浏览器中断言键入、粘贴、折叠粘贴各撤销一步，IME 提交撤销回提交前文本，焦点离开 Composer 时事件不被 `preventDefault`；`web/src/lib/composerUndo.test.ts` 覆盖快捷键判定与快照栈；真机 JCEF CDP 探针验证折叠粘贴 / IME 路径的 `Ctrl+Z` 行为。
 
+### R21 — Composer 上下文块条必须换行且不进入消息正文（2026-12-26，P1）
+
+- **问题/反例**：把采集到的终端 / Problems 上下文渲染成 Composer 上方的 chip 条时，常见回归有三处：① chip 条 `flex-wrap` 缺失，长来源名或长截断说明在 360px 工具窗里横向溢出；② 把 `note` 直接拼进 chip 的可见文本，用户消息气泡 `textContent` 断言被截断说明污染；③ 直接把上下文内容写进 Composer 输入框（覆盖草稿）或发送时把它当成独立消息（自动发送）。
+- **规则**：①上下文条 `.context-blocks-bar` 用 `display: flex; flex-wrap: wrap; gap`，每个 chip `max-width: 100%`，来源 `.context-block-source` 用 `text-overflow: ellipsis` + 固定 `max-width`，截断说明用独立 span 且 `color: var(--text-tertiary)`；②上下文块只存在于 store 的 `contextBlocks`，绝不写 `pendingPrompt`、绝不改 Composer textarea 值；③发送时由 `formatContextBlocks()` 把每块格式化为 `### kind — source` + 围栏文本附在消息正文末尾，移除某块后发送内容不再包含它；④发送成功 / 切会话 / 新建分支清空上下文块；⑤chip 的移除按钮带 `aria-label` 与 `data-testid="context-block-remove"`。
+- **反例**：把上下文拼进草稿文本；用 `overflow: hidden` 掩盖 chip 溢出；发送时把上下文块当独立消息发出去；移除一块后仍把它留在发送正文里。
+- **验证**：`web/src/store/contextBlocks.test.ts` 断言契约解析、上限、格式化与追加/移除；`web/e2e/context-collection.spec.ts` 断言 chip 渲染、截断提示、已有草稿逐字符不变、不自动发送、发送内容含格式化上下文且发一次、发送后清空；真机 360px 下确认 chip 条换行不溢出。
+
 
 ## 6. 验证清单（交付前逐条过）
 
