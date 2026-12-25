@@ -150,6 +150,43 @@ class Issue14EnvironmentProbeTest {
     }
 
     @Test
+    fun `buildTools carries webstorm facts alongside unchanged environment fields (041 phase 3)`() {
+        val tools = buildJsonArray {
+            add(
+                buildJsonObject {
+                    put("id", "webstorm")
+                    put("name", "WebStorm")
+                    put("detected", true)
+                    put("wrapper", true)
+                    put("wrapperPath", "pnpm")
+                    put("wrapperVersion", "pnpm-lock.yaml")
+                    put("home", "/proj/node_modules/.bin/pnpm")
+                    put("version", "10.4.0")
+                    put("jdk", "typescript 5.7.3")
+                    put("localRepo", "vite 6.0.5")
+                    put("gradleUserHome", "tsconfig.json, vite.config.ts")
+                },
+            )
+        }
+        val env = PiManage.environment(
+            locatePath = { "C:/pi/pi.cmd" },
+            diskVersion = { "1.6.1" },
+            detectTools = { nodeJson to npmJson },
+            buildTools = { tools },
+        )
+        assertEquals("C:/pi/pi.cmd", env["path"]?.jsonPrimitive?.content)
+        assertEquals("1.6.1", env["version"]?.jsonPrimitive?.content)
+        assertTrue(env.containsKey("node"))
+        assertTrue(env.containsKey("npm"))
+        val buildTools = env["buildTools"]!!.jsonArray
+        assertEquals(1, buildTools.size)
+        val webstorm = buildTools[0].jsonObject
+        assertEquals("webstorm", webstorm["id"]?.jsonPrimitive?.content)
+        assertEquals("pnpm", webstorm["wrapperPath"]?.jsonPrimitive?.content)
+        assertEquals("10.4.0", webstorm["version"]?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun `the disk version probe is the zero-subprocess one`() {
         // PiDiskVersion.current() reads package.json first and only falls
         // back to the CLI when there is no package.json — the stamp keeps

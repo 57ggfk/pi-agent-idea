@@ -792,6 +792,10 @@ export const zh: Dict = {
   "manage.env.buildEnv.manager": "环境管理器",
   "manage.env.buildEnv.tools": "工具",
   "manage.env.buildEnv.noVenv": "无虚拟环境",
+  "manage.env.buildEnv.typescript": "TypeScript",
+  "manage.env.buildEnv.buildTools": "构建工具",
+  "manage.env.buildEnv.configs": "配置文件",
+  "manage.env.buildEnv.none": "无",
 
   // -- MCP 分区（此前整片硬编码英文，与同页中文文案混排）----------------------
   "manage.mcp.refresh": "刷新",

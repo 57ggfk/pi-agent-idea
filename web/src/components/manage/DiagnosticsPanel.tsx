@@ -113,6 +113,9 @@ function BuildToolLine({ tool, homeDir }: { tool: BuildToolStatus; homeDir?: str
   if (tool.id === "python") {
     return <PythonToolLine tool={tool} homeDir={homeDir} />;
   }
+  if (tool.id === "webstorm") {
+    return <WebstormToolLine tool={tool} homeDir={homeDir} />;
+  }
   const id = tool.id;
   const probing = tool.probing && !tool.version;
   const from = (source: string) =>
@@ -193,6 +196,89 @@ function BuildToolLine({ tool, homeDir }: { tool: BuildToolStatus; homeDir?: str
             )}
           </span>
         )}
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.model")}</span>
+          <span data-testid={`env-${id}-model`}>{model}</span>
+          {from(tool.modelSource)}
+        </span>
+        {tool.note ? (
+          <span className="diag-env-build-note" data-testid={`env-${id}-note`}>
+            {tool.note}
+          </span>
+        ) : null}
+      </span>
+    </EnvRow>
+  );
+}
+
+/**
+ * WebStorm row (041 phase 3): package manager, TypeScript, build tools and
+ * project config files. It reuses `BuildToolStatus`'s optional fields so the
+ * Maven / Gradle / Python payloads stay untouched.
+ */
+function WebstormToolLine({ tool, homeDir }: { tool: BuildToolStatus; homeDir?: string }) {
+  const { t } = useT();
+  const id = tool.id;
+  const probing = tool.probing && !tool.version;
+  const from = (source: string) =>
+    source ? <span className="diag-env-from">{t("manage.env.buildEnv.from", { source })}</span> : null;
+  const model = tool.modelSource.startsWith("IDE")
+    ? t("manage.env.buildEnv.detected")
+    : t("manage.env.buildEnv.notLinked");
+
+  return (
+    <EnvRow label={tool.name} testid={`env-${id}`}>
+      <span className="diag-env-stack">
+        <span className="diag-env-line">
+          <b data-testid={`env-${id}-version`}>
+            {probing ? t("manage.env.buildEnv.probing") : tool.version || t("manage.env.unknown")}
+          </b>
+          {tool.version ? from(tool.versionSource) : null}
+          <span className="diag-env-chip" data-testid={`env-${id}-wrapper`}>
+            {tool.wrapper
+              ? `${tool.wrapperPath || "npm"}${tool.wrapperVersion ? ` (${tool.wrapperVersion})` : ""}`
+              : t("manage.env.buildEnv.noWrapper")}
+          </span>
+        </span>
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.manager")}</span>
+          {tool.home ? (
+            <EnvPath path={tool.home} homeDir={homeDir} testid={`env-${id}-home`} />
+          ) : (
+            <span className="manage-env-missing" data-testid={`env-${id}-home`}>
+              {t("manage.env.notFound")}
+            </span>
+          )}
+          {tool.home ? from(tool.homeSource) : null}
+        </span>
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.typescript")}</span>
+          <span data-testid={`env-${id}-typescript`}>
+            {tool.jdk ? (
+              <>
+                {tool.jdk}
+                {tool.jdkHome ? (
+                  <>
+                    {" "}
+                    <EnvPath path={tool.jdkHome} homeDir={homeDir} testid={`env-${id}-typescript-home`} />
+                  </>
+                ) : null}
+              </>
+            ) : (
+              t("manage.env.buildEnv.notResolved")
+            )}
+          </span>
+          {tool.jdk ? from(tool.jdkSource) : null}
+        </span>
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.buildTools")}</span>
+          <span data-testid={`env-${id}-build-tools`}>{tool.localRepo || t("manage.env.unknown")}</span>
+          {tool.localRepo && tool.localRepoSource ? from(tool.localRepoSource) : null}
+        </span>
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.configs")}</span>
+          <span data-testid={`env-${id}-configs`}>{tool.gradleUserHome || t("manage.env.buildEnv.none")}</span>
+        </span>
         <span className="diag-env-line">
           <span className="diag-env-key">{t("manage.env.buildEnv.model")}</span>
           <span data-testid={`env-${id}-model`}>{model}</span>

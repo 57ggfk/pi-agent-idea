@@ -142,3 +142,53 @@ test("the Python row survives a 360px panel without overflowing (041 phase 2)", 
   expect(r.rowRight).toBeLessThanOrEqual(r.cardRight + 0.5);
   expect(r.rowHeight).toBeGreaterThan(8);
 });
+
+test("the card shows WebStorm package manager, TypeScript and build tools (041 phase 3)", async ({ page }) => {
+  await openDiagnostics(page, "buildenv=webstorm");
+
+  await expect(page.getByTestId("env-webstorm-version")).toHaveText("10.4.0");
+  await expect(page.getByTestId("env-webstorm-wrapper")).toContainText("pnpm");
+  await expect(page.getByTestId("env-webstorm-home-full")).toContainText("/tmp/mock-home/proj/node_modules/.bin/pnpm");
+  await expect(page.getByTestId("env-webstorm-typescript")).toContainText("typescript 5.7.3");
+  await expect(page.getByTestId("env-webstorm-build-tools")).toContainText("vite 6.0.5");
+  await expect(page.getByTestId("env-webstorm-build-tools")).toContainText("next 15.1.2");
+  await expect(page.getByTestId("env-webstorm-configs")).toContainText("tsconfig.json");
+  await expect(page.getByTestId("env-webstorm-model")).toContainText("detected");
+});
+
+test("missing WebStorm plugin facts degrade visibly, never blank (041 phase 3)", async ({ page }) => {
+  await openDiagnostics(page, "buildenv=webstorm-missing");
+
+  await expect(page.getByTestId("env-webstorm-version")).toHaveText("unknown");
+  await expect(page.getByTestId("env-webstorm-wrapper")).toContainText("npm");
+  await expect(page.getByTestId("env-webstorm-home")).toHaveText("not found");
+  await expect(page.getByTestId("env-webstorm-typescript")).toHaveText("not resolved");
+  await expect(page.getByTestId("env-webstorm-build-tools")).toHaveText("unknown");
+  await expect(page.getByTestId("env-webstorm-configs")).toHaveText("none");
+  await expect(page.getByTestId("env-webstorm-model")).toHaveText("not imported in the IDE");
+  await expect(page.getByTestId("env-webstorm-note")).toContainText("plugin unavailable");
+});
+
+test("the WebStorm row survives a 360px panel without overflowing (041 phase 3)", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  await openDiagnostics(page, "buildenv=webstorm");
+
+  const r = await page.evaluate(() => {
+    const de = document.documentElement;
+    const card = document.querySelector('[data-testid="manage-env"]')!.getBoundingClientRect();
+    const row = document.querySelector('[data-testid="env-webstorm"]')!.getBoundingClientRect();
+    return {
+      overflow: de.scrollWidth - de.clientWidth,
+      cardLeft: card.left,
+      cardRight: card.right,
+      rowLeft: row.left,
+      rowRight: row.right,
+      rowHeight: row.height,
+    };
+  });
+
+  expect(r.overflow, "the document overflows horizontally").toBeLessThanOrEqual(0);
+  expect(r.rowLeft).toBeGreaterThanOrEqual(r.cardLeft - 0.5);
+  expect(r.rowRight).toBeLessThanOrEqual(r.cardRight + 0.5);
+  expect(r.rowHeight).toBeGreaterThan(8);
+});

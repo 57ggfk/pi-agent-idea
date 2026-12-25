@@ -1615,7 +1615,63 @@ export class MockBridge implements Bridge {
                       probing: false,
                     },
                   ]
-            : buildEnv === "missing"
+                : buildEnv === "webstorm"
+                  ? [
+                      {
+                        id: "webstorm",
+                        name: "WebStorm",
+                        detected: true,
+                        wrapper: true,
+                        wrapperPath: "pnpm",
+                        wrapperVersion: "pnpm-lock.yaml",
+                        home: `${home}/proj/node_modules/.bin/pnpm`,
+                        homeSource: "IDE JS/TS model",
+                        version: "10.4.0",
+                        versionSource: "IDE JS/TS model",
+                        jdk: "typescript 5.7.3",
+                        jdkHome: `${home}/proj/node_modules/.bin/tsc`,
+                        jdkSource: "node_modules/typescript/package.json",
+                        localRepo: "vite 6.0.5 · next 15.1.2",
+                        localRepoSource: "node_modules",
+                        gradleUserHome: "tsconfig.json, vite.config.ts, next.config.mjs",
+                        gradleUserHomeSource: "project configs",
+                        projectCount: null,
+                        rootProject: "",
+                        modelSource: "IDE JS/TS model",
+                        degraded: false,
+                        note: "",
+                        probing: false,
+                      },
+                    ]
+                  : buildEnv === "webstorm-missing"
+                    ? [
+                        {
+                          id: "webstorm",
+                          name: "WebStorm",
+                          detected: true,
+                          wrapper: true,
+                          wrapperPath: "npm",
+                          wrapperVersion: "package.json",
+                          home: "",
+                          homeSource: "",
+                          version: "",
+                          versionSource: "",
+                          jdk: "",
+                          jdkHome: "",
+                          jdkSource: "",
+                          localRepo: "",
+                          localRepoSource: "",
+                          gradleUserHome: "",
+                          gradleUserHomeSource: "",
+                          projectCount: null,
+                          rootProject: "",
+                          modelSource: "project files",
+                          degraded: true,
+                          note: "JS/TS plugin unavailable — facts from project files and environment only",
+                          probing: false,
+                        },
+                      ]
+                    : buildEnv === "missing"
               ? [
                   {
                     id: "maven",

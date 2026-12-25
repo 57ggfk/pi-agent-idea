@@ -1218,4 +1218,256 @@ class PiBuildEnvTest {
         assertEquals(1, array.size)
         assertEquals("python", array[0].jsonObject["id"]!!.jsonPrimitive.content)
     }
+
+    @Test
+    fun `webstorm project scan detects package managers typescript and build tools`() {
+        val root = tempDir()
+        write(root, "package.json", """{"name":"demo","packageManager":"pnpm@10.4.0"}""")
+        write(root, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+        write(root, "tsconfig.json", "{}")
+        write(root, "vite.config.ts", "export default {}")
+        write(root, "node_modules/typescript/package.json", """{"name":"typescript","version":"5.7.3"}""")
+        write(root, "node_modules/vite/package.json", """{"name":"vite","version":"6.0.5"}""")
+        writeExecutable(root, "node_modules/.bin/pnpm")
+        writeExecutable(root, "node_modules/.bin/tsc")
+        val signals = PiBuildEnv.scanProject(root)
+        assertTrue(signals.webstorm)
+        assertEquals("pnpm", signals.webManager)
+        assertEquals("pnpm-lock.yaml", signals.webLock)
+        assertEquals("10.4.0", signals.webDeclaredManagerVersion)
+        assertTrue(signals.webTypeScript)
+        assertEquals("5.7.3", signals.webTypeScriptVersion)
+        assertEquals("6.0.5", signals.webBuildVersions["vite"])
+        assertTrue("tsconfig.json" in signals.webConfigs)
+        assertTrue("vite.config.ts" in signals.webConfigs)
+        assertTrue("package.json" in signals.markers)
+        assertFalse(signals.maven)
+        assertFalse(signals.gradle)
+        assertFalse(signals.python)
+
+        for ((lock, expected) in listOf(
+            "package-lock.json" to "npm",
+            "yarn.lock" to "yarn",
+            "bun.lock" to "bun",
+            "bun.lockb" to "bun",
+        )) {
+            val single = tempDir()
+            write(single, "package.json", "{}")
+            write(single, lock, "")
+            assertEquals(expected, PiBuildEnv.scanProject(single).webManager, lock)
+        }
+
+        val empty = tempDir()
+        val blank = PiBuildEnv.scanProject(empty)
+        assertFalse(blank.webstorm)
+        assertEquals("", blank.webManager)
+        assertTrue(blank.webConfigs.isEmpty())
+    }
+
+    @Test
+    fun `webstorm combines ide model package manager typescript and build tools`() {
+        val root = tempDir()
+        write(root, "package.json", """{"name":"demo","devDependencies":{"next":"15.1.0"}}""")
+        write(root, "pnpm-lock.yaml", "")
+        write(root, "tsconfig.json", "{}")
+        write(root, "next.config.mjs", "")
+        write(root, "node_modules/typescript/package.json", """{"version":"5.7.3"}""")
+        write(root, "node_modules/next/package.json", """{"version":"15.1.2"}""")
+        writeExecutable(root, "node_modules/.bin/pnpm")
+        val pnpmBin = writeExecutable(root, "node_modules/.bin/pnpm")
+        val tscBin = writeExecutable(root, "node_modules/.bin/tsc")
+        val ide = PiBuildEnv.WebIdeFacts(
+            pluginAvailable = true,
+            projectDetected = true,
+            manager = "pnpm",
+            managerPath = pnpmBin.absolutePath,
+            managerVersion = "10.4.0",
+            nodeInterpreter = "/opt/node/bin/node",
+            viteConfigured = false,
+            webpackConfigured = false,
+        )
+        val probes = PiBuildEnv.WebProbeSnapshot(versions = mapOf(PiBuildEnv.PNPM to "10.4.0"))
+        val facts = PiBuildEnv.combineWebstorm(
+            signals = PiBuildEnv.scanProject(root),
+            ide = ide,
+            env = emptyMap(),
+            probes = probes,
+            homeDir = tempDir().absolutePath,
+            isWindows = false,
+        )!!
+        assertEquals("webstorm", facts.id)
+        assertEquals("WebStorm", facts.name)
+        assertEquals("pnpm", facts.wrapperPath)
+        assertTrue(facts.wrapper)
+        assertEquals("pnpm-lock.yaml", facts.wrapperVersion)
+        assertEquals(pnpmBin.absolutePath, facts.home)
+        assertEquals("IDE JS/TS model", facts.homeSource)
+        assertEquals("10.4.0", facts.version)
+        assertEquals("IDE JS/TS model", facts.versionSource)
+        assertTrue(facts.jdk.contains("typescript 5.7.3"), facts.jdk)
+        assertEquals(tscBin.absolutePath, facts.jdkHome)
+        assertTrue(facts.localRepo.contains("next 15.1.2"), facts.localRepo)
+        assertTrue(facts.gradleUserHome.contains("tsconfig.json"), facts.gradleUserHome)
+        assertTrue(facts.gradleUserHome.contains("next.config.mjs"), facts.gradleUserHome)
+        assertEquals("IDE JS/TS model", facts.modelSource)
+        assertFalse(facts.degraded)
+        assertEquals("", facts.note)
+    }
+
+    @Test
+    fun `webstorm without the js plugin degrades to lockfile package json and probe`() {
+        val root = tempDir()
+        write(root, "package.json", """{"name":"demo","dependencies":{"vite":"^5.4.0","webpack":"^5.95.0","typescript":"^5.7.0"}}""")
+        write(root, "yarn.lock", "")
+        write(root, "vite.config.js", "")
+        write(root, "webpack.config.js", "")
+        writeExecutable(root, "node_modules/.bin/yarn")
+        val yarnBin = File(root, "node_modules/.bin/yarn").absolutePath
+        val signals = PiBuildEnv.scanProject(root)
+        assertTrue(signals.webDeclaredBuildVersions.containsKey(PiBuildEnv.TYPESCRIPT), "signals=$signals")
+        val facts = PiBuildEnv.combineWebstorm(
+            signals = signals,
+            ide = PiBuildEnv.WebIdeFacts(pluginAvailable = false),
+            env = emptyMap(),
+            probes = PiBuildEnv.WebProbeSnapshot(versions = mapOf(PiBuildEnv.YARN to "1.22.22")),
+            homeDir = tempDir().absolutePath,
+            isWindows = false,
+        )!!
+        assertTrue(facts.jdk.contains("typescript"), "jdk=${facts.jdk}, signals=$signals")
+        assertEquals("yarn", facts.wrapperPath)
+        assertEquals("yarn.lock", facts.wrapperVersion)
+        assertEquals(yarnBin, facts.home)
+        assertEquals("project lockfile", facts.homeSource)
+        assertEquals("1.22.22", facts.version)
+        assertEquals("yarn --version", facts.versionSource)
+        assertTrue(facts.jdk.contains("typescript"), facts.jdk)
+        assertTrue(facts.jdkHome.isEmpty(), "no tsc executable exists in this fixture: ${facts.jdkHome}")
+        assertTrue(facts.localRepo.contains("vite ^5.4.0"), facts.localRepo)
+        assertTrue(facts.localRepo.contains("webpack ^5.95.0"), facts.localRepo)
+        assertEquals("project files", facts.modelSource)
+        assertTrue(facts.degraded)
+        assertTrue(facts.note.contains("JS/TS plugin unavailable"), facts.note)
+    }
+
+    @Test
+    fun `webstorm ide model overrides lockfile and probing marks pending versions`() {
+        val root = tempDir()
+        write(root, "package.json", "{}")
+        write(root, "package-lock.json", "")
+        val npmBin = writeExecutable(root, "node_modules/.bin/npm").absolutePath
+        val tscBin = writeExecutable(root, "node_modules/.bin/tsc").absolutePath
+        val facts = PiBuildEnv.combineWebstorm(
+            signals = PiBuildEnv.scanProject(root),
+            ide = PiBuildEnv.WebIdeFacts(
+                pluginAvailable = true,
+                projectDetected = true,
+                manager = "bun",
+                managerPath = npmBin,
+                managerVersion = "1.2.0",
+                failed = true,
+            ),
+            env = emptyMap(),
+            probes = PiBuildEnv.WebProbeSnapshot(
+                versions = mapOf(PiBuildEnv.TYPESCRIPT to "5.8.2"),
+                pending = setOf(PiBuildEnv.NPM),
+            ),
+            homeDir = tempDir().absolutePath,
+            isWindows = false,
+        )!!
+        assertEquals("bun", facts.wrapperPath)
+        assertEquals("1.2.0", facts.version)
+        assertTrue(facts.degraded)
+        assertTrue(facts.note.contains("IDE model read failed"), facts.note)
+        assertTrue(facts.jdk.contains("typescript 5.8.2"), facts.jdk)
+        assertEquals(tscBin, facts.jdkHome)
+        assertFalse(facts.probing)
+    }
+
+    @Test
+    fun `webstorm probe parser accepts npm pnpm yarn bun and tsc output`() {
+        assertEquals("10.4.0", PiBuildEnv.parseProbeVersion(PiBuildEnv.PNPM, "10.4.0"))
+        assertEquals("1.22.22", PiBuildEnv.parseProbeVersion(PiBuildEnv.YARN, "1.22.22"))
+        assertEquals("10.9.0", PiBuildEnv.parseProbeVersion(PiBuildEnv.NPM, "10.9.0"))
+        assertEquals("1.2.3", PiBuildEnv.parseProbeVersion(PiBuildEnv.BUN, "1.2.3"))
+        assertEquals("5.7.3", PiBuildEnv.parseProbeVersion(PiBuildEnv.TYPESCRIPT, "Version 5.7.3"))
+        assertNull(PiBuildEnv.parseProbeVersion(PiBuildEnv.PNPM, "not a version\n"))
+        assertEquals(listOf("pnpm", "--version"), PiBuildEnv.probeArgs(PiBuildEnv.PNPM, "pnpm"))
+        assertEquals(listOf("tsc", "--version"), PiBuildEnv.probeArgs(PiBuildEnv.TYPESCRIPT, "tsc"))
+
+        val envBin = tempDir()
+        val pnpm = writeExecutable(envBin, "pnpm.cmd")
+        assertEquals(
+            pnpm.absolutePath,
+            PiBuildEnv.probeExecutable(PiBuildEnv.PNPM, null, mapOf("PATH" to envBin.absolutePath), true),
+        )
+        val isolatedHome = tempDir().absolutePath
+        assertEquals(
+            pnpm.absolutePath,
+            PiBuildEnv.probeExecutable(PiBuildEnv.PNPM, null, mapOf("PATH" to envBin.absolutePath), true, isolatedHome),
+        )
+    }
+
+    @Test
+    fun `webstorm is absent without markers and its tier keeps existing order`() {
+        assertNull(
+            PiBuildEnv.combineWebstorm(
+                signals = PiBuildEnv.scanProject(tempDir()),
+                ide = PiBuildEnv.WebIdeFacts(),
+                env = emptyMap(),
+                probes = PiBuildEnv.WebProbeSnapshot(),
+                homeDir = tempDir().absolutePath,
+                isWindows = false,
+            ),
+        )
+        val root = tempDir()
+        write(root, "package.json", "{}")
+        write(root, "tsconfig.json", "{}")
+        writeExecutable(root, "node_modules/.bin/npm")
+        val webstorm = PiBuildEnv.combineWebstorm(
+            signals = PiBuildEnv.scanProject(root),
+            ide = PiBuildEnv.WebIdeFacts(),
+            env = emptyMap(),
+            probes = PiBuildEnv.WebProbeSnapshot(versions = mapOf(PiBuildEnv.NPM to "10.9.0")),
+            homeDir = tempDir().absolutePath,
+            isWindows = false,
+        )!!
+        val maven = PiBuildEnv.combineMaven(
+            signals = mavenSignals,
+            ide = null,
+            env = emptyMap(),
+            projectSdk = null,
+            settingsXml = null,
+            probeVersion = null,
+            probing = false,
+            homeDir = tempDir().absolutePath,
+        )!!
+        val python = PiBuildEnv.combinePython(
+            signals = PiBuildEnv.ProjectSignals(python = true, pythonMarkers = listOf("requirements.txt")),
+            ide = null,
+            env = emptyMap(),
+            probes = PiBuildEnv.PythonProbeSnapshot(),
+            homeDir = tempDir().absolutePath,
+            isWindows = false,
+        )!!
+        val tiers = PiBuildEnv.tiers(PiBuildEnv.BuildEnvSnapshot(maven = maven, python = python, webstorm = webstorm))
+        assertEquals(listOf("maven", "python", "webstorm"), tiers.map { it.tier })
+        assertEquals("WebStorm build environment", tiers[2].title)
+        val lines = tiers[2].lines.joinToString("\n")
+        assertTrue(lines.contains("WebStorm package manager: npm"), lines)
+        assertTrue(lines.contains("WebStorm version: 10.9.0"), lines)
+        assertTrue(lines.contains("TypeScript:"), lines)
+        assertTrue(lines.contains("WebStorm build tools:"), lines)
+        assertTrue(lines.contains("WebStorm project model:"), lines)
+        val text = PiEnvSnapshot.render("2026-12-26T00:00:00Z", tiers, emptyList())
+        assertTrue(text.contains("(tier: webstorm)"), text)
+
+        val json = PiBuildEnv.toJson(webstorm)
+        assertEquals("webstorm", json["id"]!!.jsonPrimitive.content)
+        assertEquals("WebStorm", json["name"]!!.jsonPrimitive.content)
+        assertEquals(JsonNull, json["projectCount"])
+        val array = PiBuildEnv.diagnosticsJson(
+            PiBuildEnv.BuildEnvSnapshot(maven = maven, python = python, webstorm = webstorm),
+        )
+        assertEquals(listOf("maven", "python", "webstorm"), array.map { it.jsonObject["id"]!!.jsonPrimitive.content })
+    }
 }

@@ -240,4 +240,59 @@ describe("diagnostics build environment rows (041)", () => {
     expect(text(el, "env-python-model")).toBe("not imported in the IDE");
     expect(text(el, "env-python-note")).toContain("plugin unavailable");
   });
+
+  it("renders the WebStorm row with package manager, TypeScript and build tools (041 phase 3)", async () => {
+    const el = await mount([
+      tool({
+        id: "webstorm",
+        name: "WebStorm",
+        wrapper: true,
+        wrapperPath: "pnpm",
+        wrapperVersion: "pnpm-lock.yaml",
+        home: "/tmp/mock-home/proj/node_modules/.bin/pnpm",
+        homeSource: "IDE JS/TS model",
+        version: "10.4.0",
+        versionSource: "IDE JS/TS model",
+        jdk: "typescript 5.7.3",
+        jdkHome: "/tmp/mock-home/proj/node_modules/.bin/tsc",
+        jdkSource: "node_modules/typescript/package.json",
+        localRepo: "vite 6.0.5 · next 15.1.2",
+        localRepoSource: "node_modules",
+        gradleUserHome: "tsconfig.json, vite.config.ts, next.config.mjs",
+        gradleUserHomeSource: "project configs",
+        modelSource: "IDE JS/TS model",
+      }),
+    ]);
+    expect(text(el, "env-webstorm-version")).toBe("10.4.0");
+    expect(text(el, "env-webstorm-wrapper")).toContain("pnpm");
+    expect(text(el, "env-webstorm-home-full")).toContain("/tmp/mock-home/proj/node_modules/.bin/pnpm");
+    expect(text(el, "env-webstorm-typescript")).toContain("typescript 5.7.3");
+    expect(text(el, "env-webstorm-build-tools")).toContain("vite 6.0.5");
+    expect(text(el, "env-webstorm-build-tools")).toContain("next 15.1.2");
+    expect(text(el, "env-webstorm-configs")).toContain("tsconfig.json");
+    expect(text(el, "env-webstorm-model")).toContain("detected");
+  });
+
+  it("shows explicit degraded copy for WebStorm without blank fields (041 phase 3)", async () => {
+    const el = await mount([
+      tool({
+        id: "webstorm",
+        name: "WebStorm",
+        wrapper: true,
+        wrapperPath: "npm",
+        wrapperVersion: "package.json",
+        degraded: true,
+        modelSource: "project files",
+        note: "JS/TS plugin unavailable — facts from project files and environment only",
+      }),
+    ]);
+    expect(text(el, "env-webstorm-version")).toBe("unknown");
+    expect(text(el, "env-webstorm-wrapper")).toContain("npm");
+    expect(text(el, "env-webstorm-home")).toBe("not found");
+    expect(text(el, "env-webstorm-typescript")).toBe("not resolved");
+    expect(text(el, "env-webstorm-build-tools")).toBe("unknown");
+    expect(text(el, "env-webstorm-configs")).toBe("none");
+    expect(text(el, "env-webstorm-model")).toBe("not imported in the IDE");
+    expect(text(el, "env-webstorm-note")).toContain("plugin unavailable");
+  });
 });

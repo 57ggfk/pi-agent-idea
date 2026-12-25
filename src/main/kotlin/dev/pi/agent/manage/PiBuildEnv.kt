@@ -19,7 +19,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Build environment facts (Issue #41): Maven / Gradle (phase 1) and Python (phase 2).
+ * Build environment facts (Issue #41): Maven / Gradle (phase 1), Python (phase 2),
+ * and WebStorm JS/TS stacks (phase 3).
  *
  * The same collected facts feed both consumers:
  *  - [tiers] → [PiEnvSnapshot] → `pi-ide-env.json` → pi's system prompt;
@@ -48,6 +49,15 @@ object PiBuildEnv {
     const val UV = "uv"
     const val POETRY = "poetry"
     const val CONDA = "conda"
+    const val WEBSTORM = "webstorm"
+    const val NPM = "npm"
+    const val PNPM = "pnpm"
+    const val YARN = "yarn"
+    const val BUN = "bun"
+    const val TYPESCRIPT = "typescript"
+
+    internal val WEB_MANAGERS = setOf(NPM, PNPM, YARN, BUN)
+    internal val WEB_BUILD_TOOLS = listOf("vite", "webpack", "next")
 
     internal const val PROBE_TTL_MS = 10 * 60_000L
     internal const val PROBE_FAIL_TTL_MS = 2 * 60_000L
@@ -75,6 +85,16 @@ object PiBuildEnv {
         val pythonConda: Boolean = false,
         val pythonUv: Boolean = false,
         val pythonPoetry: Boolean = false,
+        // 041 phase 3: WebStorm JS / TS stack project markers.
+        val webstorm: Boolean = false,
+        val webManager: String = "",
+        val webLock: String = "",
+        val webDeclaredManagerVersion: String = "",
+        val webTypeScript: Boolean = false,
+        val webTypeScriptVersion: String = "",
+        val webBuildVersions: Map<String, String> = emptyMap(),
+        val webDeclaredBuildVersions: Map<String, String> = emptyMap(),
+        val webConfigs: List<String> = emptyList(),
         val root: String? = null,
     )
 
@@ -95,6 +115,27 @@ object PiBuildEnv {
 
     /** Version probes read from [PiIdeEnvState] for the Python stack. */
     data class PythonProbeSnapshot(
+        val versions: Map<String, String> = emptyMap(),
+        val pending: Set<String> = emptySet(),
+    )
+
+    /** Facts collected reflectively from the optional JS / TS plugin (WebStorm). */
+    data class WebIdeFacts(
+        val pluginAvailable: Boolean = false,
+        val projectDetected: Boolean = false,
+        val manager: String = "",
+        val managerPath: String = "",
+        val managerVersion: String = "",
+        val nodeInterpreter: String = "",
+        val nodeVersion: String = "",
+        val viteConfigured: Boolean = false,
+        val webpackConfigured: Boolean = false,
+        val failed: Boolean = false,
+        val note: String? = null,
+    )
+
+    /** Version probes read from [PiIdeEnvState] for the WebStorm stack. */
+    data class WebProbeSnapshot(
         val versions: Map<String, String> = emptyMap(),
         val pending: Set<String> = emptySet(),
     )
@@ -169,8 +210,9 @@ object PiBuildEnv {
         val maven: ToolFacts? = null,
         val gradle: ToolFacts? = null,
         val python: ToolFacts? = null,
+        val webstorm: ToolFacts? = null,
     ) {
-        fun tools(): List<ToolFacts> = listOfNotNull(maven, gradle, python)
+        fun tools(): List<ToolFacts> = listOfNotNull(maven, gradle, python, webstorm)
     }
 
     data class CachedProbe(val version: String?, val atMs: Long)
@@ -218,6 +260,15 @@ object PiBuildEnv {
             Regex("""(?mi)Poetry\s*\(version\s+([0-9][A-Za-z0-9._-]*)\)""").find(output)?.groupValues?.get(1)
                 ?: Regex("""(?mi)^\s*Poetry\s+([0-9][A-Za-z0-9._-]*)""").find(output)?.groupValues?.get(1)
         CONDA -> Regex("""(?mi)^\s*conda\s+([0-9][A-Za-z0-9._-]*)""").find(output)?.groupValues?.get(1)
+        NPM, PNPM, YARN, BUN, TYPESCRIPT ->
+            Regex("""(?m)^\s*(?:v)?([0-9][0-9A-Za-z._-]*)\s*$""")
+                .find(output)
+                ?.groupValues
+                ?.get(1)
+                ?: Regex("""(?mi)^\s*(?:Version\s+)?([0-9][0-9A-Za-z._-]*)""")
+                    .find(output)
+                    ?.groupValues
+                    ?.get(1)
         else -> null
     }
 
@@ -275,6 +326,13 @@ object PiBuildEnv {
                 "build.gradle.kts",
                 "settings.gradle",
                 "settings.gradle.kts",
+                "package.json",
+                "yarn.lock",
+                "package-lock.json",
+                "pnpm-lock.yaml",
+                "bun.lock",
+                "bun.lockb",
+                "tsconfig.json",
             ).forEach { name -> if (File(root, name).isFile) add(name) }
         }
         val hasPom = "pom.xml" in markers
@@ -302,6 +360,7 @@ object PiBuildEnv {
         val mavenWrapper = mavenWrapperPath != null
         val gradleWrapper = gradleWrapperPath != null
         val python = scanPython(root)
+        val web = scanWeb(root)
         return ProjectSignals(
             markers = markers,
             maven = hasPom || mavenWrapper || mavenWrapperVersion != null,
@@ -322,9 +381,147 @@ object PiBuildEnv {
             pythonConda = python.pythonConda,
             pythonUv = python.pythonUv,
             pythonPoetry = python.pythonPoetry,
+            webstorm = web.webstorm,
+            webManager = web.webManager,
+            webLock = web.webLock,
+            webDeclaredManagerVersion = web.webDeclaredManagerVersion,
+            webTypeScript = web.webTypeScript,
+            webTypeScriptVersion = web.webTypeScriptVersion,
+            webBuildVersions = web.webBuildVersions,
+            webDeclaredBuildVersions = web.webDeclaredBuildVersions,
+            webConfigs = web.webConfigs,
             root = root.absolutePath,
         )
     }
+
+    /** Reads WebStorm project markers, lockfiles, package.json and node_modules metadata. */
+    private fun scanWeb(root: File): ProjectSignals {
+        val packageJson = File(root, "package.json").takeIf { it.isFile }
+        val packageText = runCatching { packageJson?.readText() }.getOrNull()
+        val declaredManager = parsePackageManagerField(packageText)
+        val lock = listOf("yarn.lock", "package-lock.json", "pnpm-lock.yaml", "bun.lock", "bun.lockb")
+            .firstOrNull { File(root, it).isFile }.orEmpty()
+        val lockManager = when (lock) {
+            "yarn.lock" -> YARN
+            "package-lock.json" -> NPM
+            "pnpm-lock.yaml" -> PNPM
+            "bun.lock", "bun.lockb" -> BUN
+            else -> ""
+        }
+        val npmrcManager = runCatching {
+            File(root, ".npmrc").takeIf { it.isFile }?.readLines()
+                ?.map { it.trim() }
+                ?.firstOrNull { it.startsWith("package-manager=") }
+                ?.substringAfter('=')
+                ?.trim()
+                ?.substringBefore('@')
+                ?.takeIf { it in WEB_MANAGERS }
+        }.getOrNull()
+        val manager = lockManager.ifBlank {
+            (declaredManager?.first.orEmpty()).ifBlank { npmrcManager.orEmpty() }
+                .ifBlank { if (packageJson != null) NPM else "" }
+        }
+        val declaredManagerVersion = declaredManager?.second.orEmpty()
+
+        val tsConfigs = listOf("tsconfig.json", "tsconfig.js.json", "tsconfig.node.json", "tsconfig.app.json")
+            .filter { File(root, it).isFile }
+        val extraTsConfigs = runCatching {
+            root.listFiles()
+                ?.filter { it.isFile && Regex("""^tsconfig\.[A-Za-z0-9._-]+\.json$""").matches(it.name) }
+                ?.map { it.name }
+                .orEmpty()
+        }.getOrDefault(emptyList<String>())
+        val allTsConfigs = (tsConfigs + extraTsConfigs).distinct().sorted()
+        val configs = buildList<String> {
+            addAll(allTsConfigs)
+            addAll(
+                listOf("vite.config.js", "vite.config.mjs", "vite.config.ts", "vite.config.mts", "vite.config.cjs")
+                    .filter { File(root, it).isFile },
+            )
+            addAll(
+                listOf("webpack.config.js", "webpack.config.cjs", "webpack.config.mjs", "webpack.config.ts")
+                    .filter { File(root, it).isFile },
+            )
+            addAll(
+                listOf("next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs")
+                    .filter { File(root, it).isFile },
+            )
+        }
+
+        val installedVersions = linkedMapOf<String, String>()
+        val declaredVersions = linkedMapOf<String, String>()
+        val depsSection = runCatching { parseWebDeps(packageText) }.getOrDefault(emptyMap())
+        for (name in listOf(TYPESCRIPT) + WEB_BUILD_TOOLS) {
+            val installed = nodeModuleVersion(root, name)
+            if (installed != null) installedVersions[name] = installed
+            val declared = depsSection[name]
+            if (declared != null) declaredVersions[name] = declared
+        }
+        val webstorm = packageJson != null || lock.isNotEmpty() || configs.isNotEmpty() ||
+            installedVersions.isNotEmpty() || declaredVersions.isNotEmpty()
+        return ProjectSignals(
+            webstorm = webstorm,
+            webManager = manager,
+            webLock = lock,
+            webDeclaredManagerVersion = declaredManagerVersion,
+            webTypeScript = allTsConfigs.isNotEmpty() || installedVersions.containsKey(TYPESCRIPT) ||
+                declaredVersions.containsKey(TYPESCRIPT),
+            webTypeScriptVersion = installedVersions[TYPESCRIPT].orEmpty(),
+            webBuildVersions = installedVersions.filterKeys { it != TYPESCRIPT },
+            webDeclaredBuildVersions = declaredVersions,
+            webConfigs = configs,
+        )
+    }
+
+    /** Reads the Corepack `packageManager` field: `pnpm@10.4.0` → `("pnpm", "10.4.0")`. */
+    internal fun parsePackageManagerField(json: String?): Pair<String, String>? {
+        if (json.isNullOrBlank()) return null
+        val raw = Regex("""(?m)"packageManager"\s*:\s*"([^"]+)\"""")
+            .find(json)
+            ?.groupValues
+            ?.get(1)
+            ?.trim()
+            ?: return null
+        val at = raw.indexOf('@')
+        if (at < 0) return raw.takeIf { it in WEB_MANAGERS }?.let { it to "" }
+        val name = raw.substring(0, at).lowercase()
+        val version = raw.substring(at + 1)
+        return if (name in WEB_MANAGERS) name to version else null
+    }
+
+    /** Extracts declared versions from `dependencies` / `devDependencies` (no dependency tree resolution). */
+    internal fun parseWebDeps(json: String?): Map<String, String> {
+        if (json.isNullOrBlank()) return emptyMap()
+        val result = linkedMapOf<String, String>()
+        for (section in listOf("dependencies", "devDependencies")) {
+            val block = Regex("""(?m)"$section"\s*:\s*\{([^}]*)\}""")
+                .find(json)
+                ?.groupValues
+                ?.get(1)
+                ?: continue
+            for (name in listOf(TYPESCRIPT) + WEB_BUILD_TOOLS) {
+                val version = Regex("""(?m)"$name"\s*:\s*"([^"]+)\"""")
+                    .find(block)
+                    ?.groupValues
+                    ?.get(1)
+                    ?.trim()
+                if (!version.isNullOrBlank() && !result.containsKey(name)) result[name] = version
+            }
+        }
+        return result
+    }
+
+    /** Reads `node_modules/<name>/package.json` version without launching a process. */
+    internal fun nodeModuleVersion(root: File, name: String): String? = runCatching {
+        val file = File(File(File(root, "node_modules"), name), "package.json")
+        if (!file.isFile) return null
+        Regex("""(?m)"version"\s*:\s*"([^"]+)\"""")
+            .find(file.readText())
+            ?.groupValues
+            ?.get(1)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
     private fun scanPython(root: File): ProjectSignals {
         val markers = listOf(
@@ -891,6 +1088,220 @@ object PiBuildEnv {
     private fun firstNonBlank(vararg values: String?): String? =
         values.firstOrNull { !it.isNullOrBlank() }?.takeIf { it.isNotBlank() }
 
+    /**
+     * Resolves the WebStorm stack into the same [ToolFacts] shape as Maven /
+     * Gradle / Python:
+     *  - [ToolFacts.home] / [ToolFacts.homeSource]: package manager executable;
+     *  - [ToolFacts.version] / [ToolFacts.versionSource]: package manager version;
+     *  - [ToolFacts.wrapper] / [ToolFacts.wrapperPath] / [ToolFacts.wrapperVersion]:
+     *    lockfile detected / package manager name / lockfile or declared version;
+     *  - [ToolFacts.jdk] / [ToolFacts.jdkHome]: TypeScript version summary / `tsc`;
+     *  - [ToolFacts.localRepo]: Vite / Webpack / Next.js versions;
+     *  - [ToolFacts.gradleUserHome]: project config files.
+     */
+    fun combineWebstorm(
+        signals: ProjectSignals,
+        ide: WebIdeFacts?,
+        env: Map<String, String>,
+        probes: WebProbeSnapshot,
+        homeDir: String,
+        isWindows: Boolean = OsProcess.isWindows,
+    ): ToolFacts? {
+        val ideManagerRaw = ide?.manager?.trim().orEmpty()
+        val ideManager = when {
+            ideManagerRaw in WEB_MANAGERS -> ideManagerRaw
+            ideManagerRaw.isEmpty() -> ""
+            else -> WEB_MANAGERS.firstOrNull { ideManagerRaw.contains(it, ignoreCase = true) }.orEmpty()
+        }
+        val manager = ideManager.ifBlank {
+            signals.webManager.ifBlank { NPM }
+        }
+        val ideDetected = ide?.projectDetected == true ||
+            ideManager.isNotEmpty() ||
+            ide?.managerPath?.isNotBlank() == true ||
+            ide?.viteConfigured == true ||
+            ide?.webpackConfigured == true
+        if (!signals.webstorm && !ideDetected) return null
+
+        val executable = webManagerExecutable(
+            manager = manager,
+            idePath = ide?.managerPath,
+            env = env,
+            homeDir = homeDir,
+            isWindows = isWindows,
+            root = signals.root,
+        )
+        val homeSource = when {
+            ide?.managerPath?.isNotBlank() == true && ideManager.isNotEmpty() -> "IDE JS/TS model"
+            signals.webLock.isNotBlank() -> "project lockfile"
+            signals.webDeclaredManagerVersion.isNotBlank() -> "packageManager field"
+            else -> "PATH"
+        }
+        val probedManagerVersion = probes.versions[manager]?.takeIf { it.isNotBlank() }
+        val ideVersion = if (ideManager.isNotEmpty()) ide?.managerVersion?.takeIf { it.isNotBlank() } else null
+        val managerVersion = ideVersion ?: probedManagerVersion
+        val versionSource = when {
+            ideVersion != null -> "IDE JS/TS model"
+            probedManagerVersion != null -> "$manager --version"
+            else -> ""
+        }
+        val probing = manager in probes.pending && managerVersion == null
+
+        val tsVersion = firstNonBlank(
+            signals.webTypeScriptVersion,
+            probes.versions[TYPESCRIPT],
+        )
+        val tsSource = when {
+            signals.webTypeScriptVersion.isNotBlank() -> "node_modules/typescript/package.json"
+            probes.versions[TYPESCRIPT]?.isNotBlank() == true -> "tsc --version"
+            else -> ""
+        }
+        val tscExecutable = webToolExecutable(TYPESCRIPT, env, homeDir, isWindows, signals.root)
+            ?: signals.root?.let { File(File(File(File(it), "node_modules"), ".bin"), "tsc") }
+                ?.takeIf { it.isFile }
+                ?.absolutePath
+        val declaredTsVersion = signals.webDeclaredBuildVersions[TYPESCRIPT]
+        val effectiveTsVersion = tsVersion
+            ?: declaredTsVersion?.takeIf { it.matches(Regex("""^[\^~]?[0-9][0-9A-Za-z._-]*$""")) }
+        val tsDisplay = if (signals.webTypeScript || effectiveTsVersion != null || tscExecutable != null) {
+            buildString {
+                append(TYPESCRIPT)
+                if (effectiveTsVersion != null) {
+                    append(" ").append(effectiveTsVersion)
+                    if (tsVersion == null) append(" (declared)")
+                }
+            }
+        } else {
+            ""
+        }
+
+        val buildSummary = WEB_BUILD_TOOLS.mapNotNull { tool ->
+            val installed = signals.webBuildVersions[tool]
+            val declared = signals.webDeclaredBuildVersions[tool]
+            val version = installed ?: declared ?: return@mapNotNull null
+            val suffix = if (installed == null) " (declared)" else ""
+            "$tool $version$suffix"
+        }.joinToString(" · ")
+        val buildSource = when {
+            signals.webBuildVersions.isNotEmpty() -> "node_modules"
+            signals.webDeclaredBuildVersions.isNotEmpty() -> "package.json"
+            else -> ""
+        }
+
+        val wrapperVersion = signals.webLock.ifBlank { signals.webDeclaredManagerVersion }
+        val pluginAvailable = ide?.pluginAvailable == true
+        val failed = ide?.failed == true
+        val degraded = !pluginAvailable || failed || !ideDetected
+        val note = buildWebNote(
+            pluginAvailable = pluginAvailable,
+            failed = failed,
+            projectDetected = ideDetected,
+            extra = ide?.note,
+        )
+        val modelSource = if (ideDetected) "IDE JS/TS model" else "project files"
+
+        return ToolFacts(
+            id = WEBSTORM,
+            name = "WebStorm",
+            detected = true,
+            wrapper = signals.webLock.isNotBlank() || signals.webDeclaredManagerVersion.isNotBlank(),
+            wrapperPath = manager,
+            wrapperVersion = wrapperVersion,
+            home = executable.orEmpty(),
+            homeSource = homeSource,
+            version = managerVersion.orEmpty(),
+            versionSource = versionSource,
+            jdk = tsDisplay,
+            jdkHome = tscExecutable.orEmpty(),
+            jdkSource = tsSource,
+            localRepo = buildSummary,
+            localRepoSource = buildSource,
+            gradleUserHome = signals.webConfigs.joinToString(", "),
+            gradleUserHomeSource = "project configs",
+            modelSource = modelSource,
+            markers = signals.markers,
+            degraded = degraded,
+            note = note,
+            probing = probing,
+        )
+    }
+
+    private fun webManagerExecutable(
+        manager: String,
+        idePath: String?,
+        env: Map<String, String>,
+        homeDir: String,
+        isWindows: Boolean,
+        root: String? = null,
+    ): String? {
+        val fromIde = idePath?.takeIf { it.isNotBlank() && (File(it).isFile || File(it).name == manager) }
+        if (fromIde != null) return fromIde
+        return webToolExecutable(manager, env, homeDir, isWindows, root)
+    }
+
+    internal fun webToolExecutable(
+        toolId: String,
+        env: Map<String, String>,
+        homeDir: String,
+        isWindows: Boolean,
+        root: String? = null,
+    ): String? {
+        val binNames = if (isWindows) {
+            listOf("$toolId.cmd", "$toolId.exe", "$toolId.bat", toolId)
+        } else {
+            listOf(toolId)
+        }
+        if (!root.isNullOrBlank()) {
+            val localBin = File(File(File(root), "node_modules"), ".bin")
+            for (name in binNames) {
+                val file = File(localBin, name)
+                if (file.isFile) return file.absolutePath
+            }
+        }
+        val pathDirs = env["PATH"]
+            ?.split(File.pathSeparator)
+            ?.map { it.trim().trim('"') }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        for (dir in pathDirs) {
+            for (name in binNames) {
+                val file = File(dir, name)
+                if (file.isFile) return file.absolutePath
+            }
+        }
+        if (homeDir.isNotBlank()) {
+            val extraDirs = when (toolId) {
+                BUN -> listOf(File(homeDir, ".bun/bin"), File(homeDir, ".local/bin"))
+                PNPM -> listOf(File(homeDir, ".local/share/pnpm"), File(homeDir, ".local/bin"))
+                YARN -> listOf(File(homeDir, ".yarn/bin"), File(homeDir, ".local/bin"))
+                else -> listOf(File(homeDir, ".npm-global/bin"), File(homeDir, ".local/bin"))
+            }
+            for (dir in extraDirs) {
+                for (name in binNames) {
+                    val file = File(dir, name)
+                    if (file.isFile) return file.absolutePath
+                }
+            }
+        }
+        return null
+    }
+
+    private fun buildWebNote(
+        pluginAvailable: Boolean,
+        failed: Boolean,
+        projectDetected: Boolean,
+        extra: String?,
+    ): String {
+        val generated = when {
+            !pluginAvailable -> "JS/TS plugin unavailable — facts from project files and environment only"
+            failed -> "JS/TS IDE model read failed — facts from project files and environment only"
+            !projectDetected -> "JS/TS project not configured in the IDE — facts from project files and environment only"
+            else -> ""
+        }
+        return listOfNotNull(extra?.takeIf { it.isNotBlank() }, generated.takeIf { it.isNotBlank() })
+            .joinToString("; ")
+    }
+
     private fun venvRootFrom(signals: ProjectSignals, relative: String): File? {
         if (relative.isBlank()) return null
         val file = File(relative)
@@ -1121,7 +1532,11 @@ object PiBuildEnv {
     /** Snapshot tiers for detected tools; undetected tools add no tier. */
     fun tiers(snapshot: BuildEnvSnapshot): List<PiEnvSnapshot.Tier> =
         snapshot.tools().filter { it.detected }.map { facts ->
-            if (facts.id == PYTHON) pythonTier(facts) else toolTier(facts)
+            when (facts.id) {
+                PYTHON -> pythonTier(facts)
+                WEBSTORM -> webstormTier(facts)
+                else -> toolTier(facts)
+            }
         }
 
     private fun toolTier(facts: ToolFacts): PiEnvSnapshot.Tier {
@@ -1198,6 +1613,38 @@ object PiBuildEnv {
         return PiEnvSnapshot.Tier(facts.id, "Python build environment", lines)
     }
 
+    private fun webstormTier(facts: ToolFacts): PiEnvSnapshot.Tier {
+        val lines = buildList {
+            add("Project files: ${facts.markers.joinToString(", ").ifBlank { "none" }}")
+            add(
+                "WebStorm package manager: ${facts.wrapperPath.ifBlank { NPM }}" +
+                    (facts.wrapperVersion.takeIf { it.isNotBlank() }?.let { " (lockfile $it)" } ?: ""),
+            )
+            if (facts.home.isNotBlank()) {
+                add("WebStorm package manager executable: ${facts.home}${from(facts.homeSource)}")
+            }
+            if (facts.version.isNotBlank()) {
+                add("WebStorm version: ${facts.version}${from(facts.versionSource)}")
+            } else {
+                add("WebStorm version: unknown")
+            }
+            add("TypeScript: ${facts.jdk.ifBlank { "not detected" }}${from(facts.jdkSource)}")
+            if (facts.jdkHome.isNotBlank()) add("TypeScript compiler: ${facts.jdkHome}")
+            add("WebStorm build tools: ${facts.localRepo.ifBlank { "none detected" }}${from(facts.localRepoSource)}")
+            add(
+                "WebStorm config files: ${facts.gradleUserHome.ifBlank { "none" }}" +
+                    from(facts.gradleUserHomeSource),
+            )
+            val model = when {
+                facts.modelSource.startsWith("IDE") -> "detected"
+                else -> "not imported in the IDE"
+            }
+            add("WebStorm project model: $model${from(facts.modelSource)}")
+            if (facts.note.isNotBlank()) add("Note: ${facts.note}")
+        }
+        return PiEnvSnapshot.Tier(facts.id, "WebStorm build environment", lines)
+    }
+
     fun toJson(facts: ToolFacts): JsonObject = buildJsonObject {
         put("id", facts.id)
         put("name", facts.name)
@@ -1213,7 +1660,9 @@ object PiBuildEnv {
         put("jdkHome", facts.jdkHome)
         put("jdkSource", facts.jdkSource)
         put("localRepo", facts.localRepo)
+        put("localRepoSource", facts.localRepoSource)
         put("gradleUserHome", facts.gradleUserHome)
+        put("gradleUserHomeSource", facts.gradleUserHomeSource)
         put("projectCount", facts.projectCount?.let { JsonPrimitive(it) } ?: JsonNull)
         put("rootProject", facts.rootProject)
         put("modelSource", facts.modelSource)
@@ -1244,6 +1693,16 @@ object PiBuildEnv {
                 ?: return@runCatching null
             runCatching { method.isAccessible = true }
             method.invoke(target)
+        }.getOrNull()
+    }
+
+    private fun zeroArg(target: Any?, name: String, arg: Any?): Any? {
+        if (target == null) return null
+        return runCatching {
+            val method = target.javaClass.methods.firstOrNull { it.name == name && it.parameterCount == 1 }
+                ?: return@runCatching null
+            runCatching { method.isAccessible = true }
+            method.invoke(target, arg)
         }.getOrNull()
     }
 
@@ -1417,6 +1876,74 @@ object PiBuildEnv {
         }
     }
 
+    /** Reads the optional JS / TS plugin model without a static dependency. */
+    internal fun readWebIde(project: Project, basePath: String?): WebIdeFacts {
+        val pluginAvailable = runCatching {
+            listOf(
+                "com.intellij.javascript.nodejs.npm.NpmManager",
+                "com.intellij.javascript.nodejs.interpreter.NodeJsInterpreterManager",
+            ).any { name -> runCatching { Class.forName(name) }.isSuccess }
+        }.getOrDefault(false)
+        if (!pluginAvailable) return WebIdeFacts(pluginAvailable = false)
+        return runCatching {
+            ReadAction.compute<WebIdeFacts, Exception> {
+                val npmManager = runCatching {
+                    invokeStatic("com.intellij.javascript.nodejs.npm.NpmManager", "getInstance", project)
+                }.getOrNull()
+                val interpreterManager = runCatching {
+                    invokeStatic(
+                        "com.intellij.javascript.nodejs.interpreter.NodeJsInterpreterManager",
+                        "getInstance",
+                        project,
+                    )
+                }.getOrNull()
+                val interpreter = zeroArg(interpreterManager, "getInterpreter")
+                val cachedNodeVersion = runCatching {
+                    zeroArg(zeroArg(interpreter, "getCachedVersion"), "get")?.toString()?.takeIf { it.isNotBlank() }
+                }.getOrNull()
+                val managerRef = zeroArg(npmManager, "getPackageRef")
+                val refName = zeroArgString(managerRef, "getReferenceName")
+                val constPackage = zeroArg(managerRef, "getConstantPackage")
+                val packagePath = zeroArgString(constPackage, "getSystemDependentPath")
+                val packageName = zeroArgString(constPackage, "getName")
+                val packageVersion = runCatching {
+                    (zeroArg(constPackage, "getVersion") ?: zeroArg(constPackage, "getVersion", project))
+                        ?.toString()
+                        ?.takeIf { it.isNotBlank() }
+                }.getOrNull()
+                val detectedManager = firstNonBlank(refName, packageName).orEmpty()
+                val viteConfigured = runCatching {
+                    zeroArg(
+                        invokeStatic("com.intellij.vite.ViteConfigManager", "getInstance", project),
+                        "getConfiguration",
+                    ) != null
+                }.getOrDefault(false)
+                val webpackConfigured = runCatching {
+                    zeroArg(
+                        invokeStatic("com.intellij.webpack.WebpackConfigManager", "getInstance", project),
+                        "getConfiguration",
+                    ) != null
+                }.getOrDefault(false)
+                WebIdeFacts(
+                    pluginAvailable = true,
+                    projectDetected = detectedManager.isNotEmpty() ||
+                        interpreter != null || viteConfigured || webpackConfigured,
+                    manager = detectedManager,
+                    managerPath = packagePath.orEmpty(),
+                    managerVersion = packageVersion.orEmpty(),
+                    nodeInterpreter = zeroArgString(interpreter, "getInterpreterSystemDependentPath")
+                        ?: zeroArgString(interpreter, "getPresentableName").orEmpty(),
+                    nodeVersion = cachedNodeVersion.orEmpty(),
+                    viteConfigured = viteConfigured,
+                    webpackConfigured = webpackConfigured,
+                )
+            }
+        }.getOrElse {
+            LOG.warn("webstorm IDE model read failed (degrading): ${it.message}")
+            WebIdeFacts(pluginAvailable = true, failed = true)
+        }
+    }
+
     /**
      * Finds the configured Python SDK without static plugin dependencies:
      * project SDK first, then module SDKs (the Python plugin often attaches
@@ -1498,6 +2025,11 @@ object PiBuildEnv {
                 LOG.warn("python IDE model probe failed (degrading): ${it.message}")
                 PythonIdeFacts(pluginAvailable = true, failed = true)
             }
+        val webIde = runCatching { readWebIde(project, basePath) }
+            .getOrElse {
+                LOG.warn("webstorm IDE model probe failed (degrading): ${it.message}")
+                WebIdeFacts(pluginAvailable = true, failed = true)
+            }
         val projectSdk = runCatching {
             ReadAction.compute<SdkFacts?, Exception> {
                 ProjectRootManager.getInstance(project).projectSdk?.let {
@@ -1521,6 +2053,7 @@ object PiBuildEnv {
         val mavenProbe = probeDecision(MAVEN, mavenHomeForProbe, env, state, now)
         val gradleProbe = probeDecision(GRADLE, gradleHomeForProbe, env, state, now)
         val pythonProbes = pythonProbeSnapshot(project, signals, pythonIde, env, state, now, homeDir)
+        val webProbes = webProbeSnapshot(signals, webIde, env, state, now, homeDir)
 
         val maven = runCatching {
             ReadAction.compute<ToolFacts?, Exception> {
@@ -1565,10 +2098,52 @@ object PiBuildEnv {
             }
         }.onFailure { LOG.warn("python build env failed (degrading): ${it.message}") }.getOrNull()
 
-        val snapshot = BuildEnvSnapshot(maven = maven, gradle = gradle, python = python)
+        val webstorm = runCatching {
+            ReadAction.compute<ToolFacts?, Exception> {
+                combineWebstorm(
+                    signals = signals,
+                    ide = webIde,
+                    env = env,
+                    probes = webProbes,
+                    homeDir = homeDir,
+                )
+            }
+        }.onFailure { LOG.warn("webstorm build env failed (degrading): ${it.message}") }.getOrNull()
+
+        val snapshot = BuildEnvSnapshot(maven = maven, gradle = gradle, python = python, webstorm = webstorm)
         maybeProbeVersions(project, state, snapshot, env)
         return snapshot
     }
+
+    private fun webProbeSnapshot(
+        signals: ProjectSignals,
+        ide: WebIdeFacts,
+        env: Map<String, String>,
+        state: PiIdeEnvState,
+        now: Long,
+        homeDir: String,
+    ): WebProbeSnapshot {
+        val manager = ide.manager.takeIf { it in WEB_MANAGERS } ?: signals.webManager.ifBlank { NPM }
+        val managerExecutable = webManagerExecutable(manager, ide.managerPath, env, homeDir, OsProcess.isWindows, signals.root)
+        val tscExecutable = webToolExecutable(TYPESCRIPT, env, homeDir, OsProcess.isWindows, signals.root)
+        val targets = linkedMapOf(manager to managerExecutable, TYPESCRIPT to tscExecutable)
+        val versions = linkedMapOf<String, String>()
+        val pending = linkedSetOf<String>()
+        for ((toolId, executable) in targets) {
+            if (executable.isNullOrBlank()) continue
+            val key = webProbeKey(toolId, executable)
+            val cached = state.buildVersionProbes[key]
+            val cachedVersion = cached?.version?.takeIf { it.isNotBlank() }
+            val ttl = if (cachedVersion != null) PROBE_TTL_MS else PROBE_FAIL_TTL_MS
+            val fresh = cached != null && now - cached.atMs < ttl
+            if (cachedVersion != null) versions[toolId] = cachedVersion
+            if (!fresh) pending.add(toolId)
+        }
+        return WebProbeSnapshot(versions = versions, pending = pending)
+    }
+
+    internal fun webProbeKey(toolId: String, executable: String): String =
+        "webstorm|$toolId|${File(executable).absolutePath}"
 
     private fun pythonProbeSnapshot(
         project: Project,
@@ -1662,6 +2237,8 @@ object PiBuildEnv {
                     if (project.isDisposed) break
                     if (tool.id == PYTHON) {
                         probePythonTools(project, state, tool, env)
+                    } else if (tool.id == WEBSTORM) {
+                        probeWebTools(project, state, tool, env)
                     } else {
                         val executable = probeExecutable(
                             tool.id,
@@ -1718,6 +2295,32 @@ object PiBuildEnv {
         }
     }
 
+    private fun probeWebTools(
+        project: Project,
+        state: PiIdeEnvState,
+        tool: ToolFacts,
+        env: Map<String, String>,
+    ) {
+        val homeDir = System.getProperty("user.home") ?: ""
+        val root = project.basePath
+        val targets = linkedMapOf(
+            tool.wrapperPath.ifBlank { NPM } to tool.home.ifBlank { null },
+            TYPESCRIPT to webToolExecutable(TYPESCRIPT, env, homeDir, OsProcess.isWindows, root),
+        )
+        val now = System.currentTimeMillis()
+        for ((toolId, executable) in targets) {
+            if (project.isDisposed) break
+            if (executable.isNullOrBlank()) continue
+            val key = webProbeKey(toolId, executable)
+            val cached = state.buildVersionProbes[key]
+            val cachedVersion = cached?.version?.takeIf { it.isNotBlank() }
+            val ttl = if (cachedVersion != null) PROBE_TTL_MS else PROBE_FAIL_TTL_MS
+            if (cached != null && now - cached.atMs < ttl) continue
+            val version = runCatching { probeVersion(toolId, executable) }.getOrNull()
+            state.buildVersionProbes[key] = CachedProbe(version, System.currentTimeMillis())
+        }
+    }
+
     internal fun probeKey(toolId: String, executable: String): String =
         "$toolId|${File(executable).absolutePath}"
 
@@ -1743,6 +2346,8 @@ object PiBuildEnv {
             UV -> if (isWindows) listOf("uv.exe", "uv.cmd", "uv.bat", "uv") else listOf("uv")
             POETRY -> if (isWindows) listOf("poetry.exe", "poetry.cmd", "poetry.bat", "poetry") else listOf("poetry")
             CONDA -> if (isWindows) listOf("conda.exe", "conda.cmd", "conda") else listOf("conda")
+            NPM, PNPM, YARN, BUN, TYPESCRIPT ->
+                if (isWindows) listOf("$toolId.cmd", "$toolId.exe", "$toolId.bat", toolId) else listOf(toolId)
             else -> emptyList()
         }
         home?.takeIf { it.isNotBlank() }?.let { dir ->
@@ -1834,6 +2439,7 @@ object PiBuildEnv {
         MAVEN -> listOf(executable, "-v")
         GRADLE -> listOf(executable, "--version")
         PYTHON, PIP, UV, POETRY, CONDA -> listOf(executable, "--version")
+        NPM, PNPM, YARN, BUN, TYPESCRIPT -> listOf(executable, "--version")
         else -> listOf(executable, "--version")
     }
 
