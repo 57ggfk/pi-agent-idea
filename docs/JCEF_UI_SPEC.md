@@ -147,6 +147,15 @@
 - **反例**：在 `input`/`keyup`/粘贴里按 `text.endsWith("+")` 任意扫描并触发；把 `+` 留在输入框再打开菜单；把 `a+b`、`foo(+` 或 IME 组合中的 `+` 当触发键；触发后让 Options / 模型选择器留在加号菜单背后；Esc 一次性把所有层全关掉。
 - **验证**：`web/src/lib/composerPlusTrigger.test.ts` 覆盖行首、空白/换行、标点、选区、IME/修饰键/重复/非 `+` 键与已打开状态；`web/e2e/plus-trigger.spec.ts` 断言真实键入后的菜单可见性、草稿内容、caret 位置、普通文本保留 `+`、IME 与粘贴不触发、Options / 模型 / 思考选择器互斥，以及 Esc 与 `@` / `/` 的分层关闭；现有 `plus-menu.spec.ts` 守住点击打开、键盘导航与菜单几何。粘贴不是 `keydown`，只按普通文本进入草稿，不触发菜单。
 
+
+### R20 — Composer 内 Ctrl+Z 必须撤销最近一次编辑（2026-12-26，P0）
+
+- **问题**：JCEF / Chromium 的 textarea 原生 undo 只覆盖浏览器自己写入的输入；Composer 的折叠粘贴、IME 组合提交、IDE 注入草稿走 React `setText` 直接改受控值，会清空或跳过原生 undo 栈，于是焦点在输入框时按 `Ctrl+Z` 偶尔「无反应」或退到 IDE 全局 Undo。另有 JCEF/IDE 快捷键链路中部分按键可能先到 IDE action 层，因此修复必须只在 Composer 输入框获得焦点时生效，不能做全局键位劫持或改绑其他键。
+- **规则**：① `Ctrl+Z` / `Cmd+Z` 只在 Composer 的 textarea 自身处理（不挂 document/window 全局捕获、不改 `plugin.xml` 键位），焦点在别处时完全放行 IDE 全局 Undo；②普通键入与普通粘贴继续交给浏览器原生 undo，不拦截；③对绕过原生栈的受控写入（折叠粘贴、IME 提交、注入草稿）记录写入前快照，在 textarea 的 `onKeyDown` 里恢复文本、选区与粘贴 chip 映射，并同步清理失效的原生栈引用；④IME 组合中本级不抢键，组合结束后的短窗口由 Composer 栈接管，避免 Chromium 挂起组合 undo 条目造成「无反应」。
+- **反例**：在 `window` 上 `preventDefault` 所有 `Ctrl+Z`；把 `Ctrl+Z` 重映射为 `Ctrl+Y` 或别的键；用 `execCommand("undo")` 替代受控状态恢复（会与 React 状态脱节）；发送/重置草稿后仍保留旧撤销历史。
+- **验证**：`web/e2e/composer-undo.spec.ts` 在真实浏览器中断言键入、粘贴、折叠粘贴各撤销一步，IME 提交撤销回提交前文本，焦点离开 Composer 时事件不被 `preventDefault`；`web/src/lib/composerUndo.test.ts` 覆盖快捷键判定与快照栈；真机 JCEF CDP 探针验证折叠粘贴 / IME 路径的 `Ctrl+Z` 行为。
+
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；
