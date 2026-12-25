@@ -57,8 +57,9 @@ internal object PiContextActions {
 
 /**
  * Adds the terminal / run-console selection (or last 200 lines) to pi as a
- * context block. Registered on ConsoleView.PopupMenu, Terminal.CopyMenu,
- * Terminal.PopupMenu and TerminalToolWindow.TabMenu.
+ * context block. Registered on ConsoleView.PopupMenu (run/debug console),
+ * Terminal.OutputContextMenu / Terminal.ReworkedTerminalContextMenu (terminal
+ * right-click) and TerminalToolwindowActionGroup (terminal tab menu).
  */
 class AddTerminalToPi : AnAction() {
 
