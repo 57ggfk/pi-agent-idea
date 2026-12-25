@@ -110,6 +110,30 @@
 - **规则**：①聊天列 `.message-list` 与会话列表 `.sessions-list`、会话工具栏 `.sessions-toolbar` 的留白统一为 **10px**（与管理页 `.manage-content` 一致），不再用 `--col-gutter`（16px）或硬编码 20px；②内容列封顶 `--content-max` 从 1040px 降到 **900px**，宽面板下列宽不超过 900px、左右由 `margin: 0 auto` 均分，窄面板下列宽≈满宽、留白≈10px；③移除窄窗（≤480px）对会话/聊天列的 gutter 切换，统一 10px。
 - **验证**：`web/e2e/chat-area-width.spec.ts` 断言 1100/1280/1440px下列宽 ≤900 且左右对称；480px 下聊天列与输入框留白 ≈10px；1280px 下会话列表容器与聊天列容器左/右边缘一致（≤1px）；`layout.spec.ts` / `layout-regressions.spec.ts` 全档无横向溢出。
 
+### R14 — 渲染内容放大查看必须可读、可选、可控（2026-12-25，P1）
+
+- **问题/反例**：把普通代码块源码模式也挂上放大入口；用 `pointerdown` 拖拽平移代替文本选择，导致用户拖选文字变成平移；放大后只显示截图或 `user-select: none` 文本，无法选中复制；全屏层不拦截滚轮导致背后 transcript 滚动；360px 工具窗下工具栏按钮溢出遮罩。
+- **规则**：①可渲染块与用户/Agent 整条消息必须有放大入口；普通代码块与可渲染块的源码模式不得显示放大入口；②全屏遮罩层沿用图片预览的放大/缩小/重置/ESC/遮罩关闭模型；③文本内容不做拖拽平移，使用原生滚动条访问放大区域，放大后必须保留原生文本选择与复制；④查看层与操作按钮四边必须在视口/`.app` 内，页面不得出现横向溢出。
+- **验证**：`web/e2e/reading-experience.spec.ts` 在 360px / 430px 下断言 `reading-preview-dialog` 与工具栏按钮 rect 在视口内；点击放大后内容 rect 宽度增加；在放大层内拖选文本并点击选区工具条复制，剪贴板精确等于选区；切换源码模式后 `.block-zoom-btn` 消失；ESC/遮罩关闭且内容点击不关闭。
+
+### R15 — 选区工具条只服务选区，不抢原生交互（2026-12-25，P1）
+
+- **问题/反例**：在按钮、输入框、操作栏上弹出选区工具条；工具条出现后 `preventDefault` 全局 pointerdown/scroll，导致无法拖选、滚轮失效或代码块按钮点不动；点击引用覆盖 Composer 草稿或自动发送；工具条跑出窄窗口。
+- **规则**：①工具条只在用户/Agent 消息正文（及放大查看内容）的非空文本选区出现，且只有「复制」「引用」两个动作；②复制内容精确等于选区；引用以引用格式追加到 Composer，保留已有草稿且不自动发送；③选区收起、点击外部、滚动、窗口 resize 时关闭；工具条按钮自身 `mousedown` 只保选区，不阻断其它 pointer/scroll；④工具条按 `.app` 实测 rect 夹取，四边不得越界，不覆盖 Composer。
+- **验证**：`web/e2e/reading-experience.spec.ts` 断言工具条按钮数恰为 2、rect 在 `.app` 内；在用户与 Agent 消息中分别选择文本并断言剪贴板精确值；已有草稿时引用后值为 `草稿\n\n> 选区` 且消息数不变；点击外部/收起选区/滚动后工具条消失；选区存在时代码块 Copy Markdown 仍可点击、消息列表仍可滚动。
+
+### R16 — 块级复制 Markdown 必须保留原始写法并区别于复制源码（2026-12-25，P1）
+
+- **问题/反例**：从渲染 DOM 的 `textContent` 反推 Markdown，丢失代码语言围栏、GFM 表格管道、Mermaid/SVG 围栏、LaTeX `$$` 定界符；把「复制源码」改名为「复制 Markdown」导致内容体与完整块语义混淆；无源块仍渲染一个点了没反应的复制按钮。
+- **规则**：①消息悬浮工具条现有 copy 入口明确命名为「复制 Markdown」，用户与 Agent 消息都覆盖，不新增重复消息级复制按钮；②块级 `.block-actions` 的「复制 Markdown」必须从原始 Markdown 顶层 token 的 `raw` 取源，保留完整围栏/表格/定界符；③「复制源码」继续只复制图形/公式内容体，与「复制 Markdown」并存且可区分；④没有 Markdown 源的块不渲染复制按钮；⑤用户消息与 Agent 消息内的块行为一致。
+- **验证**：`web/src/lib/markdownBlocks.test.ts` 断言代码围栏/表格/Mermaid/SVG/LaTeX/`$$`/脚注源与无源；`web/src/components/Markdown.reading.test.tsx` 断言点击按钮写入精确 Markdown、无源无按钮；`web/e2e/reading-experience.spec.ts` 在用户和 Agent 消息中分别断言剪贴板完整值与「复制源码」不同，消息级 `act-copy` 的 `aria-label`/`title` 为「复制 Markdown」且只出现一次。
+
+### R17 — 块级操作栏不得侵入正文文本流与点击热区（2026-12-25，P1）
+
+- **问题/反例**：给顶层 Markdown token 包 `.md-block` 后，把悬浮操作条放在块内右上角，带来多处回归：① 用户气泡里 `.item-body p` 的 `margin-bottom: 10px` 不再与容器边距折叠，单行「好的」气泡从 30.8px 涨到 40.8px；② 按钮文字进入 `.item-body.textContent`，破坏「气泡文本精确等于发送内容」的断言；③ 操作条覆盖行内文件链接的点击中心，`.file-link` 被 `Zoom` 按钮拦截；④ 在代码行上拖选时，选区工具条把鼠标拖动的后续事件误判为外部点击，测试卡到超时；⑤ 把块级操作条统一放到块上方外侧后，短用户气泡首个块的按钮又盖住消息级 `act-copy` / `act-quote` / `act-zoom` 的点击中心。
+- **规则**：①块级操作条默认绝对定位在块**上方外侧**（`bottom: 100%`），不得占用正文行盒、不得遮住正文与链接；只在 `wireBlockActions` 判定该块被持续悬停并加上 `is-actions-visible` 后才给 `pointer-events: auto`，避免 hover 瞬间抢走正文链接/消息工具栏的点击；②注入的按钮文案不得成为消息正文 `textContent` 的一部分（用 `aria-label` / `title` + `data-label` + CSS `::before { content: attr(data-label) }` 呈现可见文字与 ✓/✗ 反馈）；③`.md-block` 包装不能改变原 `.item-body > :last-child` 的边距归零语义，需按 `.item-body .markdown > .md-block:last-child` 精确补偿；④选区工具条对正在进行的指针拖拽（`pointerdown` 到 `pointerup` 之间）不判外部点击，也不 `preventDefault` 影响原生拖选。
+- **验证**：`web/e2e/ui-polish.spec.ts` 单行气泡 ≤32px 且文本精确；`web/e2e/link-context-menu.spec.ts` pi-path 链接左键可达；`web/e2e/code-block-header.spec.ts` 代码拖选不串行号；`web/e2e/message-actions.spec.ts` 与 `skill-reference.spec.ts` 消息级复制/引用/编辑可点；`web/e2e/reading-experience.spec.ts` 块级操作栏可见可点且选区工具条正常。
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；

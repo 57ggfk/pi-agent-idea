@@ -1,4 +1,5 @@
 import katex from "katex";
+import { markLatexSource } from "./katexInline";
 
 /**
  * 围栏公式块（```latex / ```math）—— spec 040 承诺「实现期顺带让扩展识别
@@ -35,7 +36,8 @@ export function renderLatexDisplay(source: string): string | null {
   const src = latexSourceOf(source);
   if (!src) return null;
   try {
-    return katex.renderToString(src, { displayMode: true, throwOnError: true });
+    const html = katex.renderToString(src, { displayMode: true, throwOnError: true });
+    return markLatexSource(html, src, true);
   } catch {
     return null;
   }

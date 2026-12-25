@@ -21,6 +21,8 @@ import TooltipHost, { tip } from "./components/Tooltip";
 import { requestRepaint } from "./lib/repaint";
 import ProviderSetupCard from "./components/ProviderSetupCard";
 import ImagePreview from "./components/ImagePreview";
+import ReadingPreview from "./components/ReadingPreview";
+import SelectionToolbar from "./components/SelectionToolbar";
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -223,6 +225,8 @@ export default function App() {
           <StatusBar />
           <ConfirmDialog />
           <ImagePreview />
+          <ReadingPreview />
+          <SelectionToolbar />
         </div>
       )}
     </ErrorBoundary>

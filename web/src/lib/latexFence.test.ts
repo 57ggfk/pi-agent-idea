@@ -51,6 +51,11 @@ describe("renderLatexDisplay", () => {
     expect(html).toContain('class="katex"');
   });
 
+  it("stamps the normalized source so copy-source does not depend on stripped MathML", () => {
+    const html = renderLatexDisplay("\n  E = mc^2  \n");
+    expect(html).toContain('data-latex-source="E = mc^2"');
+  });
+
   it("normalizes the source before rendering", () => {
     expect(renderLatexDisplay("\n  x^2  \n")).toBe(renderLatexDisplay("x^2"));
   });

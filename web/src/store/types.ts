@@ -1483,10 +1483,10 @@ export function itemsFromMessages(messages: unknown[]): ChatItem[] {
 }
 
 // ---------------------------------------------------------------------------
-// Message-level actions (copy / quote / regenerate / edit)
+// Message-level actions (copy / quote / zoom / regenerate / edit)
 // ---------------------------------------------------------------------------
 
-export type MessageAction = "copy" | "quote" | "fork" | "regenerate" | "edit";
+export type MessageAction = "copy" | "quote" | "zoom" | "fork" | "regenerate" | "edit";
 
 /** Everything about the *conversation* that decides which actions apply. */
 export interface ActionContext {
@@ -1600,7 +1600,8 @@ export function actionsForItem(item: ChatItem, ctx: ActionContext): MessageActio
     return actions;
   }
 
-  const actions: MessageAction[] = ["copy", "quote"];
+  // Copy/quote/zoom all need text; a pure-image item skips them above.
+  const actions: MessageAction[] = ["copy", "quote", "zoom"];
   if (canFork) actions.push("fork");
   if (item.role === "assistant" && ctx.isLastAssistant && idle) {
     actions.push("regenerate");

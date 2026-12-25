@@ -599,6 +599,38 @@ button {
   pointer-events: auto;
 }
 
+/* Issue #38: every top-level rendered Markdown token gets a wrapper so its
+   original source and zoom action can travel with it. Ordinary blocks reveal
+   their action bar inside the top-right corner on hover; code blocks keep
+   their own static header bar instead. */
+.markdown .md-block {
+  position: relative;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.md-block-actions {
+  bottom: 100%;
+  right: 0;
+  padding: 0;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease-in-out, visibility 0s linear 0.12s;
+}
+
+.md-block-actions .block-action-btn::before {
+  content: attr(data-label);
+  font-size: 11px;
+}
+
+.md-block.is-actions-visible > .md-block-actions {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+
 /* Clickable path[:line] references inside messages */
 .file-link {
   color: var(--accent);
@@ -2082,6 +2114,138 @@ button {
   cursor: zoom-in;
 }
 
+/* Reading preview (Issue #38): a portal over the transcript. The content is
+   real DOM text, not an image; zoom is a transform on a fixed-width column
+   with the canvas dimensions scaled to match so native scrollbars reach it. */
+.reading-preview-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(8, 12, 20, 0.6);
+}
+
+.reading-preview-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: min(960px, 100%);
+  height: min(88vh, 820px);
+  max-height: 100%;
+  min-height: 0;
+  padding: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow-pop);
+  outline: none;
+  overflow: hidden;
+}
+
+.reading-preview-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  flex: 0 0 auto;
+}
+
+.reading-preview-title {
+  flex: 1 1 100px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.reading-preview-bar .icon-btn {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+}
+
+.reading-preview-scale {
+  min-width: 42px;
+  text-align: center;
+  font-size: 11px;
+}
+
+.reading-preview-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.reading-preview-canvas {
+  position: relative;
+  min-width: 0;
+}
+
+.reading-preview-content {
+  width: min(760px, calc(100vw - 72px));
+  max-width: none;
+  margin: 0;
+  padding: 12px;
+  transform-origin: top left;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.selection-toolbar {
+  position: fixed;
+  z-index: 85;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  white-space: nowrap;
+}
+
+.selection-toolbar-btn {
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-input);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.selection-toolbar-btn:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.selection-toolbar-btn[data-state="ok"] {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.selection-toolbar-btn[data-state="fail"] {
+  border-color: var(--error);
+  color: var(--error);
+}
+
 /* Provider credential form (012 US5/US6) and the post-install step. */
 .provider-form {
   display: flex;
@@ -2622,6 +2786,18 @@ button {
 }
 
 .item-body > *:last-child {
+  margin-bottom: 0;
+}
+
+.item-body > .md-block:first-child > :first-child {
+  margin-top: 0;
+}
+
+.item-body .markdown > .md-block:last-child > :last-child {
+  margin-bottom: 0;
+}
+
+.item-body .markdown > .md-block:last-child.has-block-actions > :nth-last-child(2) {
   margin-bottom: 0;
 }
 

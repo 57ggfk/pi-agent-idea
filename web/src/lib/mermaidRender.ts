@@ -101,7 +101,7 @@ export function mermaidBuiltInTheme(): "dark" | "default" | null {
 }
 
 const svgCache = new Map<string, string | null>();
-const inFlight = new Set<string>();
+const inFlight = new Map<string, Promise<string | null>>();
 let seq = 0;
 
 /**
@@ -127,36 +127,40 @@ function sweepOrphanErrorNodes() {
 export async function renderMermaid(text: string, theme = currentMermaidTheme()): Promise<string | null> {
   const key = `${theme}${text}`;
   if (svgCache.has(key)) return svgCache.get(key) ?? null;
-  if (inFlight.has(key)) return null;
-  inFlight.add(key);
-  try {
-    const mermaid = await loadMermaid(theme);
-    // 040 #5: parse BEFORE render. mermaid.render injects its error node
-    // into <body> before throwing, so broken source must never reach it —
-    // a rejected parse is our own degrade signal, no DOM side effects.
-    await mermaid.parse(text);
-    const id = `pi-mermaid-${++seq}`;
-    const { svg } = await mermaid.render(id, text);
-    const clean = DOMPurify.sanitize(svg, {
-      USE_PROFILES: { svg: true, svgFilters: true },
-      ADD_TAGS: ["foreignObject"],
-      ADD_ATTR: ["viewBox", "xmlns", "xmlns:xlink", "style", "transform-origin"],
-    });
-    // 040 #5, second leak path: mermaid 12 does not always throw on broken
-    // source — render() sometimes RESOLVES with its own error diagram
-    // ("Syntax error in text"). Treat that as a failure too, or the error
-    // diagram gets cached as a valid figure and shown inside the message.
-    const value = clean.includes("<svg") && !clean.includes("Syntax error in text") ? clean : null;
-    svgCache.set(key, value);
-    return value;
-  } catch {
-    // US2: syntax errors degrade to the source block — cache the failure so
-    // streaming does not re-render the same broken prefix every frame.
-    // Belt and braces: sweep anything mermaid still leaked into <body>.
-    sweepOrphanErrorNodes();
-    svgCache.set(key, null);
-    return null;
-  } finally {
-    inFlight.delete(key);
-  }
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+  const render = (async () => {
+    try {
+      const mermaid = await loadMermaid(theme);
+      // 040 #5: parse BEFORE render. mermaid.render injects its error node
+      // into <body> before throwing, so broken source must never reach it —
+      // a rejected parse is our own degrade signal, no DOM side effects.
+      await mermaid.parse(text);
+      const id = `pi-mermaid-${++seq}`;
+      const { svg } = await mermaid.render(id, text);
+      const clean = DOMPurify.sanitize(svg, {
+        USE_PROFILES: { svg: true, svgFilters: true },
+        ADD_TAGS: ["foreignObject"],
+        ADD_ATTR: ["viewBox", "xmlns", "xmlns:xlink", "style", "transform-origin"],
+      });
+      // 040 #5, second leak path: mermaid 12 does not always throw on broken
+      // source — render() sometimes RESOLVES with its own error diagram
+      // ("Syntax error in text"). Treat that as a failure too, or the error
+      // diagram gets cached as a valid figure and shown inside the message.
+      const value = clean.includes("<svg") && !clean.includes("Syntax error in text") ? clean : null;
+      svgCache.set(key, value);
+      return value;
+    } catch {
+      // US2: syntax errors degrade to the source block — cache the failure so
+      // streaming does not re-render the same broken prefix every frame.
+      // Belt and braces: sweep anything mermaid still leaked into <body>.
+      sweepOrphanErrorNodes();
+      svgCache.set(key, null);
+      return null;
+    } finally {
+      inFlight.delete(key);
+    }
+  })();
+  inFlight.set(key, render);
+  return render;
 }

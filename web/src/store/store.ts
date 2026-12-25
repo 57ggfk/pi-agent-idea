@@ -91,6 +91,7 @@ import { perfMark } from "../lib/perf";
 import { withTimeout } from "../lib/timeout";
 import { copyText } from "../lib/clipboard";
 import { i18n, initI18n, isRegistered } from "../i18n";
+import type { ReadingPreviewPayload } from "../lib/readingPreview";
 
 /** Shorthand for store-side (non-React) copy; English falls out of the base bundle. */
 const t = i18n.t.bind(i18n);
@@ -722,6 +723,8 @@ interface PiStore {
   providerStep: "hidden" | "offered";
   /** Open image preview request (012 US7, T139): which block to show. */
   imagePreview: { itemId: number; blockIndex: number } | null;
+  /** Rendered block / whole-message reading preview (Issue #38). */
+  readingPreview: ReadingPreviewPayload | null;
   /** Composer-side preview request (018 US2): the images live in the
    *  composer's local state, so a click hands the modal the list itself. */
   composerPreview: { images: Array<{ src: string; label: string }>; index: number } | null;
@@ -922,6 +925,9 @@ interface PiStore {
   /** Image preview (012 US7). */
   openImagePreview(itemId: number, blockIndex: number): void;
   closeImagePreview(): void;
+  /** Reading preview (Issue #38): rendered block or whole message. */
+  openReadingPreview(payload: ReadingPreviewPayload): void;
+  closeReadingPreview(): void;
   /** Composer image preview (018 US2). */
   openComposerPreview(images: Array<{ src: string; label: string }>, index: number): void;
   closeComposerPreview(): void;
@@ -943,6 +949,8 @@ interface PiStore {
   clearPendingPrompt(): void;
   /** Puts the message into the composer as a blockquote, after the draft. */
   quoteToComposer(item: ChatItem): void;
+  /** Appends a selected snippet as a blockquote, after the draft. */
+  quoteSelectionToComposer(text: string): void;
   /** Branches at the last user message and re-answers it (FR-008). */
   regenerate(): Promise<void>;
   /** Opens edit-and-resend for a message without touching the transcript yet. */
@@ -1235,6 +1243,7 @@ export const usePiStore = create<PiStore>((set, get) => {
     set({
       pendingPrompt: null,
       editing: null,
+      readingPreview: null,
       queue: { items: [], paused: false, pauseReason: null, drift: false },
       composerResetSeq: get().composerResetSeq + 1,
       // 006 FR-015: a new conversation must not inherit the old outline or
@@ -1858,6 +1867,7 @@ export const usePiStore = create<PiStore>((set, get) => {
     setupGate: { needsSetup: false, state: "loading" },
     providerStep: "hidden",
     imagePreview: null,
+    readingPreview: null,
     composerPreview: null,
     manageTab: "packages",
     sources: emptySources(),
@@ -2929,6 +2939,14 @@ export const usePiStore = create<PiStore>((set, get) => {
       set({ imagePreview: null });
     },
 
+    openReadingPreview(payload: ReadingPreviewPayload) {
+      set({ readingPreview: payload });
+    },
+
+    closeReadingPreview() {
+      set({ readingPreview: null });
+    },
+
     openComposerPreview(images: Array<{ src: string; label: string }>, index: number) {
       set({ composerPreview: { images, index } });
     },
@@ -3391,6 +3409,11 @@ export const usePiStore = create<PiStore>((set, get) => {
       const source = itemToMarkdownSource(item);
       if (!source) return;
       pushPendingPrompt(quoteMarkdownSource(source), "quote");
+    },
+
+    quoteSelectionToComposer(text) {
+      if (text.trim().length === 0) return;
+      pushPendingPrompt(quoteMarkdownSource(text), "quote");
     },
 
     async regenerate() {

@@ -3132,6 +3132,35 @@ export class MockBridge implements Bridge {
               "```svg\n" +
               '<svg viewBox="0 0 20 20" width="20"><script>alert(1)</script></svg>\n' +
               "```"
+              : this.mdKnob === "reading"
+                ? [
+                    "Reading sample SELECT_ME.",
+                    "",
+                    "| A | B |",
+                    "| --- | --- |",
+                    "| 1 | 2 |",
+                    "",
+                    "```ts",
+                    "const answer = 42;",
+                    "```",
+                    "",
+                    "```mermaid",
+                    "graph TD;",
+                    "  A --> B;",
+                    "```",
+                    "",
+                    "```svg",
+                    '<svg viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="10" r="8"></circle></svg>',
+                    "```",
+                    "",
+                    "```latex",
+                    "E = mc^2",
+                    "```",
+                    "",
+                    "$$",
+                    "\\sum_{i=1}^{2} i",
+                    "$$",
+                  ].join("\n")
               : this.mdKnob === "csv" || this.mdKnob === "csv-big" || this.mdKnob === "csv-wide"
                 ? // 050: the delimited-text fixtures — see csvScenarioText.
                   csvScenarioText(this.mdKnob ?? "")
