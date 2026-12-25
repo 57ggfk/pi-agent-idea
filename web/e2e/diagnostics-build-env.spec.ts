@@ -92,3 +92,53 @@ test("the card survives a 360px panel without overflowing (041 FR-007)", async (
     expect(row.height).toBeGreaterThan(8);
   }
 });
+
+test("the card shows Python interpreter, uv environment and tools (041 phase 2)", async ({ page }) => {
+  await openDiagnostics(page, "buildenv=python");
+
+  await expect(page.getByTestId("env-python-version")).toHaveText("3.12.3");
+  await expect(page.getByTestId("env-python-wrapper")).toContainText("uv");
+  await expect(page.getByTestId("env-python-home-full")).toContainText("/tmp/mock-home/proj/.venv/bin/python");
+  await expect(page.getByTestId("env-python-env-path-full")).toContainText("/tmp/mock-home/proj/.venv");
+  await expect(page.getByTestId("env-python-manager")).toContainText("uv 0.11.3");
+  await expect(page.getByTestId("env-python-tools")).toContainText("pip 24.0");
+  await expect(page.getByTestId("env-python-tools")).toContainText("uv 0.11.3");
+  await expect(page.getByTestId("env-python-model")).toContainText("detected");
+});
+
+test("missing Python plugin facts degrade visibly, never blank (041 phase 2)", async ({ page }) => {
+  await openDiagnostics(page, "buildenv=python-missing");
+
+  await expect(page.getByTestId("env-python-version")).toHaveText("unknown");
+  await expect(page.getByTestId("env-python-wrapper")).toHaveText("no virtual environment");
+  await expect(page.getByTestId("env-python-home")).toHaveText("not found");
+  await expect(page.getByTestId("env-python-env-path")).toHaveText("unknown");
+  await expect(page.getByTestId("env-python-manager")).toHaveText("not resolved");
+  await expect(page.getByTestId("env-python-tools")).toHaveText("unknown");
+  await expect(page.getByTestId("env-python-model")).toHaveText("not imported in the IDE");
+  await expect(page.getByTestId("env-python-note")).toContainText("plugin unavailable");
+});
+
+test("the Python row survives a 360px panel without overflowing (041 phase 2)", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  await openDiagnostics(page, "buildenv=python");
+
+  const r = await page.evaluate(() => {
+    const de = document.documentElement;
+    const card = document.querySelector('[data-testid="manage-env"]')!.getBoundingClientRect();
+    const row = document.querySelector('[data-testid="env-python"]')!.getBoundingClientRect();
+    return {
+      overflow: de.scrollWidth - de.clientWidth,
+      cardLeft: card.left,
+      cardRight: card.right,
+      rowLeft: row.left,
+      rowRight: row.right,
+      rowHeight: row.height,
+    };
+  });
+
+  expect(r.overflow, "the document overflows horizontally").toBeLessThanOrEqual(0);
+  expect(r.rowLeft).toBeGreaterThanOrEqual(r.cardLeft - 0.5);
+  expect(r.rowRight).toBeLessThanOrEqual(r.cardRight + 0.5);
+  expect(r.rowHeight).toBeGreaterThan(8);
+});

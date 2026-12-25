@@ -787,6 +787,11 @@ export const zh: Dict = {
   "manage.env.buildEnv.projects_one": "{{count}} 个项目",
   "manage.env.buildEnv.projects_other": "{{count}} 个项目",
   "manage.env.buildEnv.root": "根项目 {{project}}",
+  "manage.env.buildEnv.interpreter": "解释器",
+  "manage.env.buildEnv.envPath": "环境路径",
+  "manage.env.buildEnv.manager": "环境管理器",
+  "manage.env.buildEnv.tools": "工具",
+  "manage.env.buildEnv.noVenv": "无虚拟环境",
 
   // -- MCP 分区（此前整片硬编码英文，与同页中文文案混排）----------------------
   "manage.mcp.refresh": "刷新",

@@ -1559,6 +1559,62 @@ export class MockBridge implements Bridge {
                   probing: false,
                 },
               ]
+            : buildEnv === "python"
+              ? [
+                  {
+                    id: "python",
+                    name: "Python",
+                    detected: true,
+                    wrapper: true,
+                    wrapperPath: "uv",
+                    wrapperVersion: "",
+                    home: `${home}/proj/.venv/bin/python`,
+                    homeSource: "project .venv",
+                    version: "3.12.3",
+                    versionSource: "pyvenv.cfg",
+                    jdk: "uv 0.11.3",
+                    jdkHome: `${home}/.local/bin/uv`,
+                    jdkSource: "resolved executable",
+                    localRepo: "pip 24.0 · uv 0.11.3",
+                    localRepoSource: "probed",
+                    gradleUserHome: `${home}/proj/.venv`,
+                    gradleUserHomeSource: "project .venv",
+                    projectCount: null,
+                    rootProject: "",
+                    modelSource: "IDE Python model",
+                    degraded: false,
+                    note: "",
+                    probing: false,
+                  },
+                ]
+              : buildEnv === "python-missing"
+                ? [
+                    {
+                      id: "python",
+                      name: "Python",
+                      detected: true,
+                      wrapper: false,
+                      wrapperPath: "",
+                      wrapperVersion: "",
+                      home: "",
+                      homeSource: "",
+                      version: "",
+                      versionSource: "",
+                      jdk: "",
+                      jdkHome: "",
+                      jdkSource: "",
+                      localRepo: "",
+                      localRepoSource: "",
+                      gradleUserHome: "",
+                      gradleUserHomeSource: "",
+                      projectCount: null,
+                      rootProject: "",
+                      modelSource: "project files",
+                      degraded: true,
+                      note: "Python plugin unavailable — facts from project files and environment only",
+                      probing: false,
+                    },
+                  ]
             : buildEnv === "missing"
               ? [
                   {

@@ -800,6 +800,11 @@ export const en = {
   "manage.env.buildEnv.projects_one": "{{count}} project",
   "manage.env.buildEnv.projects_other": "{{count}} projects",
   "manage.env.buildEnv.root": "root {{project}}",
+  "manage.env.buildEnv.interpreter": "interpreter",
+  "manage.env.buildEnv.envPath": "environment path",
+  "manage.env.buildEnv.manager": "environment manager",
+  "manage.env.buildEnv.tools": "tools",
+  "manage.env.buildEnv.noVenv": "no virtual environment",
 
   // -- MCP partition (the whole panel used to be hardcoded English while the
   //    rest of the manage view is localized — same page, two languages) ------

@@ -34,6 +34,14 @@ class PiBuildEnvTest {
         file.deleteOnExit()
     }
 
+    private fun writeExecutable(root: File, relative: String, text: String = "#!/bin/sh\n"): File {
+        val file = File(root, relative)
+        file.parentFile?.mkdirs()
+        file.writeText(text)
+        file.deleteOnExit()
+        return file
+    }
+
     private fun normalized(path: String): String = path.replace('\\', '/')
 
     private val mavenSignals = PiBuildEnv.ProjectSignals(
@@ -729,5 +737,485 @@ class PiBuildEnvTest {
         val array = PiBuildEnv.diagnosticsJson(PiBuildEnv.BuildEnvSnapshot(maven = maven))
         assertEquals(1, array.size)
         assertEquals("maven", array[0].jsonObject["id"]!!.jsonPrimitive.content)
+    }
+
+    // ---------------------------------------------------------------------
+    // Issue #41 phase 2: Python build environment
+    // ---------------------------------------------------------------------
+
+    @Test
+    fun `python project scan detects markers and environment dirs`() {
+        val uvRoot = tempDir()
+        write(uvRoot, "pyproject.toml", "[project]\nname = \"demo\"\n[tool.uv]\n")
+        write(uvRoot, "uv.lock", "version = 1\n")
+        val uv = PiBuildEnv.scanProject(uvRoot)
+        assertTrue(uv.python)
+        assertTrue(uv.pythonUv)
+        assertFalse(uv.pythonPoetry)
+        assertTrue("pyproject.toml" in uv.pythonMarkers)
+        assertTrue("uv.lock" in uv.pythonMarkers)
+
+        val venvRoot = tempDir()
+        write(venvRoot, "requirements.txt", "requests\n")
+        write(venvRoot, ".venv/pyvenv.cfg", "home = /usr/bin\nversion = 3.12.3\nvirtualenv = 20.25.0\n")
+        val venv = PiBuildEnv.scanProject(venvRoot)
+        assertTrue(venv.python)
+        assertEquals(".venv", venv.pythonVenvPath)
+        assertEquals("3.12.3", venv.pythonVenvVersion)
+        assertTrue(venv.pythonVirtualenv)
+        assertFalse(venv.pythonUv)
+        assertTrue("requirements.txt" in venv.pythonMarkers)
+
+        val condaRoot = tempDir()
+        write(condaRoot, "environment.yml", "name: demo\n")
+        write(condaRoot, "conda-meta/history", "")
+        val conda = PiBuildEnv.scanProject(condaRoot)
+        assertTrue(conda.python)
+        assertTrue(conda.pythonConda)
+        assertEquals(".", conda.pythonCondaPath)
+        assertTrue("environment.yml" in conda.pythonMarkers)
+
+        val poetryRoot = tempDir()
+        write(poetryRoot, "pyproject.toml", "[tool.poetry]\nname = \"demo\"\n")
+        write(poetryRoot, "poetry.lock", "")
+        val poetry = PiBuildEnv.scanProject(poetryRoot)
+        assertTrue(poetry.pythonPoetry)
+        assertFalse(poetry.pythonUv)
+        assertTrue("poetry.lock" in poetry.pythonMarkers)
+
+        val empty = PiBuildEnv.scanProject(tempDir())
+        assertFalse(empty.python)
+        assertTrue(empty.pythonMarkers.isEmpty())
+        assertNull(empty.pythonVenvPath)
+        assertNull(empty.pythonCondaPath)
+    }
+
+    @Test
+    fun `pyvenv cfg yields version and creator markers`() {
+        val venv = PiBuildEnv.parsePyvenvCfg(
+            "home = /usr/bin\nversion = 3.12.3\nvirtualenv = 20.25.0\n",
+        )
+        assertEquals("3.12.3", venv.version)
+        assertTrue(venv.virtualenv)
+        assertFalse(venv.uv)
+
+        val uv = PiBuildEnv.parsePyvenvCfg(
+            "home = /usr/bin\nversion_info = 3.12.3.final.0\nuv = 0.11.3\n",
+        )
+        assertEquals("3.12.3", uv.version)
+        assertTrue(uv.uv)
+        assertFalse(uv.virtualenv)
+
+        val empty = PiBuildEnv.parsePyvenvCfg(null)
+        assertNull(empty.version)
+        assertFalse(empty.virtualenv)
+        assertFalse(empty.uv)
+    }
+
+    @Test
+    fun `python combines ide interpreter with conda environment and probed tools`() {
+        val root = tempDir()
+        write(root, "pyproject.toml", "[project]\nname = \"demo\"\n")
+        write(root, "environment.yml", "name: demo\n")
+        val bin = tempDir()
+        writeExecutable(bin, "uv")
+        writeExecutable(bin, "poetry")
+        val condaBin = tempDir()
+        val condaFile = writeExecutable(condaBin, "conda")
+        val envRoot = tempDir()
+        writeExecutable(envRoot, "bin/python")
+        writeExecutable(envRoot, "bin/pip")
+        val env = mapOf(
+            "PATH" to listOf(bin.absolutePath, condaBin.absolutePath).joinToString(File.pathSeparator),
+            "CONDA_EXE" to condaFile.absolutePath,
+        )
+        val ide = PiBuildEnv.PythonIdeFacts(
+            pluginAvailable = true,
+            interpreter = File(envRoot, "bin/python").absolutePath,
+            version = "3.11.8",
+            projectDetected = true,
+        )
+        val probes = PiBuildEnv.PythonProbeSnapshot(
+            versions = mapOf(
+                PiBuildEnv.PIP to "24.0",
+                PiBuildEnv.UV to "0.11.3",
+                PiBuildEnv.POETRY to "1.8.3",
+                PiBuildEnv.CONDA to "23.5.2",
+            ),
+        )
+        val facts = PiBuildEnv.combinePython(
+            signals = PiBuildEnv.scanProject(root),
+            ide = ide,
+            env = env,
+            probes = probes,
+            homeDir = tempDir().absolutePath,
+            isWindows = false,
+        )!!
+        assertEquals("python", facts.id)
+        assertEquals("Python", facts.name)
+        assertTrue(facts.detected)
+        assertTrue(facts.wrapper)
+        assertEquals("conda", facts.wrapperPath)
+        assertEquals(File(envRoot, "bin/python").absolutePath, facts.home)
+        assertEquals("IDE Python interpreter", facts.homeSource)
+        assertEquals("3.11.8", facts.version)
+        assertEquals("IDE Python interpreter", facts.versionSource)
+        assertEquals(envRoot.absolutePath, facts.gradleUserHome)
+        assertEquals("conda 23.5.2", facts.jdk)
+        assertEquals(condaFile.absolutePath, facts.jdkHome)
+        assertTrue(facts.localRepo.contains("pip 24.0"), facts.localRepo)
+        assertTrue(facts.localRepo.contains("uv 0.11.3"), facts.localRepo)
+        assertTrue(facts.localRepo.contains("poetry 1.8.3"), facts.localRepo)
+        assertTrue(facts.localRepo.contains("conda 23.5.2"), facts.localRepo)
+        assertEquals("IDE Python model", facts.modelSource)
+        assertFalse(facts.degraded)
+        assertEquals("", facts.note)
+    }
+
+    @Test
+    fun `python without the plugin degrades to project venv`() {
+        val root = tempDir()
+        write(root, "requirements.txt", "requests\n")
+        write(root, ".venv/pyvenv.cfg", "version = 3.12.3\n")
+        val interpreter = writeExecutable(root, ".venv/bin/python")
+        writeExecutable(root, ".venv/bin/pip")
+        val facts = PiBuildEnv.combinePython(
+            signals = PiBuildEnv.scanProject(root),
+            ide = PiBuildEnv.PythonIdeFacts(pluginAvailable = false),
+            env = emptyMap(),
+            probes = PiBuildEnv.PythonProbeSnapshot(versions = mapOf(PiBuildEnv.PIP to "24.0")),
+            homeDir = tempDir().absolutePath,
+            isWindows = false,
+        )!!
+        assertTrue(facts.detected)
+        assertTrue(facts.degraded)
+        assertEquals(interpreter.absolutePath, facts.home)
+        assertEquals("project files", facts.modelSource)
+        assertEquals("venv", facts.wrapperPath)
+        assertTrue(facts.wrapper)
+        assertEquals("3.12.3", facts.version)
+        assertEquals("pyvenv.cfg", facts.versionSource)
+        assertTrue(normalized(facts.gradleUserHome).endsWith("/.venv"), facts.gradleUserHome)
+        assertTrue(facts.homeSource.contains(".venv"), facts.homeSource)
+        assertTrue(facts.note.contains("Python plugin unavailable"), facts.note)
+        assertTrue(facts.localRepo.contains("pip 24.0"), facts.localRepo)
+    }
+
+    @Test
+    fun `python environment priority follows virtual env then conda then project venv`() {
+        val root = tempDir()
+        write(root, "pyproject.toml", "[project]\nname = \"demo\"\n")
+        write(root, ".venv/pyvenv.cfg", "version = 3.12.3\n")
+        writeExecutable(root, ".venv/bin/python")
+        val virtual = tempDir()
+        val venvPython = writeExecutable(virtual, "bin/python")
+        val condaPrefix = tempDir()
+        writeExecutable(condaPrefix, "bin/python")
+
+        val withVenv = PiBuildEnv.combinePython(
+            signals = PiBuildEnv.scanProject(root),
+            ide = null,
+            env = mapOf("VIRTUAL_ENV" to virtual.absolutePath, "CONDA_PREFIX" to condaPrefix.absolutePath),
+            probes = PiBuildEnv.PythonProbeSnapshot(),
+            homeDir = tempDir().absolutePath,
+            isWindows = false,
+        )!!
+        assertEquals(venvPython.absolutePath, withVenv.home)
+        assertEquals("VIRTUAL_ENV", withVenv.homeSource)
+
+        val withConda = PiBuildEnv.combinePython(
+            signals = PiBuildEnv.scanProject(root),
+            ide = null,
+            env = mapOf("CONDA_PREFIX" to condaPrefix.absolutePath),
+            probes = PiBuildEnv.PythonProbeSnapshot(versions = mapOf(PiBuildEnv.CONDA to "23.5.2")),
+            homeDir = tempDir().absolutePath,
+            isWindows = false,
+        )!!
+        assertEquals("conda", withConda.wrapperPath)
+        assertEquals("CONDA_PREFIX", withConda.homeSource)
+        assertEquals(File(condaPrefix, "bin/python").absolutePath, withConda.home)
+
+        val projectOnly = PiBuildEnv.combinePython(
+            signals = PiBuildEnv.scanProject(root),
+            ide = null,
+            env = emptyMap(),
+            probes = PiBuildEnv.PythonProbeSnapshot(),
+            homeDir = tempDir().absolutePath,
+            isWindows = false,
+        )!!
+        assertEquals("venv", projectOnly.wrapperPath)
+        assertEquals("3.12.3", projectOnly.version)
+        assertTrue(projectOnly.homeSource.contains(".venv"), projectOnly.homeSource)
+    }
+
+    @Test
+    fun `python managers derive from uv poetry and conda project files`() {
+        val bin = tempDir()
+        val uvFile = writeExecutable(bin, "uv")
+        val poetryFile = writeExecutable(bin, "poetry")
+        val condaFile = writeExecutable(bin, "conda")
+        val env = mapOf("PATH" to bin.absolutePath)
+        val home = tempDir().absolutePath
+        val probes = PiBuildEnv.PythonProbeSnapshot(
+            versions = mapOf(
+                PiBuildEnv.UV to "0.11.3",
+                PiBuildEnv.POETRY to "1.8.3",
+                PiBuildEnv.CONDA to "23.5.2",
+            ),
+        )
+
+        val uvRoot = tempDir()
+        write(uvRoot, "pyproject.toml", "[tool.uv]\n")
+        write(uvRoot, "uv.lock", "")
+        write(uvRoot, ".venv/pyvenv.cfg", "version = 3.12.3\n")
+        writeExecutable(uvRoot, ".venv/bin/python")
+        val uv = PiBuildEnv.combinePython(
+            PiBuildEnv.scanProject(uvRoot),
+            PiBuildEnv.PythonIdeFacts(pluginAvailable = true, projectDetected = false),
+            env,
+            probes,
+            home,
+            isWindows = false,
+        )!!
+        assertEquals("uv", uv.wrapperPath)
+        assertEquals("uv 0.11.3", uv.jdk)
+        assertEquals(uvFile.absolutePath, uv.jdkHome)
+
+        val poetryRoot = tempDir()
+        write(poetryRoot, "pyproject.toml", "[tool.poetry]\nname = \"demo\"\n")
+        write(poetryRoot, "poetry.lock", "")
+        write(poetryRoot, "venv/pyvenv.cfg", "version = 3.11.8\n")
+        writeExecutable(poetryRoot, "venv/bin/python")
+        val poetry = PiBuildEnv.combinePython(
+            PiBuildEnv.scanProject(poetryRoot),
+            PiBuildEnv.PythonIdeFacts(pluginAvailable = true, projectDetected = false),
+            env,
+            probes,
+            home,
+            isWindows = false,
+        )!!
+        assertEquals("poetry", poetry.wrapperPath)
+        assertEquals("poetry 1.8.3", poetry.jdk)
+        assertEquals(poetryFile.absolutePath, poetry.jdkHome)
+
+        val condaRoot = tempDir()
+        write(condaRoot, "environment.yml", "name: demo\n")
+        val conda = PiBuildEnv.combinePython(
+            PiBuildEnv.scanProject(condaRoot),
+            PiBuildEnv.PythonIdeFacts(pluginAvailable = true, projectDetected = false),
+            env,
+            probes,
+            home,
+            isWindows = false,
+        )!!
+        assertEquals("conda", conda.wrapperPath)
+        assertEquals("conda 23.5.2", conda.jdk)
+        assertEquals(condaFile.absolutePath, conda.jdkHome)
+    }
+
+    @Test
+    fun `python falls back to PATH interpreter when the project has no venv`() {
+        val root = tempDir()
+        write(root, "requirements.txt", "")
+        val bin = tempDir()
+        val py = writeExecutable(bin, "python3.12")
+        val facts = PiBuildEnv.combinePython(
+            signals = PiBuildEnv.scanProject(root),
+            ide = null,
+            env = mapOf("PATH" to bin.absolutePath),
+            probes = PiBuildEnv.PythonProbeSnapshot(),
+            homeDir = tempDir().absolutePath,
+            isWindows = false,
+        )!!
+        assertEquals(py.absolutePath, facts.home)
+        assertEquals("PATH", facts.homeSource)
+        assertEquals("system", facts.wrapperPath)
+        assertFalse(facts.wrapper)
+        assertEquals("3.12", facts.version)
+        assertEquals("interpreter path", facts.versionSource)
+    }
+
+    @Test
+    fun `python is absent without markers or ide interpreter`() {
+        assertNull(
+            PiBuildEnv.combinePython(
+                PiBuildEnv.ProjectSignals(),
+                PiBuildEnv.PythonIdeFacts(pluginAvailable = false),
+                emptyMap(),
+                PiBuildEnv.PythonProbeSnapshot(),
+                "/home/u",
+            ),
+        )
+        assertNull(
+            PiBuildEnv.combinePython(
+                PiBuildEnv.ProjectSignals(),
+                PiBuildEnv.PythonIdeFacts(pluginAvailable = true, projectDetected = false),
+                emptyMap(),
+                PiBuildEnv.PythonProbeSnapshot(),
+                "/home/u",
+            ),
+        )
+    }
+
+    @Test
+    fun `python probe versions parse and tool executables resolve`() {
+        assertEquals("3.12.3", PiBuildEnv.parseProbeVersion(PiBuildEnv.PYTHON, "Python 3.12.3"))
+        assertEquals("24.0", PiBuildEnv.parseProbeVersion(PiBuildEnv.PIP, "pip 24.0 from /x (python 3.12)"))
+        assertEquals("0.11.3", PiBuildEnv.parseProbeVersion(PiBuildEnv.UV, "uv 0.11.3 (abc)"))
+        assertEquals("1.8.3", PiBuildEnv.parseProbeVersion(PiBuildEnv.POETRY, "Poetry (version 1.8.3)"))
+        assertEquals("23.5.2", PiBuildEnv.parseProbeVersion(PiBuildEnv.CONDA, "conda 23.5.2"))
+        assertNull(PiBuildEnv.parseProbeVersion(PiBuildEnv.PYTHON, "garbage"))
+        assertNull(PiBuildEnv.parseProbeVersion(PiBuildEnv.PIP, ""))
+
+        val winEnv = tempDir()
+        val winPy = writeExecutable(winEnv, "Scripts/python.exe")
+        val winPip = writeExecutable(winEnv, "Scripts/pip.exe")
+        val isolatedHome = tempDir().absolutePath
+        assertEquals(
+            winPy.absolutePath,
+            PiBuildEnv.probeExecutable(PiBuildEnv.PYTHON, winEnv.absolutePath, emptyMap(), isWindows = true, homeDir = isolatedHome),
+        )
+        assertEquals(
+            winPip.absolutePath,
+            PiBuildEnv.probeExecutable(PiBuildEnv.PIP, winEnv.absolutePath, emptyMap(), isWindows = true, homeDir = isolatedHome),
+        )
+
+        val bin = tempDir()
+        val uv = writeExecutable(bin, "uv")
+        val poetry = writeExecutable(bin, "poetry")
+        val conda = writeExecutable(bin, "conda")
+        val env = mapOf("PATH" to bin.absolutePath)
+        assertEquals(uv.absolutePath, PiBuildEnv.probeExecutable(PiBuildEnv.UV, null, env, isWindows = false, homeDir = isolatedHome))
+        assertEquals(poetry.absolutePath, PiBuildEnv.probeExecutable(PiBuildEnv.POETRY, null, env, isWindows = false, homeDir = isolatedHome))
+        assertEquals(conda.absolutePath, PiBuildEnv.probeExecutable(PiBuildEnv.CONDA, null, env, isWindows = false, homeDir = isolatedHome))
+        assertNull(PiBuildEnv.probeExecutable(PiBuildEnv.PYTHON, null, emptyMap(), isWindows = false, homeDir = isolatedHome))
+
+        assertEquals(listOf("/x/python", "--version"), PiBuildEnv.probeArgs(PiBuildEnv.PYTHON, "/x/python"))
+        assertEquals(listOf("/x/uv", "--version"), PiBuildEnv.probeArgs(PiBuildEnv.UV, "/x/uv"))
+        assertEquals(listOf("/x/pip", "--version"), PiBuildEnv.probeArgs(PiBuildEnv.PIP, "/x/pip"))
+
+        var captured: List<String> = emptyList()
+        val probed = PiBuildEnv.probeVersion(
+            PiBuildEnv.PYTHON,
+            "/fake/python",
+            runner = { pb, _ ->
+                captured = pb.command()
+                CliResult(0, "Python 3.12.3\n", "")
+            },
+        )
+        assertEquals("3.12.3", probed)
+        assertTrue(captured.any { it == "--version" }, captured.toString())
+
+        val failed = PiBuildEnv.probeVersion(
+            PiBuildEnv.PIP,
+            "/fake/pip",
+            runner = { _, _ -> CliResult(1, "", "boom") },
+        )
+        assertNull(failed)
+
+        var prepend: String? = null
+        assertEquals(
+            "24.0",
+            PiBuildEnv.probeVersion(
+                PiBuildEnv.PIP,
+                "/fake/pip",
+                prependPath = "/proj/.venv/bin",
+                runner = { pb, _ ->
+                    prepend = pb.environment()["PATH"]?.split(File.pathSeparator)?.firstOrNull()
+                    CliResult(0, "pip 24.0 from /proj/.venv/bin/pip", "")
+                },
+            ),
+        )
+        assertEquals("/proj/.venv/bin", prepend)
+    }
+
+    @Test
+    fun `python executable resolution never breaks maven or gradle probe paths`() {
+        val isolatedHome = tempDir().absolutePath
+        val envBin = tempDir()
+        writeExecutable(envBin, "mvn")
+        writeExecutable(envBin, "gradle")
+        assertEquals(
+            File(envBin, "mvn").absolutePath,
+            PiBuildEnv.probeExecutable(PiBuildEnv.MAVEN, null, mapOf("PATH" to envBin.absolutePath), false, isolatedHome),
+        )
+        assertEquals(
+            File(envBin, "gradle").absolutePath,
+            PiBuildEnv.probeExecutable(PiBuildEnv.GRADLE, null, mapOf("PATH" to envBin.absolutePath), false, isolatedHome),
+        )
+
+        val mavenHome = tempDir()
+        writeExecutable(mavenHome, "bin/mvn.cmd")
+        assertEquals(
+            File(mavenHome, "bin/mvn.cmd").absolutePath,
+            PiBuildEnv.probeExecutable(PiBuildEnv.MAVEN, mavenHome.absolutePath, emptyMap(), true, isolatedHome),
+        )
+
+        val venv = tempDir()
+        val winPy = writeExecutable(venv, "Scripts/python.exe")
+        val winPip = writeExecutable(venv, "Scripts/pip.exe")
+        assertEquals(
+            winPy.absolutePath,
+            PiBuildEnv.probeExecutable(PiBuildEnv.PYTHON, venv.absolutePath, emptyMap(), true, isolatedHome),
+        )
+        assertEquals(
+            winPip.absolutePath,
+            PiBuildEnv.probeExecutable(PiBuildEnv.PIP, venv.absolutePath, emptyMap(), true, isolatedHome),
+        )
+
+        val condaRoot = tempDir()
+        val condaExe = writeExecutable(condaRoot, "condabin/conda.bat")
+        assertEquals(
+            condaExe.absolutePath,
+            PiBuildEnv.probeExecutable(PiBuildEnv.CONDA, condaRoot.absolutePath, emptyMap(), true, isolatedHome),
+        )
+    }
+
+    @Test
+    fun `python snapshot tiers render and diagnostics json stays compatible`() {
+        val root = tempDir()
+        write(root, "requirements.txt", "")
+        write(root, ".venv/pyvenv.cfg", "version = 3.12.3\n")
+        writeExecutable(root, ".venv/bin/python")
+        writeExecutable(root, ".venv/bin/pip")
+        val python = PiBuildEnv.combinePython(
+            signals = PiBuildEnv.scanProject(root),
+            ide = PiBuildEnv.PythonIdeFacts(pluginAvailable = false),
+            env = emptyMap(),
+            probes = PiBuildEnv.PythonProbeSnapshot(versions = mapOf(PiBuildEnv.PIP to "24.0")),
+            homeDir = tempDir().absolutePath,
+            isWindows = false,
+        )!!
+        val tiers = PiBuildEnv.tiers(PiBuildEnv.BuildEnvSnapshot(python = python))
+        assertEquals(listOf("python"), tiers.map { it.tier })
+        assertEquals("Python build environment", tiers[0].title)
+        val lines = tiers[0].lines.joinToString("\n")
+        assertTrue(lines.contains("Project files: requirements.txt"), lines)
+        assertTrue(lines.contains("Python environment: venv"), lines)
+        assertTrue(lines.contains("Python environment path:"), lines)
+        assertTrue(lines.contains("Python interpreter:"), lines)
+        assertTrue(lines.contains("Python version: 3.12.3 (from pyvenv.cfg)"), lines)
+        assertTrue(lines.contains("Python environment manager: venv"), lines)
+        assertTrue(lines.contains("Python tools: pip 24.0"), lines)
+        assertTrue(lines.contains("Python project model:"), lines)
+        assertTrue(lines.contains("Note: Python plugin unavailable"), lines)
+
+        val text = PiEnvSnapshot.render("2026-12-25T15:30:00Z", tiers, emptyList())
+        assertTrue(text.contains("(tier: python)"), text)
+        assertTrue(text.contains("Python build environment"), text)
+
+        assertTrue(PiBuildEnv.tiers(PiBuildEnv.BuildEnvSnapshot()).isEmpty())
+
+        val json = PiBuildEnv.toJson(python)
+        assertEquals("python", json["id"]!!.jsonPrimitive.content)
+        assertEquals("Python", json["name"]!!.jsonPrimitive.content)
+        assertEquals("venv", json["wrapperPath"]!!.jsonPrimitive.content)
+        assertEquals("3.12.3", json["version"]!!.jsonPrimitive.content)
+        assertEquals(JsonNull, json["projectCount"])
+        assertTrue(json["degraded"]!!.jsonPrimitive.boolean)
+
+        val array = PiBuildEnv.diagnosticsJson(PiBuildEnv.BuildEnvSnapshot(python = python))
+        assertEquals(1, array.size)
+        assertEquals("python", array[0].jsonObject["id"]!!.jsonPrimitive.content)
     }
 }

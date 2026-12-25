@@ -113,6 +113,43 @@ class Issue14EnvironmentProbeTest {
     }
 
     @Test
+    fun `buildTools carries python facts alongside the unchanged environment fields (041 phase 2)`() {
+        val tools = buildJsonArray {
+            add(
+                buildJsonObject {
+                    put("id", "python")
+                    put("name", "Python")
+                    put("detected", true)
+                    put("version", "3.12.3")
+                    put("versionSource", "pyvenv.cfg")
+                    put("home", "/proj/.venv/bin/python")
+                    put("wrapper", true)
+                    put("wrapperPath", "venv")
+                    put("gradleUserHome", "/proj/.venv")
+                    put("jdk", "uv 0.11.3")
+                    put("localRepo", "pip 24.0 · uv 0.11.3")
+                },
+            )
+        }
+        val env = PiManage.environment(
+            locatePath = { "C:/pi/pi.cmd" },
+            diskVersion = { "1.6.1" },
+            detectTools = { nodeJson to npmJson },
+            buildTools = { tools },
+        )
+        assertEquals("C:/pi/pi.cmd", env["path"]?.jsonPrimitive?.content)
+        assertEquals("1.6.1", env["version"]?.jsonPrimitive?.content)
+        assertTrue(env.containsKey("node"))
+        assertTrue(env.containsKey("npm"))
+        val buildTools = env["buildTools"]!!.jsonArray
+        assertEquals(1, buildTools.size)
+        val python = buildTools[0].jsonObject
+        assertEquals("python", python["id"]?.jsonPrimitive?.content)
+        assertEquals("3.12.3", python["version"]?.jsonPrimitive?.content)
+        assertEquals("venv", python["wrapperPath"]?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun `the disk version probe is the zero-subprocess one`() {
         // PiDiskVersion.current() reads package.json first and only falls
         // back to the CLI when there is no package.json — the stamp keeps

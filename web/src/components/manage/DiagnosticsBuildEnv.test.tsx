@@ -190,4 +190,54 @@ describe("diagnostics build environment rows (041)", () => {
     const el = await mount([tool({ probing: true })]);
     expect(text(el, "env-maven-version")).toBe("probing…");
   });
+
+  it("renders the Python environment row with interpreter, environment, manager and tools (041 phase 2)", async () => {
+    const el = await mount([
+      tool({
+        id: "python",
+        name: "Python",
+        wrapper: true,
+        wrapperPath: "venv",
+        version: "3.12.3",
+        versionSource: "pyvenv.cfg",
+        home: "/tmp/mock-home/proj/.venv/bin/python",
+        homeSource: "project .venv",
+        gradleUserHome: "/tmp/mock-home/proj/.venv",
+        gradleUserHomeSource: "project .venv",
+        jdk: "uv 0.11.3",
+        jdkHome: "/tmp/mock-home/.local/bin/uv",
+        jdkSource: "PATH",
+        localRepo: "pip 24.0 · uv 0.11.3",
+        localRepoSource: "probed",
+        modelSource: "IDE Python model",
+      }),
+    ]);
+    expect(text(el, "env-python-version")).toBe("3.12.3");
+    expect(text(el, "env-python-wrapper")).toContain("venv");
+    expect(text(el, "env-python-home-full")).toContain("/tmp/mock-home/proj/.venv/bin/python");
+    expect(text(el, "env-python-env-path-full")).toContain("/tmp/mock-home/proj/.venv");
+    expect(text(el, "env-python-manager")).toContain("uv 0.11.3");
+    expect(text(el, "env-python-tools")).toContain("pip 24.0");
+    expect(text(el, "env-python-model")).toContain("detected");
+  });
+
+  it("shows explicit degraded copy for Python without blank fields", async () => {
+    const el = await mount([
+      tool({
+        id: "python",
+        name: "Python",
+        degraded: true,
+        modelSource: "project files",
+        note: "Python plugin unavailable — facts from project files and environment only",
+      }),
+    ]);
+    expect(text(el, "env-python-version")).toBe("unknown");
+    expect(text(el, "env-python-home")).toBe("not found");
+    expect(text(el, "env-python-wrapper")).toBe("no virtual environment");
+    expect(text(el, "env-python-env-path")).toBe("unknown");
+    expect(text(el, "env-python-manager")).toBe("not resolved");
+    expect(text(el, "env-python-tools")).toBe("unknown");
+    expect(text(el, "env-python-model")).toBe("not imported in the IDE");
+    expect(text(el, "env-python-note")).toContain("plugin unavailable");
+  });
 });

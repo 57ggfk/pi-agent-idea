@@ -110,6 +110,9 @@ function ToolLine({ label, tool, homeDir, testid }: { label: string; tool?: Tool
  */
 function BuildToolLine({ tool, homeDir }: { tool: BuildToolStatus; homeDir?: string }) {
   const { t } = useT();
+  if (tool.id === "python") {
+    return <PythonToolLine tool={tool} homeDir={homeDir} />;
+  }
   const id = tool.id;
   const probing = tool.probing && !tool.version;
   const from = (source: string) =>
@@ -190,6 +193,94 @@ function BuildToolLine({ tool, homeDir }: { tool: BuildToolStatus; homeDir?: str
             )}
           </span>
         )}
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.model")}</span>
+          <span data-testid={`env-${id}-model`}>{model}</span>
+          {from(tool.modelSource)}
+        </span>
+        {tool.note ? (
+          <span className="diag-env-build-note" data-testid={`env-${id}-note`}>
+            {tool.note}
+          </span>
+        ) : null}
+      </span>
+    </EnvRow>
+  );
+}
+
+/**
+ * Python row (041 phase 2): interpreter, environment kind/path, environment
+ * manager and probed tools. It reuses `BuildToolStatus`'s optional fields so
+ * the Maven/Gradle payload stays untouched; each missing fact has an explicit
+ * fallback instead of a blank.
+ */
+function PythonToolLine({ tool, homeDir }: { tool: BuildToolStatus; homeDir?: string }) {
+  const { t } = useT();
+  const id = tool.id;
+  const probing = tool.probing && !tool.version;
+  const from = (source: string) =>
+    source ? <span className="diag-env-from">{t("manage.env.buildEnv.from", { source })}</span> : null;
+  const model = tool.modelSource.startsWith("IDE")
+    ? t("manage.env.buildEnv.detected")
+    : t("manage.env.buildEnv.notLinked");
+  const envKind = tool.wrapperPath || (tool.wrapper ? "venv" : "");
+
+  return (
+    <EnvRow label={tool.name} testid={`env-${id}`}>
+      <span className="diag-env-stack">
+        <span className="diag-env-line">
+          <b data-testid={`env-${id}-version`}>
+            {probing ? t("manage.env.buildEnv.probing") : tool.version || t("manage.env.unknown")}
+          </b>
+          {tool.version ? from(tool.versionSource) : null}
+          <span className="diag-env-chip" data-testid={`env-${id}-wrapper`}>
+            {envKind || t("manage.env.buildEnv.noVenv")}
+          </span>
+        </span>
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.interpreter")}</span>
+          {tool.home ? (
+            <EnvPath path={tool.home} homeDir={homeDir} testid={`env-${id}-home`} />
+          ) : (
+            <span className="manage-env-missing" data-testid={`env-${id}-home`}>
+              {t("manage.env.notFound")}
+            </span>
+          )}
+          {tool.home ? from(tool.homeSource) : null}
+        </span>
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.envPath")}</span>
+          {tool.gradleUserHome ? (
+            <EnvPath path={tool.gradleUserHome} homeDir={homeDir} testid={`env-${id}-env-path`} />
+          ) : (
+            <span data-testid={`env-${id}-env-path`}>{t("manage.env.unknown")}</span>
+          )}
+          {tool.gradleUserHome && tool.gradleUserHomeSource ? from(tool.gradleUserHomeSource) : null}
+        </span>
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.manager")}</span>
+          <span data-testid={`env-${id}-manager`}>
+            {tool.jdk ? (
+              <>
+                {tool.jdk}
+                {tool.jdkHome ? (
+                  <>
+                    {" "}
+                    <EnvPath path={tool.jdkHome} homeDir={homeDir} testid={`env-${id}-manager-home`} />
+                  </>
+                ) : null}
+              </>
+            ) : (
+              t("manage.env.buildEnv.notResolved")
+            )}
+          </span>
+          {tool.jdk ? from(tool.jdkSource) : null}
+        </span>
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.tools")}</span>
+          <span data-testid={`env-${id}-tools`}>{tool.localRepo || t("manage.env.unknown")}</span>
+          {tool.localRepo && tool.localRepoSource ? from(tool.localRepoSource) : null}
+        </span>
         <span className="diag-env-line">
           <span className="diag-env-key">{t("manage.env.buildEnv.model")}</span>
           <span data-testid={`env-${id}-model`}>{model}</span>

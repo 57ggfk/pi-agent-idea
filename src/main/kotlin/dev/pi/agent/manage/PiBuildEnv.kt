@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Maven / Gradle build environment facts (Issue #41, phase 1).
+ * Build environment facts (Issue #41): Maven / Gradle (phase 1) and Python (phase 2).
  *
  * The same collected facts feed both consumers:
  *  - [tiers] → [PiEnvSnapshot] → `pi-ide-env.json` → pi's system prompt;
@@ -43,6 +43,11 @@ object PiBuildEnv {
 
     const val MAVEN = "maven"
     const val GRADLE = "gradle"
+    const val PYTHON = "python"
+    const val PIP = "pip"
+    const val UV = "uv"
+    const val POETRY = "poetry"
+    const val CONDA = "conda"
 
     internal const val PROBE_TTL_MS = 10 * 60_000L
     internal const val PROBE_FAIL_TTL_MS = 2 * 60_000L
@@ -59,6 +64,39 @@ object PiBuildEnv {
         val gradleWrapper: Boolean = false,
         val gradleWrapperPath: String? = null,
         val gradleWrapperVersion: String? = null,
+        // 041 phase 2: Python project markers.
+        val python: Boolean = false,
+        val pythonMarkers: List<String> = emptyList(),
+        val pythonVenvPath: String? = null,
+        val pythonVenvVersion: String? = null,
+        val pythonVirtualenv: Boolean = false,
+        val pythonVenvCreatedByUv: Boolean = false,
+        val pythonCondaPath: String? = null,
+        val pythonConda: Boolean = false,
+        val pythonUv: Boolean = false,
+        val pythonPoetry: Boolean = false,
+        val root: String? = null,
+    )
+
+    /** Facts parsed from a `pyvenv.cfg` (or null when missing/unreadable). */
+    data class PyvenvCfg(val version: String?, val virtualenv: Boolean = false, val uv: Boolean = false)
+
+    /** Facts collected reflectively from the optional Python plugin. */
+    data class PythonIdeFacts(
+        val pluginAvailable: Boolean = false,
+        val projectDetected: Boolean = false,
+        val interpreter: String? = null,
+        val version: String? = null,
+        val environmentType: String? = null,
+        val environmentPath: String? = null,
+        val failed: Boolean = false,
+        val note: String? = null,
+    )
+
+    /** Version probes read from [PiIdeEnvState] for the Python stack. */
+    data class PythonProbeSnapshot(
+        val versions: Map<String, String> = emptyMap(),
+        val pending: Set<String> = emptySet(),
     )
 
     /** Plain project SDK facts (no IDE class leaks into the pure functions). */
@@ -130,8 +168,9 @@ object PiBuildEnv {
     data class BuildEnvSnapshot(
         val maven: ToolFacts? = null,
         val gradle: ToolFacts? = null,
+        val python: ToolFacts? = null,
     ) {
-        fun tools(): List<ToolFacts> = listOfNotNull(maven, gradle)
+        fun tools(): List<ToolFacts> = listOfNotNull(maven, gradle, python)
     }
 
     data class CachedProbe(val version: String?, val atMs: Long)
@@ -172,6 +211,13 @@ object PiBuildEnv {
     fun parseProbeVersion(toolId: String, output: String): String? = when (toolId) {
         MAVEN -> Regex("""(?m)^\s*Apache Maven\s+([0-9][A-Za-z0-9._-]*)""").find(output)?.groupValues?.get(1)
         GRADLE -> Regex("""(?m)^\s*Gradle\s+([0-9][A-Za-z0-9._-]*)""").find(output)?.groupValues?.get(1)
+        PYTHON -> Regex("""(?mi)^\s*Python\s+([0-9][A-Za-z0-9._-]*)""").find(output)?.groupValues?.get(1)
+        PIP -> Regex("""(?mi)^\s*pip\s+([0-9][A-Za-z0-9._-]*)""").find(output)?.groupValues?.get(1)
+        UV -> Regex("""(?mi)^\s*uv\s+([0-9][A-Za-z0-9._-]*)""").find(output)?.groupValues?.get(1)
+        POETRY ->
+            Regex("""(?mi)Poetry\s*\(version\s+([0-9][A-Za-z0-9._-]*)\)""").find(output)?.groupValues?.get(1)
+                ?: Regex("""(?mi)^\s*Poetry\s+([0-9][A-Za-z0-9._-]*)""").find(output)?.groupValues?.get(1)
+        CONDA -> Regex("""(?mi)^\s*conda\s+([0-9][A-Za-z0-9._-]*)""").find(output)?.groupValues?.get(1)
         else -> null
     }
 
@@ -255,6 +301,7 @@ object PiBuildEnv {
 
         val mavenWrapper = mavenWrapperPath != null
         val gradleWrapper = gradleWrapperPath != null
+        val python = scanPython(root)
         return ProjectSignals(
             markers = markers,
             maven = hasPom || mavenWrapper || mavenWrapperVersion != null,
@@ -265,6 +312,97 @@ object PiBuildEnv {
             gradleWrapper = gradleWrapper,
             gradleWrapperPath = gradleWrapperPath,
             gradleWrapperVersion = gradleWrapperVersion,
+            python = python.python,
+            pythonMarkers = python.pythonMarkers,
+            pythonVenvPath = python.pythonVenvPath,
+            pythonVenvVersion = python.pythonVenvVersion,
+            pythonVirtualenv = python.pythonVirtualenv,
+            pythonVenvCreatedByUv = python.pythonVenvCreatedByUv,
+            pythonCondaPath = python.pythonCondaPath,
+            pythonConda = python.pythonConda,
+            pythonUv = python.pythonUv,
+            pythonPoetry = python.pythonPoetry,
+            root = root.absolutePath,
+        )
+    }
+
+    private fun scanPython(root: File): ProjectSignals {
+        val markers = listOf(
+            "pyproject.toml",
+            "requirements.txt",
+            "requirements-dev.txt",
+            "requirements-test.txt",
+            "setup.py",
+            "setup.cfg",
+            "Pipfile",
+            "Pipfile.lock",
+            "environment.yml",
+            "environment.yaml",
+            "uv.lock",
+            "poetry.lock",
+        ).filter { File(root, it).isFile }
+
+        val venvCandidate = listOf(".venv", "venv", "env").firstOrNull { name ->
+            val dir = File(root, name)
+            dir.isDirectory && (File(dir, "pyvenv.cfg").isFile ||
+                File(dir, "Scripts/python.exe").isFile ||
+                File(dir, "bin/python").isFile)
+        }
+        val venvDir = venvCandidate?.let { File(root, it) }
+        val venvCfg = swap(venvDir?.let { File(it, "pyvenv.cfg") })
+        val condaCandidate = listOf(".conda", "conda").firstOrNull { name ->
+            File(root, "$name/conda-meta").isDirectory
+        }
+        val condaAtRoot = File(root, "conda-meta").isDirectory
+        val condaPath = when {
+            condaCandidate != null -> condaCandidate
+            condaAtRoot -> "."
+            else -> null
+        }
+        val pyproject = runCatching {
+            File(root, "pyproject.toml").takeIf { it.isFile }?.readText()
+        }.getOrNull()
+        val uv = "uv.lock" in markers || pyproject?.contains("[tool.uv]") == true
+        val poetry = "poetry.lock" in markers || pyproject?.contains("[tool.poetry]") == true
+        val condaMarker = markers.any { it == "environment.yml" || it == "environment.yaml" } || condaPath != null
+        val python = markers.isNotEmpty() || venvCandidate != null || condaPath != null || uv || poetry
+
+        return ProjectSignals(
+            python = python,
+            pythonMarkers = markers,
+            pythonVenvPath = venvCandidate,
+            pythonVenvVersion = venvCfg?.version,
+            pythonVirtualenv = venvCfg?.virtualenv == true,
+            pythonVenvCreatedByUv = venvCfg?.uv == true,
+            pythonCondaPath = condaPath,
+            pythonConda = condaMarker,
+            pythonUv = uv,
+            pythonPoetry = poetry,
+        )
+    }
+
+    private fun swap(file: File?): PyvenvCfg? {
+        if (file == null || !file.isFile) return null
+        return runCatching { parsePyvenvCfg(file.readText()) }.getOrNull()
+    }
+
+    /** Parses a `pyvenv.cfg`: version (or version_info) and creator markers. */
+    fun parsePyvenvCfg(text: String?): PyvenvCfg {
+        if (text.isNullOrBlank()) return PyvenvCfg(null)
+        val properties = text.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .mapNotNull { line ->
+                val idx = line.indexOf('=')
+                if (idx <= 0) null else line.substring(0, idx).trim().lowercase() to line.substring(idx + 1).trim()
+            }
+            .toMap()
+        val version = properties["version"]
+            ?: properties["version_info"]?.let { Regex("""^([0-9]+(?:\.[0-9]+)*)""").find(it)?.groupValues?.get(1) }
+        return PyvenvCfg(
+            version = version?.takeIf { it.isNotBlank() },
+            virtualenv = properties.containsKey("virtualenv"),
+            uv = properties.containsKey("uv"),
         )
     }
 
@@ -518,6 +656,445 @@ object PiBuildEnv {
         )
     }
 
+    /**
+     * Resolves the Python build environment into the same [ToolFacts] shape as
+     * Maven / Gradle, so the snapshot tier, diagnostics JSON and frontend row
+     * stay generic. Python-specific meaning of the reused fields:
+     *  - [ToolFacts.home] / [ToolFacts.homeSource]: interpreter executable;
+     *  - [ToolFacts.wrapper] / [ToolFacts.wrapperPath]: virtual environment flag / manager;
+     *  - [ToolFacts.gradleUserHome]: environment path (venv or conda prefix);
+     *  - [ToolFacts.jdk] / [ToolFacts.jdkHome]: environment manager name / executable;
+     *  - [ToolFacts.localRepo]: probed tool versions (`pip`, `uv`, `poetry`, `conda`).
+     */
+    fun combinePython(
+        signals: ProjectSignals,
+        ide: PythonIdeFacts?,
+        env: Map<String, String>,
+        probes: PythonProbeSnapshot,
+        homeDir: String,
+        isWindows: Boolean = OsProcess.isWindows,
+    ): ToolFacts? {
+        val ideInterpreter = ide?.interpreter?.takeIf { it.isNotBlank() }
+        val ideDetected = ide?.projectDetected == true || ideInterpreter != null
+        if (!signals.python && !ideDetected) return null
+
+        val virtualEnv = env["VIRTUAL_ENV"]?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
+        val condaPrefix = env["CONDA_PREFIX"]?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
+        val uvProjectEnv = env["UV_PROJECT_ENVIRONMENT"]?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
+        val projectVenv = signals.pythonVenvPath?.takeIf { it.isNotBlank() }
+        val projectVenvDir = projectVenv?.let { venvRootFrom(signals, it) }
+        val condaDir = signals.pythonCondaPath?.takeIf { it.isNotBlank() }?.let { condaRoot(signals, it) }
+
+        data class Chosen(
+            val interpreter: String?,
+            val homeSource: String,
+            val envKind: String,
+            val envPath: String,
+            val envPathSource: String,
+            val detectedVenv: Boolean,
+        )
+
+        val chosen: Chosen = when {
+            ideInterpreter != null ->
+                Chosen(
+                    interpreter = ideInterpreter,
+                    homeSource = "IDE Python interpreter",
+                    envKind = ide?.environmentType?.takeIf { it.isNotBlank() }
+                        ?: inferEnvironmentKind(
+                            interpreter = ideInterpreter,
+                            virtualEnv = virtualEnv,
+                            condaPrefix = condaPrefix,
+                            projectVenv = projectVenvDir?.path,
+                            signals = signals,
+                            uvProjectEnv = uvProjectEnv,
+                            isWindows = isWindows,
+                        ),
+                    envPath = ide?.environmentPath?.takeIf { it.isNotBlank() }
+                        ?: inferEnvironmentPath(
+                            interpreter = ideInterpreter,
+                            virtualEnv = virtualEnv,
+                            condaPrefix = condaPrefix,
+                            projectVenv = projectVenvDir?.path,
+                            isWindows = isWindows,
+                        ),
+                    envPathSource = "IDE Python interpreter",
+                    detectedVenv = true,
+                )
+            virtualEnv != null -> {
+                val kind = envKindForPath(virtualEnv, signals, uvProjectEnv)
+                Chosen(
+                    interpreter = pythonExecutableIn(virtualEnv, isWindows),
+                    homeSource = "VIRTUAL_ENV",
+                    envKind = kind,
+                    envPath = virtualEnv,
+                    envPathSource = "VIRTUAL_ENV",
+                    detectedVenv = true,
+                )
+            }
+            condaPrefix != null ->
+                Chosen(
+                    interpreter = pythonExecutableIn(condaPrefix, isWindows),
+                    homeSource = "CONDA_PREFIX",
+                    envKind = "conda",
+                    envPath = condaPrefix,
+                    envPathSource = "CONDA_PREFIX",
+                    detectedVenv = true,
+                )
+            condaDir != null ->
+                Chosen(
+                    interpreter = pythonExecutableIn(condaDir.path, isWindows),
+                    homeSource = when {
+                        signals.pythonCondaPath == "." -> "project conda environment"
+                        else -> "project ${signals.pythonCondaPath} environment"
+                    },
+                    envKind = "conda",
+                    envPath = condaDir.path,
+                    envPathSource = "project conda environment",
+                    detectedVenv = true,
+                )
+            projectVenvDir != null ->
+                Chosen(
+                    interpreter = pythonExecutableIn(projectVenvDir.path, isWindows),
+                    homeSource = "project ${signals.pythonVenvPath}",
+                    envKind = envKindForPath(projectVenvDir.path, signals, uvProjectEnv),
+                    envPath = projectVenvDir.path,
+                    envPathSource = "project ${signals.pythonVenvPath}",
+                    detectedVenv = true,
+                )
+            signals.pythonConda ->
+                Chosen(
+                    interpreter = pathPython(env, homeDir, isWindows),
+                    homeSource = "PATH",
+                    envKind = "conda",
+                    envPath = "",
+                    envPathSource = "environment.yml",
+                    detectedVenv = false,
+                )
+            else ->
+                Chosen(
+                    interpreter = pathPython(env, homeDir, isWindows),
+                    homeSource = "PATH",
+                    envKind = if (signals.pythonUv) "uv" else if (signals.pythonPoetry) "poetry" else "system",
+                    envPath = "",
+                    envPathSource = "",
+                    detectedVenv = false,
+                )
+        }
+
+        val interpreter = chosen.interpreter
+
+        // Manager priority: explicit project ecosystem marker wins over the
+        // generic venv label; the environment path can also reveal uv/poetry.
+        val environmentManager = firstNonBlank(
+            if (uvProjectEnv != null) "uv" else null,
+            if (signals.pythonUv || signals.pythonVenvCreatedByUv) "uv" else null,
+            if (signals.pythonPoetry) "poetry" else null,
+            if (signals.pythonConda || chosen.envKind == "conda") "conda" else null,
+            chosen.envKind.takeIf { it == "uv" || it == "poetry" || it == "conda" },
+            if (chosen.detectedVenv) (if (signals.pythonVirtualenv) "virtualenv" else "venv") else null,
+            if (chosen.envKind == "system") "system" else null,
+        ).orEmpty()
+
+        val managerExecutable = resolveManagerExecutable(
+            manager = environmentManager,
+            env = env,
+            homeDir = homeDir,
+            interpreter = interpreter,
+            isWindows = isWindows,
+        )
+        val toolExecutables = linkedMapOf(
+            PIP to pipExecutable(interpreter, chosen.envPath, env, isWindows),
+            UV to resolveToolExecutable(UV, env, homeDir, isWindows),
+            POETRY to resolveToolExecutable(POETRY, env, homeDir, isWindows),
+            CONDA to resolveToolExecutable(CONDA, env, homeDir, isWindows),
+        )
+
+        val pythonVersion = firstNonBlank(
+            ide?.version,
+            signals.pythonVenvVersion,
+            versionFromPythonPath(interpreter),
+            probes.versions[PYTHON],
+        )
+        val versionSource = when {
+            ide?.version?.isNotBlank() == true -> "IDE Python interpreter"
+            signals.pythonVenvVersion?.isNotBlank() == true -> "pyvenv.cfg"
+            versionFromPythonPath(interpreter) != null -> "interpreter path"
+            probes.versions[PYTHON]?.isNotBlank() == true -> "python --version"
+            else -> ""
+        }
+
+        val toolSummary = listOf(PIP, UV, POETRY, CONDA).mapNotNull { id ->
+            val version = probes.versions[id]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            "$id $version"
+        }.joinToString(" · ")
+        val toolsSource = when {
+            toolSummary.isBlank() -> ""
+            probes.versions[PYTHON]?.isNotBlank() == true -> "python --version / probes"
+            else -> "probed"
+        }
+
+        val managerDisplay = buildString {
+            append(environmentManager)
+            val managerVersion = probes.versions[environmentManager]
+            if (managerVersion?.isNotBlank() == true && environmentManager != PYTHON) {
+                append(" ")
+                append(managerVersion)
+            }
+        }
+
+        val probingTools = linkedSetOf(PYTHON, PIP, UV, POETRY, CONDA).filter { id ->
+            id in probes.pending && when (id) {
+                PYTHON -> versionSource.isBlank()
+                else -> probes.versions[id].isNullOrBlank()
+            }
+        }
+        val probing = probingTools.isNotEmpty()
+
+        val pluginAvailable = ide?.pluginAvailable == true
+        val failed = ide?.failed == true
+        val degraded = !pluginAvailable || failed || !ideDetected || !chosen.detectedVenv
+        val note = buildPythonNote(
+            pluginAvailable = pluginAvailable,
+            failed = failed,
+            projectDetected = ideDetected,
+            hasEnvironment = chosen.detectedVenv,
+            extra = ide?.note,
+        )
+        val modelSource = if (ideDetected) "IDE Python model" else "project files"
+
+        return ToolFacts(
+            id = PYTHON,
+            name = "Python",
+            detected = true,
+            wrapper = chosen.detectedVenv,
+            wrapperPath = environmentManager.ifBlank { chosen.envKind },
+            wrapperVersion = "",
+            home = interpreter.orEmpty(),
+            homeSource = chosen.homeSource,
+            version = pythonVersion.orEmpty(),
+            versionSource = versionSource,
+            jdk = managerDisplay,
+            jdkHome = managerExecutable.orEmpty(),
+            jdkSource = if (managerExecutable != null) "resolved executable" else "",
+            localRepo = toolSummary,
+            localRepoSource = toolsSource,
+            gradleUserHome = chosen.envPath,
+            gradleUserHomeSource = chosen.envPathSource,
+            modelSource = modelSource,
+            markers = signals.pythonMarkers,
+            degraded = degraded,
+            note = note,
+            probing = probing,
+        )
+    }
+
+    private fun firstNonBlank(vararg values: String?): String? =
+        values.firstOrNull { !it.isNullOrBlank() }?.takeIf { it.isNotBlank() }
+
+    private fun venvRootFrom(signals: ProjectSignals, relative: String): File? {
+        if (relative.isBlank()) return null
+        val file = File(relative)
+        if (file.isAbsolute) return file
+        val root = signals.root?.takeIf { it.isNotBlank() }?.let(::File) ?: return null
+        return File(root, relative)
+    }
+
+    private fun condaRoot(signals: ProjectSignals, relative: String): File? {
+        if (relative.isBlank()) return null
+        val file = File(relative)
+        if (file.isAbsolute) return file
+        val root = signals.root?.takeIf { it.isNotBlank() }?.let(::File) ?: return null
+        return File(root, relative)
+    }
+
+    private fun pythonExecutableIn(envPath: String, isWindows: Boolean): String? {
+        val dir = File(envPath)
+        val candidates = if (isWindows) {
+            listOf("Scripts/python.exe", "python.exe", "Scripts/python", "bin/python")
+        } else {
+            listOf("bin/python", "bin/python3", "python", "python3")
+        }
+        return candidates.asSequence()
+            .map { File(dir, it) }
+            .firstOrNull { it.isFile }
+            ?.absolutePath
+    }
+
+    private fun pathPython(env: Map<String, String>, homeDir: String, isWindows: Boolean): String? {
+        val pathDirs = env["PATH"]
+            ?.split(File.pathSeparator)
+            ?.map { it.trim().trim('"') }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+        val names = if (isWindows) listOf("python.exe", "python.cmd", "python") else listOf("python3", "python")
+        val versioned = Regex("""^python[0-9]+(?:\.[0-9]+)*(?:\.exe|\.cmd)?$""", RegexOption.IGNORE_CASE)
+        for (dir in pathDirs) {
+            if (isWindows && homeDir.isNotBlank() && samePath(dir, File(homeDir, "WindowsApps").path)) continue
+            for (name in names) {
+                val file = File(dir, name)
+                if (file.isFile) return file.absolutePath
+            }
+            val versionedFile = runCatching {
+                File(dir).listFiles()?.firstOrNull { it.isFile && versioned.matches(it.name) }
+            }.getOrNull()
+            if (versionedFile != null) return versionedFile.absolutePath
+        }
+        return null
+    }
+
+    /** Extracts `3.12` / `3.10.4` from `python3.12`, `python3.12.exe`, `python-3.12`, etc. */
+    internal fun versionFromPythonPath(interpreter: String?): String? {
+        val name = interpreter?.let { File(it).name }?.takeIf { it.isNotBlank() } ?: return null
+        return Regex("""^python[-_]?([0-9]+(?:\.[0-9]+)*)""", RegexOption.IGNORE_CASE)
+            .find(name)
+            ?.groupValues
+            ?.get(1)
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    private fun envKindForPath(path: String, signals: ProjectSignals, uvProjectEnv: String?): String {
+        val normalized = path.replace('\\', '/').lowercase()
+        return when {
+            uvProjectEnv != null && samePath(path, uvProjectEnv) -> "uv"
+            normalized.contains("/.cache/uv") || normalized.contains("/uv/") -> "uv"
+            normalized.contains("pypoetry") -> "poetry"
+            signals.pythonVenvCreatedByUv -> "uv"
+            signals.pythonPoetry -> "poetry"
+            signals.pythonVirtualenv || normalized.endsWith("/virtualenv") -> "virtualenv"
+            else -> "venv"
+        }
+    }
+
+    private fun inferEnvironmentKind(
+        interpreter: String,
+        virtualEnv: String?,
+        condaPrefix: String?,
+        projectVenv: String?,
+        signals: ProjectSignals,
+        uvProjectEnv: String?,
+        isWindows: Boolean,
+    ): String {
+        val path = interpreter.replace('\\', '/').lowercase()
+        return when {
+            condaPrefix != null && samePath(condaPrefix, environmentRootFor(interpreter, isWindows)) -> "conda"
+            path.contains("/conda") || path.contains("/anaconda") || path.contains("/miniconda") || path.contains("/mambaforge") -> "conda"
+            virtualEnv != null && samePath(virtualEnv, environmentRootFor(interpreter, isWindows)) -> envKindForPath(virtualEnv, signals, uvProjectEnv)
+            projectVenv != null && samePath(projectVenv, environmentRootFor(interpreter, isWindows)) -> envKindForPath(projectVenv, signals, uvProjectEnv)
+            path.contains("pypoetry") -> "poetry"
+            path.contains("/.cache/uv") -> "uv"
+            path.contains("/.venv") || path.contains("/venv") || path.contains("/virtualenv") -> "venv"
+            signals.pythonConda -> "conda"
+            else -> if (signals.pythonUv) "uv" else if (signals.pythonPoetry) "poetry" else "system"
+        }
+    }
+
+    private fun inferEnvironmentPath(
+        interpreter: String,
+        virtualEnv: String?,
+        condaPrefix: String?,
+        projectVenv: String?,
+        isWindows: Boolean,
+    ): String {
+        val root = environmentRootFor(interpreter, isWindows)
+        return when {
+            root != null && virtualEnv != null && samePath(root, virtualEnv) -> virtualEnv
+            root != null && condaPrefix != null && samePath(root, condaPrefix) -> condaPrefix
+            root != null && projectVenv != null && samePath(root, projectVenv) -> projectVenv
+            root != null -> root
+            else -> virtualEnv ?: condaPrefix ?: projectVenv.orEmpty()
+        }
+    }
+
+    private fun environmentRootFor(interpreter: String, isWindows: Boolean): String? {
+        val file = File(interpreter)
+        val parent = file.parentFile ?: return null
+        return if (isWindows) {
+            when (parent.name.lowercase()) {
+                "scripts" -> parent.parentFile?.path
+                else -> parent.path
+            }
+        } else {
+            when (parent.name) {
+                "bin" -> parent.parentFile?.path
+                else -> parent.path
+            }
+        }
+    }
+
+    private fun pipExecutable(
+        interpreter: String?,
+        envPath: String,
+        env: Map<String, String>,
+        isWindows: Boolean,
+    ): String? {
+        val roots = listOfNotNull(
+            envPath.takeIf { it.isNotBlank() },
+            interpreter?.let { environmentRootFor(it, isWindows) },
+        ).distinct()
+        val names = if (isWindows) {
+            listOf("Scripts/pip.exe", "Scripts/pip3.exe", "pip.exe", "pip3.exe", "Scripts/pip.cmd", "Scripts/pip")
+        } else {
+            listOf("bin/pip", "bin/pip3", "pip", "pip3")
+        }
+        for (root in roots) {
+            for (name in names) {
+                val file = File(root, name)
+                if (file.isFile) return file.absolutePath
+            }
+        }
+        return resolveToolExecutable(PIP, env, "", isWindows)
+    }
+
+    private fun resolveManagerExecutable(
+        manager: String,
+        env: Map<String, String>,
+        homeDir: String,
+        interpreter: String?,
+        isWindows: Boolean,
+    ): String? = when (manager) {
+        UV -> resolveToolExecutable(UV, env, homeDir, isWindows)
+        POETRY -> resolveToolExecutable(POETRY, env, homeDir, isWindows)
+        CONDA -> resolveToolExecutable(CONDA, env, homeDir, isWindows)
+        PIP, "venv", "virtualenv", "system" ->
+            pipExecutable(interpreter, "", env, isWindows)
+                ?.takeIf { manager == PIP }
+                ?: interpreter
+        else -> interpreter
+    }
+
+    internal fun resolveToolExecutable(
+        toolId: String,
+        env: Map<String, String>,
+        homeDir: String,
+        isWindows: Boolean,
+    ): String? = when (toolId) {
+        UV -> probeExecutable(UV, null, env, isWindows, homeDir)
+        POETRY -> probeExecutable(POETRY, null, env, isWindows, homeDir)
+        CONDA -> {
+            env["CONDA_EXE"]?.trim()?.trim('"')?.takeIf { it.isNotEmpty() && File(it).isFile }
+                ?: probeExecutable(CONDA, env["CONDA_PREFIX"], env, isWindows, homeDir)
+        }
+        else -> probeExecutable(toolId, null, env, isWindows, homeDir)
+    }
+
+    private fun buildPythonNote(
+        pluginAvailable: Boolean,
+        failed: Boolean,
+        projectDetected: Boolean,
+        hasEnvironment: Boolean,
+        extra: String?,
+    ): String {
+        val generated = when {
+            !pluginAvailable -> "Python plugin unavailable — facts from project files and environment only"
+            failed -> "Python IDE model read failed — facts from project files and environment only"
+            !projectDetected -> "Python interpreter not configured in the IDE — facts from project files and environment only"
+            !hasEnvironment -> "No project virtual environment detected — using the interpreter on PATH"
+            else -> ""
+        }
+        return listOfNotNull(extra?.takeIf { it.isNotBlank() }, generated.takeIf { it.isNotBlank() })
+            .joinToString("; ")
+    }
+
     private fun buildNote(
         name: String,
         pluginAvailable: Boolean,
@@ -544,42 +1121,82 @@ object PiBuildEnv {
     /** Snapshot tiers for detected tools; undetected tools add no tier. */
     fun tiers(snapshot: BuildEnvSnapshot): List<PiEnvSnapshot.Tier> =
         snapshot.tools().filter { it.detected }.map { facts ->
-            val lines = buildList {
-                if (facts.markers.isNotEmpty()) add("Project files: ${facts.markers.joinToString(", ")}")
-                if (facts.wrapper) {
-                    val version = facts.wrapperVersion.takeIf { it.isNotBlank() }?.let { " (version $it)" } ?: ""
-                    add("${facts.name} wrapper: ${facts.wrapperPath}$version")
-                } else {
-                    add("${facts.name} wrapper: none")
-                }
-                if (facts.home.isNotBlank()) add("${facts.name} home: ${facts.home}${from(facts.homeSource)}")
-                if (facts.id == GRADLE && facts.gradleUserHome.isNotBlank()) {
-                    add("Gradle user home: ${facts.gradleUserHome}${from(facts.gradleUserHomeSource)}")
-                }
-                if (facts.version.isNotBlank()) {
-                    add("${facts.name} version: ${facts.version}${from(facts.versionSource)}")
-                } else {
-                    add("${facts.name} version: unknown")
-                }
-                if (facts.jdk.isNotBlank()) {
-                    val at = facts.jdkHome.takeIf { it.isNotBlank() }?.let { " at $it" } ?: ""
-                    add("JDK: ${facts.jdk}$at${from(facts.jdkSource)}")
-                }
-                if (facts.id == MAVEN && facts.localRepo.isNotBlank()) {
-                    add("Maven local repository: ${facts.localRepo}${from(facts.localRepoSource)}")
-                }
-                val model = when {
-                    facts.projectCount != null ->
-                        "${facts.projectCount} project${if (facts.projectCount == 1) "" else "s"}" +
-                            (facts.rootProject.takeIf { it.isNotBlank() }?.let { ", root $it" } ?: "")
-                    facts.modelSource.startsWith("IDE") -> "detected"
-                    else -> "not imported in the IDE"
-                }
-                add("${facts.name} project model: $model${from(facts.modelSource)}")
-                if (facts.note.isNotBlank()) add("Note: ${facts.note}")
-            }
-            PiEnvSnapshot.Tier(facts.id, "${facts.name} build environment", lines)
+            if (facts.id == PYTHON) pythonTier(facts) else toolTier(facts)
         }
+
+    private fun toolTier(facts: ToolFacts): PiEnvSnapshot.Tier {
+        val lines = buildList {
+            if (facts.markers.isNotEmpty()) add("Project files: ${facts.markers.joinToString(", ")}")
+            if (facts.wrapper) {
+                val version = facts.wrapperVersion.takeIf { it.isNotBlank() }?.let { " (version $it)" } ?: ""
+                add("${facts.name} wrapper: ${facts.wrapperPath}$version")
+            } else {
+                add("${facts.name} wrapper: none")
+            }
+            if (facts.home.isNotBlank()) add("${facts.name} home: ${facts.home}${from(facts.homeSource)}")
+            if (facts.id == GRADLE && facts.gradleUserHome.isNotBlank()) {
+                add("Gradle user home: ${facts.gradleUserHome}${from(facts.gradleUserHomeSource)}")
+            }
+            if (facts.version.isNotBlank()) {
+                add("${facts.name} version: ${facts.version}${from(facts.versionSource)}")
+            } else {
+                add("${facts.name} version: unknown")
+            }
+            if (facts.jdk.isNotBlank()) {
+                val at = facts.jdkHome.takeIf { it.isNotBlank() }?.let { " at $it" } ?: ""
+                add("JDK: ${facts.jdk}$at${from(facts.jdkSource)}")
+            }
+            if (facts.id == MAVEN && facts.localRepo.isNotBlank()) {
+                add("Maven local repository: ${facts.localRepo}${from(facts.localRepoSource)}")
+            }
+            val model = when {
+                facts.projectCount != null ->
+                    "${facts.projectCount} project${if (facts.projectCount == 1) "" else "s"}" +
+                        (facts.rootProject.takeIf { it.isNotBlank() }?.let { ", root $it" } ?: "")
+                facts.modelSource.startsWith("IDE") -> "detected"
+                else -> "not imported in the IDE"
+            }
+            add("${facts.name} project model: $model${from(facts.modelSource)}")
+            if (facts.note.isNotBlank()) add("Note: ${facts.note}")
+        }
+        return PiEnvSnapshot.Tier(facts.id, "${facts.name} build environment", lines)
+    }
+
+    private fun pythonTier(facts: ToolFacts): PiEnvSnapshot.Tier {
+        val lines = buildList {
+            add("Project files: ${facts.markers.joinToString(", ").ifBlank { "none" }}")
+            val envKind = facts.wrapperPath.ifBlank { if (facts.wrapper) "venv" else "system" }
+            add("Python environment: $envKind${if (facts.wrapper) "" else " (no virtual environment)"}")
+            if (facts.gradleUserHome.isNotBlank()) {
+                add("Python environment path: ${facts.gradleUserHome}${from(facts.gradleUserHomeSource)}")
+            }
+            if (facts.home.isNotBlank()) {
+                add("Python interpreter: ${facts.home}${from(facts.homeSource)}")
+            } else {
+                add("Python interpreter: unknown")
+            }
+            if (facts.version.isNotBlank()) {
+                add("Python version: ${facts.version}${from(facts.versionSource)}")
+            } else {
+                add("Python version: unknown")
+            }
+            val manager = facts.jdk.ifBlank { envKind }
+            val managerAt = facts.jdkHome.takeIf { it.isNotBlank() }?.let { " at $it" } ?: ""
+            add("Python environment manager: $manager$managerAt")
+            add(
+                "Python tools: " +
+                    facts.localRepo.ifBlank { "none detected" } +
+                    from(facts.localRepoSource),
+            )
+            val model = when {
+                facts.modelSource.startsWith("IDE") -> "detected"
+                else -> "not imported in the IDE"
+            }
+            add("Python project model: $model${from(facts.modelSource)}")
+            if (facts.note.isNotBlank()) add("Note: ${facts.note}")
+        }
+        return PiEnvSnapshot.Tier(facts.id, "Python build environment", lines)
+    }
 
     fun toJson(facts: ToolFacts): JsonObject = buildJsonObject {
         put("id", facts.id)
@@ -755,6 +1372,93 @@ object PiBuildEnv {
         }
     }
 
+    internal fun readPythonIde(project: Project, basePath: String?): PythonIdeFacts {
+        val pluginAvailable = runCatching {
+            listOf(
+                "com.jetbrains.python.sdk.PythonSdkType",
+                "com.jetbrains.python.sdk.PythonSdkUtil",
+                "com.jetbrains.python.sdk.legacy.PythonSdkUtil",
+            ).any { name -> runCatching { Class.forName(name) }.isSuccess }
+        }.getOrDefault(false)
+        if (!pluginAvailable) return PythonIdeFacts(pluginAvailable = false)
+        return runCatching {
+            ReadAction.compute<PythonIdeFacts, Exception> {
+                val interpreter = findPythonInterpreter(project, basePath)
+                if (interpreter == null) {
+                    PythonIdeFacts(pluginAvailable = true, projectDetected = false)
+                } else {
+                    val home = runCatching { interpreter.homePath?.takeIf { it.isNotBlank() } }.getOrNull()
+                    val version = runCatching { interpreter.versionString?.takeIf { it.isNotBlank() } }.getOrNull()
+                    val envPath = home?.let { environmentRootFor(it, OsProcess.isWindows) }
+                    val envType = home?.let {
+                        inferEnvironmentKind(
+                            interpreter = it,
+                            virtualEnv = null,
+                            condaPrefix = null,
+                            projectVenv = null,
+                            signals = ProjectSignals(),
+                            uvProjectEnv = null,
+                            isWindows = OsProcess.isWindows,
+                        )
+                    }
+                    PythonIdeFacts(
+                        pluginAvailable = true,
+                        projectDetected = true,
+                        interpreter = home,
+                        version = version,
+                        environmentType = envType,
+                        environmentPath = envPath,
+                    )
+                }
+            }
+        }.getOrElse {
+            LOG.warn("python IDE model read failed (degrading): ${it.message}")
+            PythonIdeFacts(pluginAvailable = true, failed = true)
+        }
+    }
+
+    /**
+     * Finds the configured Python SDK without static plugin dependencies:
+     * project SDK first, then module SDKs (the Python plugin often attaches
+     * the interpreter to modules instead of the project root).
+     */
+    private fun findPythonInterpreter(project: Project, basePath: String?): com.intellij.openapi.projectRoots.Sdk? {
+        fun isPythonSdk(sdk: com.intellij.openapi.projectRoots.Sdk?): Boolean {
+            if (sdk == null) return false
+            val type = runCatching { sdk.sdkType }.getOrNull() ?: return false
+            val name = zeroArgString(type, "getName").orEmpty()
+            val id = zeroArgString(type, "getId").orEmpty()
+            return name.contains("Python", ignoreCase = true) ||
+                id.contains("Python", ignoreCase = true) ||
+                id.contains("Py", ignoreCase = false) && (id.contains("Sdk") || id.contains("sdk"))
+        }
+
+        val projectSdk = runCatching { ProjectRootManager.getInstance(project).projectSdk }.getOrNull()
+        if (isPythonSdk(projectSdk)) return projectSdk
+
+        val modules = runCatching {
+            com.intellij.openapi.module.ModuleManager.getInstance(project).modules.toList()
+        }.getOrDefault(emptyList())
+        val ordered = if (basePath.isNullOrBlank()) {
+            modules
+        } else {
+            modules.filter { module ->
+                runCatching {
+                    com.intellij.openapi.roots.ModuleRootManager.getInstance(module).contentRoots.any {
+                        isUnderBase(it.path, basePath)
+                    }
+                }.getOrDefault(false)
+            }.ifEmpty { modules }
+        }
+        for (module in ordered) {
+            val sdk = runCatching {
+                com.intellij.openapi.roots.ModuleRootManager.getInstance(module).sdk
+            }.getOrNull()
+            if (isPythonSdk(sdk)) return sdk
+        }
+        return null
+    }
+
     private fun lookupJdk(name: String): SdkFacts? = runCatching {
         ProjectJdkTable.getInstance().findJdk(name)?.let {
             SdkFacts(it.name, it.versionString ?: "", it.homePath ?: "")
@@ -789,6 +1493,11 @@ object PiBuildEnv {
                 LOG.warn("gradle IDE model probe failed (degrading): ${it.message}")
                 GradleIdeFacts(pluginAvailable = true, failed = true)
             }
+        val pythonIde = runCatching { readPythonIde(project, basePath) }
+            .getOrElse {
+                LOG.warn("python IDE model probe failed (degrading): ${it.message}")
+                PythonIdeFacts(pluginAvailable = true, failed = true)
+            }
         val projectSdk = runCatching {
             ReadAction.compute<SdkFacts?, Exception> {
                 ProjectRootManager.getInstance(project).projectSdk?.let {
@@ -811,6 +1520,7 @@ object PiBuildEnv {
             ?: env["GRADLE_HOME"]?.takeIf { it.isNotBlank() }
         val mavenProbe = probeDecision(MAVEN, mavenHomeForProbe, env, state, now)
         val gradleProbe = probeDecision(GRADLE, gradleHomeForProbe, env, state, now)
+        val pythonProbes = pythonProbeSnapshot(project, signals, pythonIde, env, state, now, homeDir)
 
         val maven = runCatching {
             ReadAction.compute<ToolFacts?, Exception> {
@@ -843,9 +1553,81 @@ object PiBuildEnv {
             }
         }.onFailure { LOG.warn("gradle build env failed (degrading): ${it.message}") }.getOrNull()
 
-        val snapshot = BuildEnvSnapshot(maven = maven, gradle = gradle)
+        val python = runCatching {
+            ReadAction.compute<ToolFacts?, Exception> {
+                combinePython(
+                    signals = signals,
+                    ide = pythonIde,
+                    env = env,
+                    probes = pythonProbes,
+                    homeDir = homeDir,
+                )
+            }
+        }.onFailure { LOG.warn("python build env failed (degrading): ${it.message}") }.getOrNull()
+
+        val snapshot = BuildEnvSnapshot(maven = maven, gradle = gradle, python = python)
         maybeProbeVersions(project, state, snapshot, env)
         return snapshot
+    }
+
+    private fun pythonProbeSnapshot(
+        project: Project,
+        signals: ProjectSignals,
+        ide: PythonIdeFacts,
+        env: Map<String, String>,
+        state: PiIdeEnvState,
+        now: Long,
+        homeDir: String,
+    ): PythonProbeSnapshot {
+        val isWindows = OsProcess.isWindows
+        val ideInterpreter = ide.interpreter?.takeIf { it.isNotBlank() }
+        val virtualEnv = env["VIRTUAL_ENV"]?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
+        val condaPrefix = env["CONDA_PREFIX"]?.trim()?.trim('"')?.takeIf { it.isNotEmpty() }
+        val projectVenv = signals.pythonVenvPath?.let { venvRootFrom(signals, it) }?.path
+        val condaDir = signals.pythonCondaPath?.let { condaRoot(signals, it) }?.path
+
+        val interpreter = ideInterpreter
+            ?: virtualEnv?.let { pythonExecutableIn(it, isWindows) }
+            ?: condaPrefix?.let { pythonExecutableIn(it, isWindows) }
+            ?: projectVenv?.let { pythonExecutableIn(it, isWindows) }
+            ?: condaDir?.let { pythonExecutableIn(it, isWindows) }
+            ?: pathPython(env, homeDir, isWindows)
+        val envPath = ide?.environmentPath?.takeIf { it.isNotBlank() }
+            ?: virtualEnv
+            ?: condaPrefix
+            ?: projectVenv
+            ?: condaDir
+            ?: interpreter?.let { environmentRootFor(it, isWindows) }.orEmpty()
+        val manager = firstNonBlank(
+            if (env["UV_PROJECT_ENVIRONMENT"] != null) "uv" else null,
+            if (signals.pythonUv || signals.pythonVenvCreatedByUv) "uv" else null,
+            if (signals.pythonPoetry) "poetry" else null,
+            if (signals.pythonConda || condaPrefix != null || condaDir != null) "conda" else null,
+            if (ideInterpreter != null) ide.environmentType else null,
+            "venv",
+        ).orEmpty()
+
+        val executables = linkedMapOf(
+            PYTHON to interpreter,
+            PIP to pipExecutable(interpreter, envPath, env, isWindows),
+            UV to resolveToolExecutable(UV, env, homeDir, isWindows),
+            POETRY to resolveToolExecutable(POETRY, env, homeDir, isWindows),
+            CONDA to resolveToolExecutable(CONDA, env, homeDir, isWindows),
+        )
+
+        val versions = linkedMapOf<String, String>()
+        val pending = linkedSetOf<String>()
+        for ((toolId, executable) in executables) {
+            if (executable.isNullOrBlank()) continue
+            val key = probeKey(toolId, executable)
+            val cached = state.buildVersionProbes[key]
+            val cachedVersion = cached?.version?.takeIf { it.isNotBlank() }
+            val ttl = if (cachedVersion != null) PROBE_TTL_MS else PROBE_FAIL_TTL_MS
+            val fresh = cached != null && now - cached.atMs < ttl
+            if (cachedVersion != null) versions[toolId] = cachedVersion
+            if (!fresh) pending.add(toolId)
+        }
+        return PythonProbeSnapshot(versions = versions, pending = pending)
     }
 
     private fun probeDecision(
@@ -878,17 +1660,21 @@ object PiBuildEnv {
             try {
                 for (tool in pending) {
                     if (project.isDisposed) break
-                    val executable = probeExecutable(
-                        tool.id,
-                        tool.home.ifBlank { null },
-                        env,
-                        OsProcess.isWindows,
-                    ) ?: continue
-                    val version = runCatching {
-                        probeVersion(tool.id, executable, tool.jdkHome.ifBlank { null })
-                    }.getOrNull()
-                    state.buildVersionProbes[probeKey(tool.id, executable)] =
-                        CachedProbe(version, System.currentTimeMillis())
+                    if (tool.id == PYTHON) {
+                        probePythonTools(project, state, tool, env)
+                    } else {
+                        val executable = probeExecutable(
+                            tool.id,
+                            tool.home.ifBlank { null },
+                            env,
+                            OsProcess.isWindows,
+                        ) ?: continue
+                        val version = runCatching {
+                            probeVersion(tool.id, executable, tool.jdkHome.ifBlank { null })
+                        }.getOrNull()
+                        state.buildVersionProbes[probeKey(tool.id, executable)] =
+                            CachedProbe(version, System.currentTimeMillis())
+                    }
                 }
             } finally {
                 state.buildProbeInFlight.set(false)
@@ -897,6 +1683,38 @@ object PiBuildEnv {
                 runCatching { PiIdeEnv.refreshSnapshot(project) }
                     .onFailure { LOG.warn("snapshot refresh after build probe failed: ${it.message}") }
             }
+        }
+    }
+
+    private fun probePythonTools(
+        project: Project,
+        state: PiIdeEnvState,
+        tool: ToolFacts,
+        env: Map<String, String>,
+    ) {
+        val isWindows = OsProcess.isWindows
+        val interpreter = tool.home.ifBlank { null }
+        val envPath = tool.gradleUserHome.ifBlank { null }
+        val targets = linkedMapOf(
+            PYTHON to interpreter,
+            PIP to pipExecutable(interpreter, envPath.orEmpty(), env, isWindows),
+            UV to resolveToolExecutable(UV, env, System.getProperty("user.home") ?: "", isWindows),
+            POETRY to resolveToolExecutable(POETRY, env, System.getProperty("user.home") ?: "", isWindows),
+            CONDA to resolveToolExecutable(CONDA, env, System.getProperty("user.home") ?: "", isWindows),
+        )
+        val now = System.currentTimeMillis()
+        for ((toolId, executable) in targets) {
+            if (project.isDisposed) break
+            if (executable.isNullOrBlank()) continue
+            val key = probeKey(toolId, executable)
+            val cached = state.buildVersionProbes[key]
+            val cachedVersion = cached?.version?.takeIf { it.isNotBlank() }
+            val ttl = if (cachedVersion != null) PROBE_TTL_MS else PROBE_FAIL_TTL_MS
+            if (cached != null && now - cached.atMs < ttl) continue
+            val version = runCatching {
+                probeVersion(toolId, executable, prependPath = interpreter?.let { File(it).parentFile?.path })
+            }.getOrNull()
+            state.buildVersionProbes[key] = CachedProbe(version, System.currentTimeMillis())
         }
     }
 
@@ -915,17 +1733,43 @@ object PiBuildEnv {
         home: String?,
         env: Map<String, String>,
         isWindows: Boolean,
+        homeDir: String = "",
     ): String? {
         val binNames = when (toolId) {
             MAVEN -> if (isWindows) listOf("mvn.cmd", "mvn.bat", "mvn.exe", "mvn") else listOf("mvn")
             GRADLE -> if (isWindows) listOf("gradle.bat", "gradle.cmd", "gradle.exe", "gradle") else listOf("gradle")
+            PYTHON -> if (isWindows) listOf("python.exe", "python.cmd", "python") else listOf("python3", "python")
+            PIP -> if (isWindows) listOf("pip.exe", "pip.cmd", "pip") else listOf("pip3", "pip")
+            UV -> if (isWindows) listOf("uv.exe", "uv.cmd", "uv.bat", "uv") else listOf("uv")
+            POETRY -> if (isWindows) listOf("poetry.exe", "poetry.cmd", "poetry.bat", "poetry") else listOf("poetry")
+            CONDA -> if (isWindows) listOf("conda.exe", "conda.cmd", "conda") else listOf("conda")
             else -> emptyList()
         }
         home?.takeIf { it.isNotBlank() }?.let { dir ->
-            val bin = File(dir, "bin")
-            for (name in binNames) {
-                val file = File(bin, name)
-                if (file.isFile) return file.absolutePath
+            val roots = buildList {
+                add(if (toolId == MAVEN || toolId == GRADLE) File(dir, "bin") else File(dir))
+                if (toolId == CONDA || toolId == PYTHON || toolId == PIP || toolId == POETRY) {
+                    add(File(dir, "Scripts"))
+                    add(File(dir, "bin"))
+                }
+                if (toolId == CONDA) add(File(dir, "condabin"))
+            }
+            for (root in roots) {
+                val names = when {
+                    toolId == CONDA && root.name == "condabin" ->
+                        listOf("conda.bat", "conda.exe", "conda.cmd", "conda")
+                    root.name.lowercase() in setOf("scripts", "bin") && toolId != MAVEN && toolId != GRADLE ->
+                        binNames + if (isWindows) {
+                            listOf("uv.exe", "uv.cmd", "uv.bat", "poetry.exe", "poetry.cmd", "poetry.bat", "pip.exe", "pip.cmd", "python.exe", "python.cmd")
+                        } else {
+                            emptyList()
+                        }
+                    else -> binNames
+                }
+                for (name in names) {
+                    val file = File(root, name)
+                    if (file.isFile) return file.absolutePath
+                }
             }
         }
         val pathDirs = env["PATH"]
@@ -934,9 +1778,52 @@ object PiBuildEnv {
             ?.filter { it.isNotEmpty() }
             .orEmpty()
         for (dir in pathDirs) {
+            if (toolId == PYTHON && isWindows && homeDir.isNotBlank() && samePath(dir, File(homeDir, "WindowsApps").path)) {
+                continue
+            }
             for (name in binNames) {
                 val file = File(dir, name)
                 if (file.isFile) return file.absolutePath
+            }
+        }
+        // Common per-user install dirs not always on the IDE's inherited PATH.
+        if (homeDir.isNotBlank()) {
+            val extraRoots: List<File> = when (toolId) {
+                UV -> listOf(
+                    File(homeDir, ".local/bin"),
+                    File(homeDir, ".cargo/bin"),
+                )
+                POETRY -> listOf(
+                    File(homeDir, ".local/bin"),
+                    File(homeDir, ".poetry/bin"),
+                )
+                CONDA -> listOf(
+                    File(homeDir, "miniconda3"),
+                    File(homeDir, "anaconda3"),
+                    File(homeDir, "miniforge3"),
+                    File(homeDir, "mambaforge"),
+                )
+                else -> emptyList()
+            }
+            for (root in extraRoots) {
+                val subDirs = buildList {
+                    add(root)
+                    add(File(root, "bin"))
+                    add(File(root, "Scripts"))
+                    add(File(root, "condabin"))
+                }
+                for (sub in subDirs) {
+                    val names = if (sub.name == "condabin") {
+                        listOf("conda.bat", "conda.exe", "conda.cmd", "conda") +
+                            (if (isWindows) listOf("uv.exe", "uv.cmd", "uv.bat", "poetry.exe", "poetry.cmd", "poetry.bat") else emptyList())
+                    } else {
+                        binNames
+                    }
+                    for (name in names) {
+                        val file = File(sub, name)
+                        if (file.isFile) return file.absolutePath
+                    }
+                }
             }
         }
         return null
@@ -946,6 +1833,7 @@ object PiBuildEnv {
     fun probeArgs(toolId: String, executable: String): List<String> = when (toolId) {
         MAVEN -> listOf(executable, "-v")
         GRADLE -> listOf(executable, "--version")
+        PYTHON, PIP, UV, POETRY, CONDA -> listOf(executable, "--version")
         else -> listOf(executable, "--version")
     }
 
@@ -957,6 +1845,7 @@ object PiBuildEnv {
         toolId: String,
         executable: String,
         jdkHome: String? = null,
+        prependPath: String? = null,
         runner: (ProcessBuilder, Long) -> CliResult = { pb, timeout ->
             PiCliRunner.runProcess(pb, timeout)
         },
@@ -968,6 +1857,10 @@ object PiBuildEnv {
         }
         if (extraDirs.isNotEmpty()) OsProcess.augmentPathEnv(pb, extraDirs)
         jdkHome?.takeIf { it.isNotBlank() }?.let { pb.environment()["JAVA_HOME"] = it }
+        prependPath?.takeIf { it.isNotBlank() }?.let { dir ->
+            val current = pb.environment()["PATH"]
+            pb.environment()["PATH"] = listOfNotNull(dir, current).joinToString(File.pathSeparator)
+        }
         val result = runner(pb, PROBE_TIMEOUT_SECONDS)
         if (!result.success) return@runCatching null
         parseProbeVersion(toolId, (result.stdout + "\n" + result.stderr).trim())

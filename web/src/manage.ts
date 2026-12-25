@@ -437,7 +437,11 @@ export interface BuildToolStatus {
   jdkHome: string;
   jdkSource: string;
   localRepo: string;
+  /** 041 phase 2: provenance for the Python tool summary. */
+  localRepoSource?: string;
   gradleUserHome: string;
+  /** 041 phase 2: provenance for the Python environment path. */
+  gradleUserHomeSource?: string;
   projectCount: number | null;
   rootProject: string;
   modelSource: string;
