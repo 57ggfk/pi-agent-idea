@@ -55,12 +55,13 @@ test("the composer floats: no divider line and no strip band (floating-box)", as
 
 test("the breathing room lives at the content end, not above the input box", async ({ page }) => {
   // 内测反馈：浮框式后输入框上方又出现一层留白（composer 顶部 12px），与列表
-  // 底部 24px 叠成两段——留白应全部住在滚动内容区的末尾，输入框直接贴边界。
+  // 底部 24px 叠成两段——留白应住在滚动内容区的末尾。统一留白口径（R13，
+  // 与管理页 `.manage-content` 同 10px）之后，composer 顶部就是这一个 10px，
+  // 不再叠加第二层：所以断言钉死「恰好 10px」，多一分即回归。
   // 注意：滚动容器自身的 padding-bottom 在内容溢出时不计入滚动范围（Chromium
   // 行为）——但浮框式 + col flex-shrink 0 之后 col 随内容真实长高，padding 已
-  // 被计入（真机实测）。末尾可见留白 = 最后一条消息的底边距（代码块 12px/
-  // 纯文本 0）+ 列表底部 12px；用户要求从 46.5px 减半到 ~24px，故 spacer 整个
-  // 移除、列表 padding-bottom 定 12px。
+  // 被计入（真机实测）。统一留白口径（R13）之后列表底部 padding 与管理页同为
+  // 10px，spacer 仍然整体移除——末尾留白只有一个来源，不再叠第二层。
   await page.getByTestId("composer-input").fill("end gap probe");
   await page.getByTestId("send-btn").click();
   await expect(page.getByTestId("status-dot")).toHaveClass(/busy/, { timeout: 20_000 });
@@ -78,10 +79,10 @@ test("the breathing room lives at the content end, not above the input box", asy
       overflows: list.scrollHeight > list.clientHeight + 1,
     };
   });
-  expect(s.composerTop).toBe("0px");
-  expect(s.listBottom).toBe("12px");
+  expect(s.composerTop).toBe("10px");
+  expect(s.listBottom).toBe("10px");
   expect(s.gapPresent).toBe(false);
-  // 可见留白 = 列表 padding 12px（行高残余给 ±2px 公差）。
+  // 可见留白 = 列表 padding 10px（行高残余给 ±2px 公差）。
   // 上界只在内容**溢出**时成立：B 档起 write/edit 成功文案不再渲染，这个场景
   // 的回复比一屏短，列表不滚动，末尾剩的是空白而不是双重留白 —— 此时真正要守
   // 的是「输入框上方没有第二层留白」（composerTop / listBottom / 无 spacer，
