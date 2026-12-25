@@ -303,6 +303,11 @@ export default function Composer() {
   // rAF below can fire before that commit and would size the box from the
   // stale value (the "sometimes it works" flake this spec fixes).
   const expectedLenRef = useRef<number | null>(null);
+  /** Queue take-back is applied synchronously from the mirror AND reconciled
+   *  from the RPC with the SAME prompt id; remember the id once applied so a
+   *  second set with that id cannot re-apply the restore and clobber the
+   *  user's typing. */
+  const appliedRestorePromptRef = useRef<number | null>(null);
   // IME composition (spec 010 FR-009): while the user is mid-composition the
   // browser mutates the textarea freely; measuring in between makes the box
   // bounce under the candidate window. Resizing resumes on compositionend.
@@ -864,9 +869,16 @@ export default function Composer() {
       );
     } else if (promptMode === "restore") {
       // Queue take-back (spec 005 US3): the user's own draft comes back
-      // verbatim — spacing matches quote, but no blockquote prefix.
-      textUpdateQueued = true;
-      setText((prev) => note(prev.trim().length > 0 ? `${prev.replace(/\s+$/, "")}\n\n${value}` : value));
+      // verbatim — spacing matches quote, but no blockquote prefix. The store
+      // applies this synchronously from the mirror and may reconcile the same
+      // prompt id from the RPC; apply once, never append twice.
+      if (appliedRestorePromptRef.current === pendingPrompt.id) {
+        textUpdateQueued = false;
+      } else {
+        textUpdateQueued = true;
+        appliedRestorePromptRef.current = pendingPrompt.id;
+        setText((prev) => note(prev.trim().length > 0 ? `${prev.replace(/\s+$/, "")}\n\n${value}` : value));
+      }
     } else if (promptMode === "edit") {
       textUpdateQueued = true;
       setText(note(value));
