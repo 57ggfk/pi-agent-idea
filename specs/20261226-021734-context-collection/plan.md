@@ -42,7 +42,7 @@ export interface ContextBlock {
   - `AddTerminalToPi`：读取 `JBTerminalWidget.SELECTED_TEXT_DATA_KEY` / `CommonDataKeys.EDITOR`
     选区；无选区时从 `JBTerminalWidget.getText()` 或 `Editor.document.text` 取全部文本；
     来源名从 `JBTerminalWidget.terminalTitle` / `Content.displayName` / `RunContentDescriptor` 取；
-    注册到 `ConsoleView.PopupMenu`、`Terminal.CopyMenu`、`Terminal.PopupMenu`、`TerminalToolWindow.TabMenu`；
+    注册到 `ConsoleView.PopupMenu`、`Terminal.OutputContextMenu`、`Terminal.ReworkedTerminalContextMenu`、`TerminalToolwindowActionGroup`；
   - `AddProblemsToPi`：从 `PlatformCoreDataKeys.SELECTED_ITEM` 取 `ProblemNode`（多选走
     `PlatformCoreDataKeys.SELECTED_ITEMS`），无选中则通过 `DaemonCodeAnalyzerEx.processHighlights`
     读取当前文件（由 `CommonDataKeys.EDITOR.document` 或 `ProblemsView.getSelectedPanel` 确定），
