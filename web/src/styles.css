@@ -2997,6 +2997,54 @@ button {
   text-decoration: none;
 }
 
+/* Issue #42: inline composer suggestion (JCEF_UI_SPEC R14). An independent
+   absolute layer so the grey text and Tab badge never affect textarea or
+   mirror measurements; only the badge takes pointer events. */
+.composer-suggestion {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  right: 5px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 27px;
+  pointer-events: none;
+  font-size: var(--fs-base);
+  line-height: 1.5;
+}
+
+.composer-suggestion-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+}
+
+.composer-suggestion-badge {
+  flex: 0 0 auto;
+  pointer-events: auto;
+  white-space: nowrap;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.composer-suggestion-badge:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
 /* 044: folded paste chip — same pill geometry as .ref-token (byte-equal
    text keeps the mirror flow aligned), distinct hue so a fold is not
    mistaken for an @reference. */

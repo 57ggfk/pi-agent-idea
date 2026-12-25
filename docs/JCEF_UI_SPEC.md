@@ -110,6 +110,13 @@
 - **规则**：①聊天列 `.message-list` 与会话列表 `.sessions-list`、会话工具栏 `.sessions-toolbar` 的留白统一为 **10px**（与管理页 `.manage-content` 一致），不再用 `--col-gutter`（16px）或硬编码 20px；②内容列封顶 `--content-max` 从 1040px 降到 **900px**，宽面板下列宽不超过 900px、左右由 `margin: 0 auto` 均分，窄面板下列宽≈满宽、留白≈10px；③移除窄窗（≤480px）对会话/聊天列的 gutter 切换，统一 10px。
 - **验证**：`web/e2e/chat-area-width.spec.ts` 断言 1100/1280/1440px下列宽 ≤900 且左右对称；480px 下聊天列与输入框留白 ≈10px；1280px 下会话列表容器与聊天列容器左/右边缘一致（≤1px）；`layout.spec.ts` / `layout-regressions.spec.ts` 全档无横向溢出。
 
+### R14 — 输入框内联推荐语：绝不参与输入测量或抢占菜单（2026-12-26，P1）
+
+- **问题**：Issue #42 的灰色内联建议与 `Tab` 徽标若直接塞进 textarea 同行文本或镜像层，会改变 `.composer-mirror` 的换行决定、撑高输入框、甚至被误当成草稿内容发送；若 `Tab` 处理早于 `@` / `/` / `+` 菜单，会抢走补全键；若徽标被压窄，中文「接受建议」会像 R7 的「全局」徽标一样竖排。
+- **规则**：①内联建议只在草稿为空（含无附件）且无菜单打开时渲染，作为 `.composer-input-wrap` 内独立绝对定位层，文本 `pointer-events: none`、仅 `Tab` 徽标可点，不参与 textarea 与镜像测量；②`Tab` 优先级严格低于所有菜单分支，无建议时不 `preventDefault`，保持浏览器默认焦点切换；③徽标 `white-space: nowrap; flex-shrink: 0`，文本单行省略不溢出 `.composer-box`；④接受建议只调用 `applyText` 填入输入框，绝不调用发送路径；输入、`Esc`、发送、新运行开始时立即隐藏。
+- **反例**：把建议当作 `placeholder` 动态切换（无法点击徽标、无法局部灰色）；把建议文本拼进 textarea（发送时会被当作草稿）；在 `activeMenu === "at"` 时先处理建议的 `Tab`（文件补全失效）。
+- **验证**：`web/e2e/composer-suggestions.spec.ts` 断言建议灰字颜色与输入框文本色不同、徽标 `data-tip` 为「接受建议」/「Accept suggestion」、徽标高度 ≤22px 且不竖排、建议 rect 完全落在 `.composer-box` 与 `.app` 内、`scrollWidth === clientWidth`；断言 Tab / 点击后输入框等于建议文本且 transcript 未新增消息；断言草稿不覆盖、输入/Esc/发送隐藏、无建议时 Tab 切走焦点。
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；

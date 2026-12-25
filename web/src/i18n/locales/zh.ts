@@ -126,6 +126,17 @@ export const zh: Dict = {
   "composer.menu.refresh": "↻ 刷新",
   "composer.menu.refreshAria": "刷新文件列表",
   "composer.menu.footerHint": "文件来自项目索引",
+  // Issue #42: 输入框内联推荐语（本地规则 + 一次性模型生成）。
+  "composer.suggestion.accept": "接受建议",
+  "composer.suggestion.done": "继续完成下一步，并总结本次改动",
+  "composer.suggestion.approval": "回应待确认的问题或授权，然后继续",
+  "composer.suggestion.paused": "恢复已暂停的队列，继续处理排队消息",
+  "composer.suggestion.aborted": "重试被中断的步骤，或重新排队已暂挂的消息",
+  "composer.suggestion.network": "检查网络连接或调大超时后重试",
+  "composer.suggestion.rateLimit": "等待限流恢复后重试该请求",
+  "composer.suggestion.auth": "检查供应商凭据或重新登录后再试",
+  "composer.suggestion.model": "切换到可用模型，或检查供应商配置",
+  "composer.suggestion.error": "查看错误详情，让 pi 定位并修复原因",
   // 内置斜杠命令（菜单描述参照 pi TUI 官方文案）。
   "slash.builtin.model": "选择模型（打开模型选择器）",
   "slash.builtin.thinking": "设置思考级别",

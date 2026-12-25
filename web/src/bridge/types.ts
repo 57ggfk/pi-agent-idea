@@ -122,7 +122,8 @@ export type BridgeMethod =
   | "queue.promote"
   | "queue.pause"
   | "queue.resume"
-  | "queue.clear";
+  | "queue.clear"
+  | "suggestion.generate";
 
 export type AppTheme = "light" | "dark";
 export type ThemePreference = "system" | "light" | "dark";

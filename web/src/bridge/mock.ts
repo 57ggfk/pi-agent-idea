@@ -1235,6 +1235,17 @@ export class MockBridge implements Bridge {
       }
       return Promise.resolve({ title: `Mock: ${user.slice(0, 20)}` } as T);
     }
+    if (method === "suggestion.generate") {
+      // Issue #42: deterministic stand-in for the one-shot pi generator.
+      // `?suggestionfail=1` exercises the silent fallback to local rules;
+      // `?suggestiontext=...` supplies the model's enhanced suggestion.
+      if (query()?.get("suggestionfail") === "1") {
+        return Promise.reject(new Error("mock suggestion: no credentials"));
+      }
+      const override = query()?.get("suggestiontext");
+      if (override) return Promise.resolve({ suggestion: override } as T);
+      return Promise.resolve({ error: "mock: no model suggestion available" } as T);
+    }
     if (method === "sessions.exportHtml") {
       const file = (params as { file?: string })?.file ?? "";
       return Promise.resolve({ ok: true, path: file.replace(/\.jsonl$/, ".html") } as T);
