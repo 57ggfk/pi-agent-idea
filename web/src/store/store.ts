@@ -2971,6 +2971,37 @@ export const usePiStore = create<PiStore>((set, get) => {
       // injected it" and mark the transcript copy as injected (FR-004).
       const mirrored = queueItemText(id);
       if (mirrored) withdrawnSteerTexts.add(mirrored);
+      // FR-001/FR-004: a steer that is still queued leaves the transcript
+      // with the queue entry (the user is editing it); one that pi already
+      // took stays in the transcript — it is in pi's context now and must
+      // not be withdrawn silently.
+      const restoredText = mirrored;
+      const injected = get().items.some(
+        (item) => item.steer && item.steerState === "injected" && steerItemText(item) === restoredText,
+      );
+      const newItems = injected ? get().items : dropOneSteerCopy(get().items, restoredText);
+      // When the mirror still holds the entry, apply the take-back
+      // SYNCHRONOUSLY so the draft is back in the composer before the user
+      // can type. Awaiting the RPC first let an immediate edit race the
+      // restore and append the old draft onto the new one ("edit
+      // meedited version"). A mirror that is empty (pi already took the
+      // steer) falls back to the authoritative RPC below.
+      if (mirrored) {
+        set({
+          pendingPrompt: {
+            text: mirrored,
+            id: ++promptSeq,
+            mode: "restore",
+            images: get().queue.items.find((item) => item.id === id)?.images ?? [],
+          },
+          items: newItems,
+        });
+        if (injected) {
+          // FR-004: no silent withdrawal — say it in words, not with a bare
+          // error code the user cannot read.
+          appendError(t("queue.restore.injected"));
+        }
+      }
       try {
         const res = await bridge.request<{
           ok: boolean;
@@ -2983,29 +3014,24 @@ export const usePiStore = create<PiStore>((set, get) => {
           appendError(res.error ?? t("error.queueRestore.failed", { msg: "" }));
           return false;
         }
-        const restoredText = res.text ?? mirrored ?? "";
-        // FR-001/FR-004: a steer that is still queued leaves the transcript
-        // with the queue entry (the user is editing it); one that pi already
-        // took stays in the transcript — it is in pi's context now and must
-        // not be withdrawn silently.
-        const injected = get().items.some(
-          (item) => item.steer && item.steerState === "injected" && steerItemText(item) === restoredText,
-        );
-        set((state) => ({
-          pendingPrompt: {
-            text: restoredText,
-            id: ++promptSeq,
-            mode: "restore",
-            images: res.images ?? [],
-          },
-          items: injected
-            ? state.items
-            : dropOneSteerCopy(state.items, restoredText),
-        }));
-        if (injected) {
-          // FR-004: no silent withdrawal — say it in words, not with a bare
-          // error code the user cannot read.
-          appendError(t("queue.restore.injected"));
+        if (!mirrored) {
+          // The mirror was empty/stale — apply the authoritative text now.
+          const authText = res.text ?? "";
+          const authInjected = get().items.some(
+            (item) => item.steer && item.steerState === "injected" && steerItemText(item) === authText,
+          );
+          set({
+            pendingPrompt: {
+              text: authText,
+              id: ++promptSeq,
+              mode: "restore",
+              images: res.images ?? [],
+            },
+            items: authInjected ? get().items : dropOneSteerCopy(get().items, authText),
+          });
+          if (authInjected) {
+            appendError(t("queue.restore.injected"));
+          }
         }
         return true;
       } catch (e) {
