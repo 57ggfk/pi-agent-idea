@@ -1927,6 +1927,91 @@ export const usePiStore = create<PiStore>((set, get) => {
         errorItem.isError = true;
         set({ items: [...get().items, errorItem] });
       }
+    }
+  };
+
+  /** Snapshot of the evidence the offline rules and the one-shot prompt read. */
+  const suggestionContext = (state: PiStore, localeOverride?: string): SuggestionContext => {
+    const tail = [...state.items].reverse();
+    const lastErrorText = tail
+      .filter((i) => i.isError)
+      .flatMap((i) => i.blocks.filter((b) => b.kind === "text").map((b) => ("text" in b ? b.text : "")))
+      .join(" ")
+      .slice(0, 400);
+    const lastAssistantText = tail
+      .find((i) => i.role === "assistant")
+      ?.blocks.filter((b) => b.kind === "text")
+      .map((b) => ("text" in b ? b.text : ""))
+      .join(" ") ?? "";
+    return {
+      piStatus: state.piStatus,
+      isStreaming: state.isStreaming,
+      aborted: state.aborted,
+      paused: state.queue.paused,
+      pauseReason: state.queue.pauseReason ?? null,
+      approvalCount: state.approvals.length,
+      retryInfo: state.retryInfo,
+      lastErrorText,
+      lastAssistantText,
+      locale: localeOverride ?? state.language,
+    };
+  };
+
+  /** True only when the composer is idle (or waiting on the user) and safe to suggest. */
+  const canSuggest = (s: PiStore): boolean =>
+    s.piStatus === "running" &&
+    s.pendingSwitch == null &&
+    s.editing == null &&
+    (!s.isStreaming || s.approvals.length > 0);
+
+  /**
+   * Issue #42: local rule first (synchronous, zero token), then one optional
+   * one-shot `pi -p` generation. Any failure or timeout silently leaves the
+   * local rule visible; `seq` invalidates a late answer after hide/new trigger.
+   */
+  const maybeSuggest = () => {
+    const s = get();
+    if (!canSuggest(s)) {
+      hideSuggestion();
+      return;
+    }
+    const seq = ++suggestionSeq;
+    const context = suggestionContext(s);
+    const local = localSuggestion(context);
+    if (!local) {
+      if (get().composerSuggestion !== null) set({ composerSuggestion: null });
+      return;
+    }
+    set({ composerSuggestion: { text: local, source: "local", seq } });
+    const b = bridge;
+    if (!b) return;
+    const lastUserText = [...s.items].reverse().find((i) => i.role === "user")
+      ?.blocks.filter((block) => block.kind === "text")
+      .map((block) => ("text" in block ? block.text : ""))
+      .join(" ") ?? "";
+    const status = context.approvalCount > 0 ? "waiting for user approval"
+      : context.paused ? `queue paused: ${context.pauseReason ?? "manual"}`
+      : context.aborted ? "run aborted"
+      : context.lastErrorText ? `error: ${context.lastErrorText}`
+      : "idle after a completed turn";
+    void b.request<{ suggestion?: string; error?: string }>("suggestion.generate", {
+      user: lastUserText.slice(0, 600),
+      assistant: context.lastAssistantText.slice(0, 400),
+      status: status.slice(0, 200),
+      provider: s.model?.provider,
+      modelId: s.model?.id,
+    }, 25_000).then((r) => {
+      const text = typeof r?.suggestion === "string" ? r.suggestion.trim() : "";
+      const now = get();
+      if (!text || seq !== suggestionSeq || now.composerSuggestion?.seq !== seq) return;
+      if (!canSuggest(now)) return;
+      set({ composerSuggestion: { text, source: "model", seq } });
+    }).catch(() => undefined);
+  };
+
+  const hideSuggestion = () => {
+    suggestionSeq++;
+    if (get().composerSuggestion !== null) set({ composerSuggestion: null });
   };
 
   return {
@@ -2190,32 +2275,6 @@ export const usePiStore = create<PiStore>((set, get) => {
       set({ language });
       const current = get().composerSuggestion;
       if (current?.source === "local") {
-  /** Snapshot of the evidence the offline rules and the one-shot prompt read. */
-  const suggestionContext = (state: PiStore, localeOverride?: string): SuggestionContext => {
-    const tail = [...state.items].reverse();
-    const lastErrorText = tail
-      .filter((i) => i.isError)
-      .flatMap((i) => i.blocks.filter((b) => b.kind === "text").map((b) => ("text" in b ? b.text : "")))
-      .join(" ")
-      .slice(0, 400);
-    const lastAssistantText = tail
-      .find((i) => i.role === "assistant")
-      ?.blocks.filter((b) => b.kind === "text")
-      .map((b) => ("text" in b ? b.text : ""))
-      .join(" ") ?? "";
-    return {
-      piStatus: state.piStatus,
-      isStreaming: state.isStreaming,
-      aborted: state.aborted,
-      paused: state.queue.paused,
-      pauseReason: state.queue.pauseReason ?? null,
-      approvalCount: state.approvals.length,
-      retryInfo: state.retryInfo,
-      lastErrorText,
-      lastAssistantText,
-      locale: localeOverride ?? state.language,
-    };
-  };
         const next = localSuggestion(suggestionContext(get(), language));
         set({ composerSuggestion: next ? { ...current, text: next } : null });
       }
@@ -2487,6 +2546,9 @@ export const usePiStore = create<PiStore>((set, get) => {
     async sendImages(text: string, images: Array<{ data: string; mimeType: string }>, mode: SendMode) {
       if (!bridge) return;
       if (!text.trim() && images.length === 0) return;
+      hideSuggestion();
+      const activeBridge = bridge;
+      const activeEpoch = get().sessionEpoch;
       // 缺陷 2: pi 已退出（实例已删）时绝不把消息发给一个不存在的进程。
       // notStarted / starting 时允许发送：prompt RPC 会按需启动 pi；这也是懒加载
       // 契约要求的行为，不能要求用户先等 status-dot 变 running 再点击发送。
