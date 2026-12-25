@@ -21,6 +21,7 @@ import dev.pi.agent.process.PiLocator
 import dev.pi.agent.process.PiModelReload
 import dev.pi.agent.process.PiProcessManager
 import dev.pi.agent.rpc.PiRpcClient
+import dev.pi.agent.toolwindow.PiStatusSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -168,6 +169,7 @@ class BridgeService(private val project: Project) : Disposable {
                 "config.setPrefs" -> setPrefs(params)
                 "approval.getPolicy" -> approvalGetPolicy()
                 "approval.setPolicy" -> approvalSetPolicy(params)
+                "status.publish" -> statusPublish(params, instanceId)
                 "rpc.restart" -> restartPi(instanceId)
                 // spec 017: re-read the model catalog after a credential or
                 // models.json write, without restarting pi (session intact).
@@ -476,6 +478,17 @@ class BridgeService(private val project: Project) : Disposable {
 
     private fun approvalGetPolicy(): JsonObject =
         dev.pi.agent.process.PiApprovalSupport.policy()
+
+    /**
+     * Stores the web frontend's whitelisted status snapshot for [instanceId].
+     *
+     * The payload is deliberately never logged: [PiStatusSnapshotCodec] keeps
+     * only model identity and boolean/enum options and drops everything else.
+     */
+    private fun statusPublish(params: JsonObject, instanceId: Int): JsonObject {
+        PiStatusSync.getInstance(project).publish(instanceId, params)
+        return buildJsonObject { put("ok", true) }
+    }
 
     // -- project trust ------------------------------------------------------
 
@@ -1055,11 +1068,13 @@ class BridgeService(private val project: Project) : Disposable {
             }
         }
         manager.addStateListener(instanceId = instanceId) { state ->
+            PiStatusSync.getInstance(project).onConnectionState(instanceId, state)
             pushStateEvent(state, instanceId)
             // A fresh pi process starts with an empty queue: park a non-empty
             // mirror as paused instead of letting it be silently forgotten.
             if (state is PiConnectionState.Running) messageQueue(instanceId).onProcessRestarted()
         }
+        PiStatusSync.getInstance(project).onConnectionState(instanceId, manager.stateOf(instanceId))
         pushStateEvent(manager.stateOf(instanceId), instanceId)
         watchDiskVersion(instanceId)
         wireThemeEvents()
@@ -1442,6 +1457,7 @@ class BridgeService(private val project: Project) : Disposable {
         synchronized(wiredLock) { wiredInstances.remove(instanceId) }
         messageQueues.remove(instanceId)?.shutdown()
         transport.clearInstance(instanceId)
+        PiStatusSync.getInstance(project).clear(instanceId)
         // 044 FR-013: session-level cleanup of the instance's paste temp files.
         cleanupPasteTempFiles(instanceId)
     }

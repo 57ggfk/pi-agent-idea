@@ -312,6 +312,8 @@ export class MockBridge implements Bridge {
    * sessionStorage，所以另存一份内存回显供单测断言。
    */
   lastRevealPath: string | null = null;
+  /** Issue #36: last snapshot published to the Kotlin status bar popup. */
+  lastStatusSnapshot: Record<string, unknown> | null = null;
   /** 024: monotonic counter for list-level fork file names. */
   private forkSeq = 0;
   private listeners: Listener[] = [];
@@ -969,6 +971,10 @@ export class MockBridge implements Bridge {
       const gate = this.gate(source);
       if (gate.error) throw new Error(gate.error);
       await gate.wait;
+    }
+    if (method === "status.publish") {
+      this.lastStatusSnapshot = (params ?? null) as Record<string, unknown> | null;
+      return Promise.resolve({ ok: true } as T);
     }
     if (method === "files.list") {
       this.fileReads += 1;
