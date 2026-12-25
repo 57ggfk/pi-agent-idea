@@ -110,6 +110,20 @@
 - **规则**：①聊天列 `.message-list` 与会话列表 `.sessions-list`、会话工具栏 `.sessions-toolbar` 的留白统一为 **10px**（与管理页 `.manage-content` 一致），不再用 `--col-gutter`（16px）或硬编码 20px；②内容列封顶 `--content-max` 从 1040px 降到 **900px**，宽面板下列宽不超过 900px、左右由 `margin: 0 auto` 均分，窄面板下列宽≈满宽、留白≈10px；③移除窄窗（≤480px）对会话/聊天列的 gutter 切换，统一 10px。
 - **验证**：`web/e2e/chat-area-width.spec.ts` 断言 1100/1280/1440px下列宽 ≤900 且左右对称；480px 下聊天列与输入框留白 ≈10px；1280px 下会话列表容器与聊天列容器左/右边缘一致（≤1px）；`layout.spec.ts` / `layout-regressions.spec.ts` 全档无横向溢出。
 
+### R14 — 横向滚轮方向与横向 Tab 条滚轮接管（2026-12-25，P1）
+
+- **问题**：Windows JCEF 中真实 `WM_MOUSEHWHEEL` 与 `Shift+滚轮` 到达页面时 `deltaX` 与操作系统方向相反；`web/src/lib/wheel.ts` 在 `|deltaX| >= |deltaY|` 时直接返回，把反向结果交给浏览器。管理页 `.manage-tabs` 只有 `overflow-x: auto` 且隐藏滚动条，普通纵向滚轮不会横向滚动（360px 视口实测 `scrollWidth 569 / clientWidth 360`，滚轮后 `scrollLeft` 不变）。真机探针（`web/probe-wheel-horizontal.mjs`，旧构建）实测 JCEF 144：`HWHEEL +120` → `deltaX=-100, shiftKey=true, wheelDeltaX=+100`、`scrollLeft 100→0`；`HWHEEL -120` → `deltaX=+100`、`100→200`；`Shift+WHEEL +120`（滚轮向上，应向左）→ `deltaX=+100`、`100→200`；普通 `WHEEL` 只给 `deltaY`、`manage-tabs` 的 `scrollLeft` 不动。同一台机器、同一输入助手的普通 Windows Chromium 156 对照：`HWHEEL +120` → `deltaX=+100, shiftKey=false, wheelDeltaX=-120`、`scrollLeft 100→200`（方向本来就正确）；`Shift+WHEEL +120` → `deltaY=-100, shiftKey=true`（方向也正确）。**不能对所有 Windows 浏览器统一取反**，否则浏览器直连会被反向。
+- **规则**：① 文档级滚轮层必须识别横向意图：水平倾斜/触控板横向 `deltaX`、以及 `Shift+纵向滚轮` 都走横向目标，不能落回纵向滚轮路径；② 只修正实测的 JCEF 形态：Windows 平台 + 横向通道（`deltaX != 0`）+ `shiftKey=true`（JCEF 的 AWT 横向滚轮桥接在纯横向倾斜上也置位）；普通 Windows Chromium 纯倾斜 `shiftKey=false`，保留其原生方向；非 Windows 一律不取反；`Shift+滚轮` 仍以 `deltaY` 到达（`horizontalChannel=false`）时只映射方向、不取反；③ 只横向溢出的条带（如 `.manage-tabs`）用显式 `data-wheel-axis="x"` opt-in，让普通纵向滚轮映射为横向滚动；不得按 `overflow-x: auto` 全局猜测，否则代码块/表格会抢走纵向滚轮；④ 边界处保留 scroll chaining：非 Windows/非 JCEF 形态在边界不 `preventDefault`，交给浏览器；JCEF 由接管层按修正方向寻找下一个可滚动祖先，若没有可滚动祖先则阻止反向回弹；纵向仍沿用「滚不动就放行给浏览器」；模态框打开时整层不接管。
+- **反例**：在 `|deltaX| >= |deltaY|` 时直接返回；对 Windows 上所有横向 `deltaX` 无条件取反（会破坏普通 Chromium 直连）；给所有 `overflow-x: auto` 容器无条件接管纵向滚轮；用 `overflow: hidden` 隐藏溢出；把 `Shift+滚轮` 当纵向滚轮先消费。
+- **验证**：Playwright 在 360px 下断言 manage tabs 的普通滚轮/横向滚轮/`Shift+滚轮` 方向与滚动量；用 `navigator.platform = Win32` 与实测事件形状（JCEF：`deltaX=-100, shiftKey=true`；普通 Chromium：`deltaX=+100, shiftKey=false`）分别验证「JCEF 取反 / Windows 普通浏览器不取反 / 非 Windows 不取反」；用 `?md=longline` 与 `?md=csv-wide` 断言代码块/宽表自身横向滚动且纵向滚轮仍滚动 transcript；现有 `wheel-gain.spec.ts` 守住纵向增益、模态隔离与 chaining。Playwright/CDP 注入不会复现 Windows JCEF 的原生 `deltaX` 反号与 `shiftKey` 置位，需以 `web/probe-wheel-horizontal.mjs`（真实 `WM_MOUSEHWHEEL` / `WM_MOUSEWHEEL`）在 Windows JCEF 上复核。**限制**：探针需要真实 IDE 窗口与 `-Dide.browser.jcef.debug.port=9222`，且页面服务的是已安装插件的构建产物；修复后的真机复核必须重装/重启 IDE 后重跑，不能拿旧构建的探针结果冒充修复后验证。另：普通 Windows Chromium 上真实 `Shift+横向倾斜` 也会带 `shiftKey=true`，会被当作 JCEF 形态取反（纯倾斜、普通 `Shift+纵向滚轮` 与 JCEF 主路径不受影响）。
+
+### R15 — 输入框行首/空白后键入 `+` 打开加号菜单（2026-12-25，P2）
+
+- **问题**：加号菜单此前只能点击左下角 `+` 按钮打开；`/` 与 `@` 都能在输入框内键入触发，用户自然预期行首或空白后的 `+` 也能打开同一菜单，且触发字符不应留在草稿里。
+- **规则**：① 仅在 textarea 的 `keydown` 收到 `+` 时判断：非 IME composition、无 `ctrl/meta/alt`、非按键重复、且加号菜单尚未打开；② 触发边界是选区起点为 0 或前一个字符为空白（空格 / Tab / 换行）；普通文本中间与标点后的 `+`（如 `a+b`、`foo(+`）必须按普通字符插入；③ 触发时 `preventDefault` 吞掉该字符；若存在选区则删除选区并把 caret 放回触发边界，不得把 `+` 留在输入框；④ 弹出的是现有加号菜单，不新增桥接；`activeMenu` 仍以加号菜单为最高层，打开时关闭 Options / 模型 / 思考等级等底部弹层；Esc 先关加号菜单，若草稿仍匹配 `@` 或 `/` 则露出下层菜单，再按一次才关下层；⑤ 加号菜单已打开时键入 `+` 不重复触发，沿用「任意键入关闭加号菜单并落入输入框」的既有行为。
+- **反例**：在 `input`/`keyup`/粘贴里按 `text.endsWith("+")` 任意扫描并触发；把 `+` 留在输入框再打开菜单；把 `a+b`、`foo(+` 或 IME 组合中的 `+` 当触发键；触发后让 Options / 模型选择器留在加号菜单背后；Esc 一次性把所有层全关掉。
+- **验证**：`web/src/lib/composerPlusTrigger.test.ts` 覆盖行首、空白/换行、标点、选区、IME/修饰键/重复/非 `+` 键与已打开状态；`web/e2e/plus-trigger.spec.ts` 断言真实键入后的菜单可见性、草稿内容、caret 位置、普通文本保留 `+`、IME 与粘贴不触发、Options / 模型 / 思考选择器互斥，以及 Esc 与 `@` / `/` 的分层关闭；现有 `plus-menu.spec.ts` 守住点击打开、键盘导航与菜单几何。粘贴不是 `keydown`，只按普通文本进入草稿，不触发菜单。
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；
