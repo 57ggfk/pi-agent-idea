@@ -1,5 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ThemePreference } from "../bridge/types";
+import {
+  CHAT_WIDTH_OPTIONS,
+  FONT_SIZE_OPTIONS,
+  type ChatWidthPreference,
+  type FontSizePreference,
+} from "../lib/fontSizeWidth";
 import { usePiStore } from "../store/store";
 import { LANGUAGES } from "../i18n/languages";
 import { useT } from "../i18n/useT";
@@ -61,6 +67,10 @@ export default function OptionsPopover() {
   const settingsError = usePiStore((s) => s.settingsError);
   const themePreference = usePiStore((s) => s.themePreference);
   const setThemePreference = usePiStore((s) => s.setThemePreference);
+  const fontSizePreference = usePiStore((s) => s.fontSizePreference);
+  const setFontSizePreference = usePiStore((s) => s.setFontSizePreference);
+  const chatWidthPreference = usePiStore((s) => s.chatWidthPreference);
+  const setChatWidthPreference = usePiStore((s) => s.setChatWidthPreference);
 
   useEffect(() => {
     if (!open) return;
@@ -127,7 +137,9 @@ export default function OptionsPopover() {
       window.removeEventListener("resize", place);
       ro?.disconnect();
     };
-  }, [open]);
+    // Issue #37: a font-size tier can move/resize this trigger row, so the
+    // popover must re-measure after the choice changes too.
+  }, [open, fontSizePreference, chatWidthPreference]);
 
   return (
     <div className="options-picker" ref={rootRef}>
@@ -167,6 +179,46 @@ export default function OptionsPopover() {
               ))}
             </div>
             <span className="options-hint">{t("theme.hint")}</span>
+          </div>
+          <div className="options-row options-row-stack">
+            <span className="options-label">{t("fontSize.label")}</span>
+            <div className="segmented" role="radiogroup" aria-label={t("fontSize.label")}>
+              {FONT_SIZE_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={fontSizePreference === option.value}
+                  className={`segment ${fontSizePreference === option.value ? "segment-active" : ""}`}
+                  data-testid={`opt-font-size-${option.value}`}
+                  title={t("fontSize.hint")}
+                  onClick={() => setFontSizePreference(option.value as FontSizePreference)}
+                >
+                  {t(`fontSize.${option.value}`)}
+                </button>
+              ))}
+            </div>
+            <span className="options-hint">{t("fontSize.hint")}</span>
+          </div>
+          <div className="options-row options-row-stack">
+            <span className="options-label">{t("chatWidth.label")}</span>
+            <div className="segmented" role="radiogroup" aria-label={t("chatWidth.label")}>
+              {CHAT_WIDTH_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={chatWidthPreference === option.value}
+                  className={`segment ${chatWidthPreference === option.value ? "segment-active" : ""}`}
+                  data-testid={`opt-chat-width-${option.value}`}
+                  title={t("chatWidth.hint")}
+                  onClick={() => setChatWidthPreference(option.value as ChatWidthPreference)}
+                >
+                  {t(`chatWidth.${option.value}`)}
+                </button>
+              ))}
+            </div>
+            <span className="options-hint">{t("chatWidth.hint")}</span>
           </div>
           <LanguageRow />
           <OptionRow

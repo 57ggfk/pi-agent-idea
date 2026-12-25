@@ -327,6 +327,31 @@ export class MockBridge implements Bridge {
   private autoCompactionEnabled = true;
   private autoRetryEnabled: boolean | null = null;
   private themePreference: "system" | "light" | "dark" = "system";
+  /** Issue #37: e2e can inject IDE logical font sizes via ?editorFontSize / ?uiFontSize. */
+  private editorFontSize: number = (() => {
+    const raw = query()?.get("editorFontSize");
+    const n = raw == null ? NaN : Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : 13;
+  })();
+  private uiFontSize: number = (() => {
+    const raw = query()?.get("uiFontSize");
+    const n = raw == null ? NaN : Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : 13;
+  })();
+  private fontSizePreference: string = (() => {
+    try {
+      return localStorage.getItem("pi-agent.font-size-preference") ?? "medium";
+    } catch {
+      return "medium";
+    }
+  })();
+  private chatWidthPreference: string = (() => {
+    try {
+      return localStorage.getItem("pi-agent.chat-width-preference") ?? "medium";
+    } catch {
+      return "medium";
+    }
+  })();
   /** Language preference mirror (spec 008 FR-001); persisted via setPrefs. */
   private languagePreference: string = (() => {
     try {
@@ -963,6 +988,10 @@ export class MockBridge implements Bridge {
     if (typeof window !== "undefined") {
       (window as unknown as { __piMockIde?: (data: unknown) => void }).__piMockIde = (data) =>
         this.emit("ide", data);
+      // Issue #37 e2e hook: lets Playwright simulate a live IDE font change.
+      (window as unknown as {
+        __piMockFont?: (data: { editorFontSize?: number; uiFontSize?: number }) => void;
+      }).__piMockFont = (data) => this.emitFont(data);
       // 20261204-221808 e2e hook: 探测结果 / 能力 / 远程后端由测试注入。
       (
         window as unknown as {
@@ -1267,6 +1296,8 @@ export class MockBridge implements Bridge {
         projectPath: "/tmp/mock-project",
         theme: "light",
         editorFontFamily: "monospace",
+        editorFontSize: this.editorFontSize,
+        uiFontSize: this.uiFontSize,
         // e2e simulates a Chinese IDE with ?locale=zh (spec 008 US1).
         locale: query()?.get("locale") ?? "en",
       } as T);
@@ -1291,6 +1322,8 @@ export class MockBridge implements Bridge {
         theme: this.themePreference,
         language: this.languagePreference,
         sendMode: this.sendModePreference,
+        fontSizePreference: this.fontSizePreference,
+        chatWidthPreference: this.chatWidthPreference,
         providerSetupSkipped: this.providerSetupSkipped,
         // 033: explicit npm registry override; absent = follow npm config.
         ...(this.registryOverride == null ? {} : { registryOverride: this.registryOverride }),
@@ -1302,6 +1335,8 @@ export class MockBridge implements Bridge {
         theme?: string;
         language?: string;
         sendMode?: string;
+        fontSizePreference?: string;
+        chatWidthPreference?: string;
         providerSetupSkipped?: boolean;
         registryOverride?: string | null;
       } | undefined;
@@ -1331,6 +1366,22 @@ export class MockBridge implements Bridge {
           }
         } catch {
           // node test env has no sessionStorage
+        }
+      }
+      if (prefs?.fontSizePreference === "small" || prefs?.fontSizePreference === "medium" || prefs?.fontSizePreference === "large" || prefs?.fontSizePreference === "ide") {
+        this.fontSizePreference = prefs.fontSizePreference;
+        try {
+          globalThis.localStorage?.setItem("pi-agent.font-size-preference", prefs.fontSizePreference);
+        } catch {
+          // node test env has no localStorage
+        }
+      }
+      if (prefs?.chatWidthPreference === "medium" || prefs?.chatWidthPreference === "narrow" || prefs?.chatWidthPreference === "wide") {
+        this.chatWidthPreference = prefs.chatWidthPreference;
+        try {
+          globalThis.localStorage?.setItem("pi-agent.chat-width-preference", prefs.chatWidthPreference);
+        } catch {
+          // node test env has no localStorage
         }
       }
       return Promise.resolve({ ok: true } as T);
@@ -2442,6 +2493,13 @@ export class MockBridge implements Bridge {
       type: "queue_update",
       steering: [...this.piSteering],
       followUp: [...this.piFollowUp],
+    });
+  }
+
+  private emitFont(data: { editorFontSize?: number; uiFontSize?: number }) {
+    this.emit("font", {
+      editorFontSize: data.editorFontSize ?? this.editorFontSize,
+      uiFontSize: data.uiFontSize ?? this.uiFontSize,
     });
   }
 

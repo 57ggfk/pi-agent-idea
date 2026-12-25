@@ -171,6 +171,13 @@
 - **反例**：把建议当作 `placeholder` 动态切换（无法点击徽标、无法局部灰色）；把建议文本拼进 textarea（发送时会被当作草稿）；在 `activeMenu === "at"` 时先处理建议的 `Tab`（文件补全失效）。
 - **验证**：`web/e2e/composer-suggestions.spec.ts` 断言建议灰字颜色与输入框文本色不同、徽标 `data-tip` 为「接受建议」/「Accept suggestion」、徽标高度 ≤22px 且不竖排、建议 rect 完全落在 `.composer-box` 与 `.app` 内、`scrollWidth === clientWidth`；断言 Tab / 点击后输入框等于建议文本且 transcript 未新增消息；断言草稿不覆盖、输入/Esc/发送隐藏、无建议时 Tab 切走焦点。
 
+### R21 — 字号与聊天区宽度走统一变量轴，不动字体族与工具窗宽度（2026-12-26，P1）
+
+- **问题/反例**：`styles.css` 散落上百处硬编码 px `font-size`，字号偏好无法统一调节；把「跟随 IDE」做成切换字体族（消费误命名的 `editorFontFamily`）会改变 `--font-ui` / `--font-mono`，超出 Issue #37 范围；把聊天区宽度实现成 `width` 或改工具窗宽度会打破 R13 的 10px gutter 与消息列/输入框/队列/审批卡同轴；宽档用 `width: 100%` 且不带 `min-width: 0` 会撑破包含块；用 `overflow: hidden` 掩盖溢出；字号无夹取时 IDE 的异常/超大值会把弹层与表单顶出 `.app`。
+- **规则**：① 所有字体字号由 JS 写入 `--fs-ui`（插件 UI）与 `--fs-editor`（聊天正文、输入框、代码块），`--fs-xs/sm/base/md/lg` 从 `--fs-ui` 派生，聊天正文/输入框/代码块按 `--fs-editor` 及其比例派生，**字体栈 `--font-ui` / `--font-mono` 逐字不变**；② 跟随 IDE 时聊天正文/输入框/代码块取 IDE 编辑器字号，其余 UI 取 IDE UI 字号；固定档小/中/大同时给出一对逻辑字号；③ 字号只接受有限数值并夹取到 `[9, 24]`，缺失/非法回退默认中档，事件到达即时更新；④ 聊天区宽度只改共享 `--content-max`：适中 900px、窄 720px、宽 `none`（撑满可用宽度但保留 10px gutter 与 `margin: 0 auto` 居中），工具窗自身宽度不变，四列同轴、左右对称；⑤ 选项顺序遵循需求：字体大小「小/中/大/跟随 IDE」、聊天区宽度「适中/窄/宽」，偏好持久化到 `PiUserPrefs` 并留 `localStorage` 兜底。
+- **验证**：`web/src/lib/fontSizeWidth.test.ts` 覆盖档位/夹取/非法输入/变量映射；`web/e2e/font-size-width.spec.ts` 在 360 / 430 / 760 / 1280px 下断言计算后的 `font-size` 与 `--content-max`、切换前后 `font-family` 完全相等、`font` 事件即时生效、刷新后偏好保持、页面 `scrollWidth <= clientWidth`、Options 弹层四边在 `.app` 内、消息列/输入框/队列/审批卡左右边缘一致（≤1px）且左右留白对称；`web/e2e/chat-area-width.spec.ts` 与 `layout-regressions.spec.ts` 守住 R13 契约。真机 100% / 125% / 150% DPI 下用 `web/probe-wheel-scale.mjs` 读 `devicePixelRatio` 并校准 1:1 逻辑字号。
+
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；
