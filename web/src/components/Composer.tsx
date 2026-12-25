@@ -18,6 +18,8 @@ import {
   type PasteTokenWords,
 } from "../lib/pasteCollapse";
 import { findTempRefPaths } from "../lib/tempRefs";
+import { resolvePlusTrigger } from "../lib/composerPlusTrigger";
+import { closeComposerOverlays } from "../lib/composerOverlays";
 import { BUILTIN_COMMANDS, type BuiltinCommand, type SlashBuiltinDescKey } from "../lib/builtinCommands";
 import { useT } from "../i18n/useT";
 import type { TFunction } from "i18next";
@@ -279,6 +281,10 @@ export default function Composer() {
   const cancelEditMessage = usePiStore((s) => s.cancelEditMessage);
   const sendEdited = usePiStore((s) => s.sendEdited);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  /** Caret to restore after a typed `+` consumed a selection. Restored in a
+   *  layout effect so the controlled textarea has already committed the new
+   *  value and cannot jump the caret to the end. */
+  const pendingCaretRef = useRef<number | null>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
   // 025 FR-003/004: the injection measured before the layout existed (hidden
@@ -310,6 +316,16 @@ export default function Composer() {
       if (ta && !composingRef.current) autosize(ta, ta.closest(".app") as HTMLElement | null);
     });
   }, []);
+
+  useLayoutEffect(() => {
+    const caret = pendingCaretRef.current;
+    if (caret === null) return;
+    pendingCaretRef.current = null;
+    const ta = taRef.current;
+    if (!ta) return;
+    ta.focus();
+    ta.setSelectionRange(caret, caret);
+  }, [text]);
 
   /** Shrinks the box back to one line once the draft is gone (FR-008).
    *  Deliberately deferred: `setText("")` only takes effect after React
@@ -1179,6 +1195,9 @@ export default function Composer() {
    * needs it before they ask for it (plan.md §2.7).
    */
   const openPlusMenu = () => {
+    // A typed `+` opens the menu without a mousedown, so the other composer
+    // popovers would otherwise stay open behind it.
+    closeComposerOverlays();
     setPlusOpen(true);
     setPlusHighlight(0);
     setPlusSubmenu("none");
@@ -2123,6 +2142,32 @@ export default function Composer() {
                 setSlashDismissed(true);
                 return;
               }
+            }
+            // Typing `+` at a line start / after whitespace opens the plus
+            // menu, mirroring `/`. Placed after the menu key handlers so an
+            // already-open menu still owns its keys; plusActive keeps a `+`
+            // typed into an open plus menu literal (and closes it via
+            // onChange).
+            const plusTrigger = resolvePlusTrigger({
+              text,
+              selectionStart: e.currentTarget.selectionStart ?? text.length,
+              selectionEnd: e.currentTarget.selectionEnd ?? text.length,
+              key: e.key,
+              composing: composingRef.current || e.nativeEvent.isComposing,
+              ctrlKey: e.ctrlKey,
+              metaKey: e.metaKey,
+              altKey: e.altKey,
+              repeat: e.repeat,
+              plusActive,
+            });
+            if (plusTrigger) {
+              e.preventDefault();
+              if (plusTrigger.textChanged) {
+                pendingCaretRef.current = plusTrigger.caret;
+                applyText(plusTrigger.text);
+              }
+              openPlusMenu();
+              return;
             }
             // One Backspace at a pill's right edge removes the whole token
             // (018 US1, separator space included). Skipped while the @ menu

@@ -12,6 +12,11 @@ Subcommands (all print one JSON line to stdout):
   focus <hwnd>             SetForegroundWindow + report the rect it ended up with
   wheel <x> <y> <delta> <n> [gap_ms]
                            move the cursor to (x, y) and send n notches of delta
+  hwheel <x> <y> <delta> <n> [gap_ms]
+                           move the cursor to (x, y) and send n horizontal
+                           WM_MOUSEHWHEEL notches of delta
+  shiftwheel <x> <y> <delta> <n> [gap_ms]
+                           hold Shift, send n WM_MOUSEWHEEL notches, release
 
 Coordinates are physical screen pixels. Nothing here touches the page: the
 caller reads scrollTop through CDP before/after.
@@ -26,9 +31,12 @@ user32 = ctypes.WinDLL("user32", use_last_error=True)
 user32.SetProcessDPIAware()
 
 MOUSEEVENTF_WHEEL = 0x0800
+MOUSEEVENTF_HWHEEL = 0x1000
 MOUSEEVENTF_MOVE = 0x0001
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
+VK_SHIFT = 0x10
+KEYEVENTF_KEYUP = 0x0002
 
 
 class RECT(ctypes.Structure):
@@ -138,6 +146,37 @@ def cmd_wheel(x, y, delta, n, gap_ms=16):
     return {"sent": sent, "delta": delta, "at": {"x": x, "y": y}, "gap_ms": gap_ms}
 
 
+def cmd_hwheel(x, y, delta, n, gap_ms=16):
+    x, y, delta, n, gap_ms = int(x), int(y), int(delta), int(n), int(gap_ms)
+    user32.SetCursorPos(x, y)
+    time.sleep(0.05)
+    sent = 0
+    for _ in range(n):
+        user32.mouse_event(MOUSEEVENTF_HWHEEL, 0, 0, delta, 0)
+        sent += 1
+        if gap_ms:
+            time.sleep(gap_ms / 1000.0)
+    return {"sent": sent, "delta": delta, "at": {"x": x, "y": y}, "gap_ms": gap_ms}
+
+
+def cmd_shiftwheel(x, y, delta, n, gap_ms=16):
+    x, y, delta, n, gap_ms = int(x), int(y), int(delta), int(n), int(gap_ms)
+    user32.SetCursorPos(x, y)
+    time.sleep(0.05)
+    user32.keybd_event(VK_SHIFT, 0, 0, 0)
+    time.sleep(0.05)
+    sent = 0
+    try:
+        for _ in range(n):
+            user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta, 0)
+            sent += 1
+            if gap_ms:
+                time.sleep(gap_ms / 1000.0)
+    finally:
+        user32.keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, 0)
+    return {"sent": sent, "delta": delta, "shift": True, "at": {"x": x, "y": y}, "gap_ms": gap_ms}
+
+
 def cmd_move(x, y):
     x, y = int(x), int(y)
     user32.SetCursorPos(x, y)
@@ -163,6 +202,10 @@ def main():
         out = cmd_focus(sys.argv[2])
     elif cmd == "wheel":
         out = cmd_wheel(*sys.argv[2:7])
+    elif cmd == "hwheel":
+        out = cmd_hwheel(*sys.argv[2:7])
+    elif cmd == "shiftwheel":
+        out = cmd_shiftwheel(*sys.argv[2:7])
     elif cmd == "click":
         out = cmd_click(sys.argv[2], sys.argv[3])
     elif cmd == "move":
