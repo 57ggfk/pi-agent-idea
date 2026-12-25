@@ -2,7 +2,7 @@
 
 **Feature Branch**: `57ggfk/feat-streaming-send-mode`
 **Created**: 2026-12-26
-**Status**: 草稿（待实现）
+**Status**: 已实现（2026-12-26；提交 `836281c`）
 
 **GitHub Issue**: [#39](https://github.com/57ggfk/pi-agent-idea/issues/39)
 
