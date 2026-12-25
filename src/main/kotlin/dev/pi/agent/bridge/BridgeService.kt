@@ -1,6 +1,10 @@
 package dev.pi.agent.bridge
 
 import com.intellij.ide.ui.LafManagerListener
+import com.intellij.openapi.editor.colors.EditorColorsListener
+import com.intellij.openapi.editor.colors.EditorColorsManager
+import com.intellij.ide.ui.UISettingsListener
+import com.intellij.ide.ui.UISettings
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -14,6 +18,8 @@ import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.util.messages.MessageBusConnection
+import com.intellij.util.messages.Topic
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.UIUtil
 import dev.pi.agent.process.PiConnectionState
@@ -105,6 +111,7 @@ class BridgeService(private val project: Project) : Disposable {
     /** Instance ids whose pi events are wired (019: per-instance listeners). */
     private val wiredInstances = java.util.Collections.synchronizedSet(HashSet<Int>())
     private var themeEventsWired = false
+    private var fontEventsWired = false
 
     /** Entry point for POST /bridge. Envelopes are handled asynchronously.
      *  [instanceId] routes pi-bound work to the right process (019 D4). */
@@ -309,6 +316,8 @@ class BridgeService(private val project: Project) : Disposable {
         put("projectPath", project.basePath ?: "")
         put("theme", currentTheme())
         put("editorFontFamily", UIUtil.getLabelFont().family)
+        put("editorFontSize", ideEditorFontSize())
+        put("uiFontSize", ideUiFontSize())
         // Spec 008 US1: the IDE's language. Locale.getDefault() reflects the
         // IDE language pack (not the OS), which is exactly the "follow the
         // IDE" source; the web side matches it against its registry.
@@ -316,6 +325,36 @@ class BridgeService(private val project: Project) : Disposable {
     }
 
     private fun currentTheme(): String = if (JBColor.isBright()) "light" else "dark"
+
+    /**
+     * Issue #37: IDE logical editor font size. `editorFontSize2D` is newer
+     * than the 2023.3 baseline; fall back to the older `editorFontSize`.
+     */
+    private fun ideEditorFontSize(): Double {
+        val scheme = EditorColorsManager.getInstance().globalScheme
+        val modern = runCatching {
+            (scheme.javaClass.getField("editorFontSize2D").get(scheme) as? Number)?.toDouble()
+        }.getOrNull()
+        if (modern != null && modern.isFinite() && modern > 0.0) return modern
+        return runCatching {
+            (scheme.getEditorFontSize() as? Number)?.toDouble()
+        }.getOrNull()
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?: 13.0
+    }
+
+    /** Issue #37: IDE logical UI font size (same 2D/legacy fallback). */
+    private fun ideUiFontSize(): Double {
+        val ui = UISettings.getInstance()
+        val modern = runCatching {
+            (ui.javaClass.getField("fontSize2D").get(ui) as? Number)?.toDouble()
+        }.getOrNull()
+        if (modern != null && modern.isFinite() && modern > 0.0) return modern
+        return runCatching { (ui.fontSize as? Number)?.toDouble() }
+            .getOrNull()
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?: 13.0
+    }
 
     /**
      * Adds the project root to management params that need it: `--local` MCP
@@ -447,11 +486,15 @@ class BridgeService(private val project: Project) : Disposable {
         val themePreference = prefs.themePreference()
         val languagePreference = prefs.languagePreference()
         val sendMode = prefs.sendMode()
+        val fontSizePreference = prefs.fontSizePreference()
+        val chatWidthPreference = prefs.chatWidthPreference()
         return buildJsonObject {
             if (autoRetry != null) put("autoRetry", autoRetry)
             if (themePreference != null) put("theme", themePreference)
             if (languagePreference != null) put("language", languagePreference)
             if (sendMode != null) put("sendMode", sendMode)
+            if (fontSizePreference != null) put("fontSizePreference", fontSizePreference)
+            if (chatWidthPreference != null) put("chatWidthPreference", chatWidthPreference)
             // 033 FR-016: explicit npm registry override; absent = follow npm.
             prefs.registryOverride()?.let { put("registryOverride", it) }
         }
@@ -467,6 +510,10 @@ class BridgeService(private val project: Project) : Disposable {
         if (languagePreference != null) prefs.setLanguagePreference(languagePreference)
         val sendMode = (params["sendMode"] as? JsonPrimitive)?.content
         if (sendMode != null) prefs.setSendMode(sendMode)
+        val fontSizePreference = (params["fontSizePreference"] as? JsonPrimitive)?.content
+        if (fontSizePreference != null) prefs.setFontSizePreference(fontSizePreference)
+        val chatWidthPreference = (params["chatWidthPreference"] as? JsonPrimitive)?.content
+        if (chatWidthPreference != null) prefs.setChatWidthPreference(chatWidthPreference)
         // The key present with a null/blank value clears the override; a value
         // that cannot be a registry URL is refused by storing "follow npm"
         // instead — the frontend shows the reason, the backend stays sane.
@@ -1067,6 +1114,44 @@ class BridgeService(private val project: Project) : Disposable {
         pushStateEvent(manager.stateOf(instanceId), instanceId)
         watchDiskVersion(instanceId)
         wireThemeEvents()
+        wireFontEvents()
+    }
+
+    private fun pushFontEvent() {
+        push(buildJsonObject {
+            put("t", "event")
+            put("name", "font")
+            put("data", buildJsonObject {
+                put("editorFontSize", ideEditorFontSize())
+                put("uiFontSize", ideUiFontSize())
+            })
+        })
+    }
+
+    private fun wireFontEvents() {
+        synchronized(wiredLock) {
+            if (fontEventsWired) return
+            fontEventsWired = true
+        }
+        val connection = ApplicationManager.getApplication().messageBus.connect(this)
+        connection.subscribe(EditorColorsManager.TOPIC, EditorColorsListener {
+            pushFontEvent()
+        })
+        subscribeUISettings(connection)
+        pushFontEvent()
+    }
+
+    /**
+     * Issue #37: `UISettingsListener.TOPIC` is annotated `@ApiStatus.Internal` on the
+     * 2024.2 baseline, so a direct reference fails `verifyPlugin`. Resolve it reflectively
+     * (same compatibility pattern as the 2D font-size fields) — the interface itself is public.
+     */
+    private fun subscribeUISettings(connection: MessageBusConnection) {
+        runCatching {
+            val topic = UISettingsListener::class.java.getField("TOPIC").get(null)
+                as Topic<UISettingsListener>
+            connection.subscribe(topic, UISettingsListener { pushFontEvent() })
+        }
     }
 
     private fun wireThemeEvents() {

@@ -7,6 +7,17 @@ import type {
   RevealResult,
   ThemePreference,
 } from "../bridge/types";
+import type { FontEventData } from "../bridge/types";
+import {
+  DEFAULT_CHAT_WIDTH,
+  DEFAULT_FONT_SIZE,
+  fontSizeVariables,
+  isChatWidthPreference,
+  isFontSizePreference,
+  resolveChatWidthMax,
+  type ChatWidthPreference,
+  type FontSizePreference,
+} from "../lib/fontSizeWidth";
 import { rpc } from "../bridge/types";
 import { getBridge } from "../bridge";
 import { displaySkillText, parseSkillBlock } from "../lib/skillDisplay";
@@ -416,6 +427,70 @@ function writeLocalThemePreference(preference: ThemePreference) {
   }
 }
 
+// Issue #37: same two-layer scheme as theme/language. Inside the IDE,
+// PiUserPrefs wins; the localStorage copy covers standalone/mock runs.
+const FONT_SIZE_STORAGE_KEY = "pi-agent.font-size-preference";
+const CHAT_WIDTH_STORAGE_KEY = "pi-agent.chat-width-preference";
+
+function readLocalFontSizePreference(): FontSizePreference {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(FONT_SIZE_STORAGE_KEY);
+    return isFontSizePreference(raw) ? raw : DEFAULT_FONT_SIZE;
+  } catch {
+    return DEFAULT_FONT_SIZE;
+  }
+}
+
+function writeLocalFontSizePreference(preference: FontSizePreference) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(FONT_SIZE_STORAGE_KEY, preference);
+  } catch {
+    // Non-fatal: the IDE preference is the authoritative store.
+  }
+}
+
+function readLocalChatWidthPreference(): ChatWidthPreference {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(CHAT_WIDTH_STORAGE_KEY);
+    return isChatWidthPreference(raw) ? raw : DEFAULT_CHAT_WIDTH;
+  } catch {
+    return DEFAULT_CHAT_WIDTH;
+  }
+}
+
+function writeLocalChatWidthPreference(preference: ChatWidthPreference) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(CHAT_WIDTH_STORAGE_KEY, preference);
+  } catch {
+    // Non-fatal: the IDE preference is the authoritative store.
+  }
+}
+
+const initialFontSizePreference = readLocalFontSizePreference();
+const initialChatWidthPreference = readLocalChatWidthPreference();
+
+function applyDocumentFont(
+  preference: FontSizePreference,
+  sizes: Partial<FontEventData>,
+) {
+  if (typeof document === "undefined") return;
+  const vars = fontSizeVariables(preference, sizes);
+  const root = document.documentElement;
+  root.style.setProperty("--fs-ui", vars["--fs-ui"]);
+  root.style.setProperty("--fs-editor", vars["--fs-editor"]);
+}
+
+function applyDocumentChatWidth(preference: ChatWidthPreference) {
+  if (typeof document === "undefined") return;
+  document.documentElement.style.setProperty("--content-max", resolveChatWidthMax(preference));
+}
+
+if (typeof document !== "undefined") {
+  applyDocumentFont(initialFontSizePreference, {});
+  applyDocumentChatWidth(initialChatWidthPreference);
+}
+applyDocumentChatWidth(initialChatWidthPreference);
+
 // Language preference (spec 008): same two-layer scheme as the theme. Inside
 // the IDE the PiUserPrefs value wins; the localStorage copy only matters in
 // standalone/mock runs where the loopback port changes between sessions.
@@ -523,8 +598,14 @@ interface PiStore {
   theme: AppTheme;
   /** "system" follows the IDE; "light"/"dark" are explicit user overrides. */
   themePreference: ThemePreference;
+  /** Issue #37: "small" / "medium" / "large" / "ide". */
+  fontSizePreference: FontSizePreference;
+  /** Issue #37: "medium" / "narrow" / "wide". */
+  chatWidthPreference: ChatWidthPreference;
   /** Last theme reported by the IDE (light/dark). */
   ideTheme: AppTheme;
+  /** Last IDE logical editor/UI font sizes received via env or a font event. */
+  fontSizes: Partial<FontEventData>;
   tab: Tab;
 
   piStatus: "notStarted" | "starting" | "running" | "exited";
@@ -859,6 +940,8 @@ interface PiStore {
 
   setTab(tab: Tab): void;
   setThemePreference(preference: ThemePreference): void;
+  setFontSizePreference(preference: FontSizePreference): void;
+  setChatWidthPreference(preference: ChatWidthPreference): void;
   setSendMode(mode: SendMode): void;
   /** Cancels any immediate send waiting for the previous run to settle. */
   cancelPendingImmediate(): void;
@@ -1891,7 +1974,10 @@ export const usePiStore = create<PiStore>((set, get) => {
     bridgeKind: "connecting",
     theme: initialTheme,
     themePreference: initialPreference,
+    fontSizePreference: initialFontSizePreference,
+    chatWidthPreference: initialChatWidthPreference,
     ideTheme: "light",
+    fontSizes: {},
     tab: "chat",
     pickerSignal: null,
 
@@ -2123,6 +2209,26 @@ export const usePiStore = create<PiStore>((set, get) => {
       applyThemePreference(preference, true);
     },
 
+    setFontSizePreference(preference: FontSizePreference) {
+      if (!isFontSizePreference(preference)) return;
+      set({ fontSizePreference: preference });
+      writeLocalFontSizePreference(preference);
+      applyDocumentFont(preference, get().fontSizes);
+      if (bridge) {
+        void bridge.request("config.setPrefs", { fontSizePreference: preference }).catch(() => undefined);
+      }
+    },
+
+    setChatWidthPreference(preference: ChatWidthPreference) {
+      if (!isChatWidthPreference(preference)) return;
+      set({ chatWidthPreference: preference });
+      writeLocalChatWidthPreference(preference);
+      applyDocumentChatWidth(preference);
+      if (bridge) {
+        void bridge.request("config.setPrefs", { chatWidthPreference: preference }).catch(() => undefined);
+      }
+    },
+
     setSendMode(mode: SendMode) {
       if (!isSendMode(mode)) return;
       set({ sendMode: mode });
@@ -2207,6 +2313,14 @@ export const usePiStore = create<PiStore>((set, get) => {
         } else if (name === "theme") {
           const t = (data ?? {}) as { theme?: unknown };
           if (isAppTheme(t.theme)) applyIdeTheme(t.theme);
+        } else if (name === "font") {
+          const f = (data ?? {}) as Partial<FontEventData>;
+          const sizes = {
+            editorFontSize: f.editorFontSize,
+            uiFontSize: f.uiFontSize,
+          };
+          set({ fontSizes: sizes });
+          applyDocumentFont(get().fontSizePreference, sizes);
         } else if (name === "pi-disk-version") {
           // The on-disk installation moved (an external update). Keep the
           // running version untouched — it is still what the process runs.
@@ -2272,8 +2386,21 @@ export const usePiStore = create<PiStore>((set, get) => {
       // 012 T121: exactly ONE envDetect per boot — SetupCard reads the gate.
       void get().detectSetup();
       try {
-        const env = await bridge.request<{ theme?: unknown; locale?: string; projectPath?: string }>("env");
+        const env = await bridge.request<{
+          theme?: unknown;
+          locale?: string;
+          projectPath?: string;
+          editorFontSize?: unknown;
+          uiFontSize?: unknown;
+        }>("env");
         if (isAppTheme(env.theme)) applyIdeTheme(env.theme);
+        if (typeof env.editorFontSize === "number" || typeof env.uiFontSize === "number") {
+          const sizes = { editorFontSize: env.editorFontSize, uiFontSize: env.uiFontSize } as Partial<FontEventData>;
+          if (sizes.editorFontSize !== undefined || sizes.uiFontSize !== undefined) {
+            set({ fontSizes: sizes });
+            applyDocumentFont(get().fontSizePreference, sizes);
+          }
+        }
         set({ envLocale: String(env.locale ?? ""), projectPath: String(env.projectPath ?? "") });
       } catch {
         // standalone mock provides env as well; ignore failures
@@ -2293,11 +2420,25 @@ export const usePiStore = create<PiStore>((set, get) => {
         get().loadSource("prefs", async () => {
           const prefs = await b.request<{
             autoRetry?: boolean;
+            fontSizePreference?: unknown;
+            chatWidthPreference?: unknown;
             theme?: unknown;
             language?: unknown;
             sendMode?: unknown;
           }>("config.getPrefs");
           if (typeof prefs.autoRetry === "boolean") set({ autoRetry: prefs.autoRetry });
+          // Issue #37: IDE-side preferences win; localStorage only backs
+          // standalone/mock runs.
+          if (isFontSizePreference(prefs.fontSizePreference)) {
+            set({ fontSizePreference: prefs.fontSizePreference, fontSizes: get().fontSizes });
+            writeLocalFontSizePreference(prefs.fontSizePreference);
+            applyDocumentFont(prefs.fontSizePreference, get().fontSizes);
+          }
+          if (isChatWidthPreference(prefs.chatWidthPreference)) {
+            set({ chatWidthPreference: prefs.chatWidthPreference });
+            writeLocalChatWidthPreference(prefs.chatWidthPreference);
+            applyDocumentChatWidth(prefs.chatWidthPreference);
+          }
           // Issue #39: an explicit IDE-side choice wins; "auto" (removed
           // option) and unknown values migrate to the default "steer". Only
           // when the IDE has no saved choice do we fall back to localStorage.
@@ -3817,4 +3958,3 @@ export const usePiStore = create<PiStore>((set, get) => {
 if (typeof window !== "undefined") {
   (window as unknown as { __piStore?: typeof usePiStore }).__piStore = usePiStore;
 }
-

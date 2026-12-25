@@ -68,6 +68,33 @@ class PiUserPrefs(private val project: Project) {
     }
 
     /**
+     * Issue #37: explicit plugin font-size tier ("small" / "medium" /
+     * "large" / "ide"). Null until the user makes a choice.
+     */
+    fun fontSizePreference(): String? =
+        properties.getValue(KEY_FONT_SIZE)?.takeIf {
+            it == "small" || it == "medium" || it == "large" || it == "ide"
+        }
+
+    fun setFontSizePreference(value: String) {
+        if (value == "small" || value == "medium" || value == "large" || value == "ide") {
+            properties.setValue(KEY_FONT_SIZE, value)
+        }
+    }
+
+    /** Issue #37: chat content-column width tier ("medium" / "narrow" / "wide"). */
+    fun chatWidthPreference(): String? =
+        properties.getValue(KEY_CHAT_WIDTH)?.takeIf {
+            it == "medium" || it == "narrow" || it == "wide"
+        }
+
+    fun setChatWidthPreference(value: String) {
+        if (value == "medium" || value == "narrow" || value == "wide") {
+            properties.setValue(KEY_CHAT_WIDTH, value)
+        }
+    }
+
+    /**
      * Explicit npm registry for package metadata and installs (spec 033
      * FR-016): null means "follow npm's own configuration" — no override is
      * passed anywhere. A URL here is validated by the caller
@@ -89,6 +116,8 @@ class PiUserPrefs(private val project: Project) {
         private const val KEY_THEME = "dev.pi.agent.themePreference"
         private const val KEY_LANGUAGE = "dev.pi.agent.languagePreference"
         private const val KEY_SEND_MODE = "dev.pi.agent.sendMode"
+        private const val KEY_FONT_SIZE = "dev.pi.agent.fontSizePreference"
+        private const val KEY_CHAT_WIDTH = "dev.pi.agent.chatWidthPreference"
         private const val KEY_REGISTRY_OVERRIDE = "dev.pi.agent.registryOverride"
 
         @JvmStatic
