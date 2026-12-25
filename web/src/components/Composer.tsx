@@ -156,7 +156,8 @@ interface PasteEntry {
 export default function Composer() {
   const { t } = useT();
   const [text, setText] = useState("");
-  const [mode, setMode] = useState<SendMode>("auto");
+  const mode = usePiStore((s) => s.sendMode);
+  const setMode = usePiStore((s) => s.setSendMode);
   const [images, setImages] = useState<PendingImage[]>([]);
   // 044: folded pastes — the textarea carries the token, this map holds the
   // full original per token id (plus the kind and the line count, so the

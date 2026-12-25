@@ -179,12 +179,12 @@ export const zh: Dict = {
 
   // -- send button & queue modes ---------------------------------------------
   "send.label": "发送",
-  "send.queueMode": "队列模式",
-  "send.queueModeHint": "队列模式仅在代理运行时生效",
-  "send.mode.auto": "立即发送",
-  "send.mode.autoHint": "立即发送提示词",
+  "send.queueMode": "发送模式",
+  "send.queueModeHint": "发送模式仅在代理运行时生效",
+  "send.mode.immediate": "立即发送",
+  "send.mode.immediateHint": "打断当前运行并发送新消息",
   "send.mode.steer": "插话",
-  "send.mode.steerHint": "当前工具轮次结束后送出",
+  "send.mode.steerHint": "插话进当前运行（不打断）",
   "send.mode.followUp": "追加",
   "send.mode.followUpHint": "运行结束后送出",
 
@@ -435,6 +435,8 @@ export const zh: Dict = {
   "error.edit.cancelled": "编辑被 pi 扩展取消",
   "error.queueEnqueue.failed": "入队失败：{{msg}}",
   "error.queueEnqueue.unknown": "入队失败：未知错误",
+  "error.sendImmediate.abortFailed": "立即发送失败：中断当前运行失败（{{msg}}），未发送新消息",
+  "error.sendImmediate.timeout": "立即发送失败：等待当前运行结束超时，未发送新消息",
   "error.queueMove.failed": "queue.move 失败：{{msg}}",
   "error.queueRemove.failed": "queue.remove 失败：{{msg}}",
   "error.queueRestore.failed": "queue.restore 失败：{{msg}}",

@@ -219,7 +219,41 @@ export function isSwitchLong(startedAt: number, now: number): boolean {
  */
 const INTERNAL_COMMAND_PREFIX = "pi-agent-";
 
-export type SendMode = "auto" | "steer" | "followUp";
+export type SendMode = "immediate" | "steer" | "followUp";
+
+/**
+ * Issue #39: send mode exists ONLY for streaming sends. Idle sends are always
+ * direct prompts. `immediate` interrupts the run before sending; `steer`
+ * (the default) and `followUp` enqueue into the running session.
+ */
+export const DEFAULT_SEND_MODE: SendMode = "steer";
+
+export function isSendMode(value: unknown): value is SendMode {
+  return value === "immediate" || value === "steer" || value === "followUp";
+}
+
+const SEND_MODE_STORAGE_KEY = "pi-agent.send-mode";
+
+function readLocalSendMode(): SendMode {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(SEND_MODE_STORAGE_KEY);
+    return isSendMode(raw) ? raw : DEFAULT_SEND_MODE;
+  } catch {
+    return DEFAULT_SEND_MODE;
+  }
+}
+
+function writeLocalSendMode(mode: SendMode) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(SEND_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Non-fatal: PiUserPrefs is authoritative inside the IDE.
+  }
+}
+
+/** Issue #39: wait for pi to settle after abort before sending the new prompt. */
+const IMMEDIATE_IDLE_TIMEOUT_MS = 15_000;
+let immediateSeq = 0;
 export type Tab = "chat" | "sessions" | "manage";
 
 /**
@@ -809,6 +843,10 @@ interface PiStore {
   /** pi-managed toggles; null until get_state / config.getPrefs answered. */
   autoCompaction: boolean | null;
   autoRetry: boolean | null;
+  /** Streaming-only send mode (issue #39); "steer" by default, remembered across sessions. */
+  sendMode: SendMode;
+  /** Incremented on session/reconnect boundaries to cancel a waiting immediate send. */
+  sessionEpoch: number;
   /**
    * Last failure of an options-menu switch. A switch that silently reverts
    * reads as a broken app, so the popover shows this next to it instead of
@@ -818,6 +856,9 @@ interface PiStore {
 
   setTab(tab: Tab): void;
   setThemePreference(preference: ThemePreference): void;
+  setSendMode(mode: SendMode): void;
+  /** Cancels any immediate send waiting for the previous run to settle. */
+  cancelPendingImmediate(): void;
   init(): Promise<void>;
   send(text: string, mode: SendMode): Promise<void>;
   sendImages(text: string, images: Array<{ data: string; mimeType: string }>, mode: SendMode): Promise<void>;
@@ -1254,6 +1295,8 @@ export const usePiStore = create<PiStore>((set, get) => {
    * more with zero feedback. A failure restores the snapshot (D2).
    */
   const runNewSession = async () => {
+    immediateSeq += 1;
+    set((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
     if (!bridge) return;
     // 026 FR-004: a pending switch must never silently block a new session.
     // kind:"new" → the identical action is already in flight; firing another
@@ -1595,6 +1638,11 @@ export const usePiStore = create<PiStore>((set, get) => {
       // Pending approval dialogs belong to the finished run — drop them so a
       // stale card never blocks the composer.
       set({ isStreaming: false, aborted: Boolean(event["aborted"]), approvals: [] });
+      if (event["aborted"] === true) void get().refreshQueue();
+      // The native abort handler parks the queue AFTER `agent_settled` is
+      // emitted; refresh once more on the next tick so the paused banner
+      // always reflects the final state.
+      if (event["aborted"] === true) setTimeout(() => void get().refreshQueue(), 0);
       void get().refreshStats();
       return;
     }
@@ -1785,6 +1833,50 @@ export const usePiStore = create<PiStore>((set, get) => {
     }
   };
 
+  /**
+   * Direct prompt send: shared by idle sends and the post-abort hop of
+   * `immediate`. A cancelled/superseded request must never append an
+   * optimistic item or issue a prompt.
+   */
+  const sendPromptDirect = async (
+    activeBridge: Bridge,
+    text: string,
+    images: Array<{ data: string; mimeType: string }>,
+    activeEpoch: number,
+    seq: number | null,
+    isCurrent: (() => boolean) | null,
+  ) => {
+    const valid = () => isCurrent == null || isCurrent();
+    if (!valid() || (seq !== null && seq !== immediateSeq) || activeEpoch !== get().sessionEpoch) return;
+    const item = emptyItem("user", [
+      { kind: "text", text, done: true },
+      ...images.map((img) => ({ kind: "image" as const, data: img.data, mimeType: img.mimeType })),
+    ]);
+    item.done = true;
+    // Keep the image data on the optimistic item so sent images render back.
+    set({ items: [...get().items, item] });
+    const command: Record<string, unknown> = { type: "prompt", message: text };
+    if (images.length > 0) {
+      command["images"] = images.map((img) => ({
+        type: "image",
+        data: img.data,
+        mimeType: img.mimeType,
+      }));
+    }
+    try {
+      await rpc(activeBridge, command);
+    } catch (e) {
+      if (valid()) {
+        const errorItem = emptyItem("system", [
+          { kind: "text", text: t("notice.send.failed", { msg: (e as Error).message }), done: true },
+        ]);
+        errorItem.done = true;
+        errorItem.isError = true;
+        set({ items: [...get().items, errorItem] });
+      }
+    }
+  };
+
   return {
     ready: false,
     bridgeKind: "connecting",
@@ -1840,6 +1932,8 @@ export const usePiStore = create<PiStore>((set, get) => {
     approvalMode: "yolo",
     autoCompaction: null,
     autoRetry: null,
+    sendMode: readLocalSendMode(),
+    sessionEpoch: 0,
     settingsError: null,
 
     models: [],
@@ -2019,6 +2113,18 @@ export const usePiStore = create<PiStore>((set, get) => {
       applyThemePreference(preference, true);
     },
 
+    setSendMode(mode: SendMode) {
+      if (!isSendMode(mode)) return;
+      set({ sendMode: mode });
+      writeLocalSendMode(mode);
+      if (bridge) void bridge.request("config.setPrefs", { sendMode: mode }).catch(() => undefined);
+    },
+
+    cancelPendingImmediate() {
+      immediateSeq += 1;
+      set((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
+    },
+
     async setLanguagePreference(pref: "system" | string) {
       // FR-001: an unknown code is corrected back to "system" so the failure
       // path cannot repeat on every start.
@@ -2036,6 +2142,10 @@ export const usePiStore = create<PiStore>((set, get) => {
       // React StrictMode (dev) mounts effects twice; event wiring must happen once.
       if (initStarted) return;
       initStarted = true;
+      // A fresh bridge connection invalidates any immediate send waiting on
+      // the previous pi process's idle event.
+      immediateSeq += 1;
+      set((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
       bridge = await getBridge();
       set({ bridgeKind: bridge.kind });
       bridge.onEvent((name, data) => {
@@ -2171,8 +2281,25 @@ export const usePiStore = create<PiStore>((set, get) => {
           if (policy.mode === "yolo" || policy.mode === "ask") set({ approvalMode: policy.mode });
         }),
         get().loadSource("prefs", async () => {
-          const prefs = await b.request<{ autoRetry?: boolean; theme?: unknown; language?: unknown }>("config.getPrefs");
+          const prefs = await b.request<{
+            autoRetry?: boolean;
+            theme?: unknown;
+            language?: unknown;
+            sendMode?: unknown;
+          }>("config.getPrefs");
           if (typeof prefs.autoRetry === "boolean") set({ autoRetry: prefs.autoRetry });
+          // Issue #39: an explicit IDE-side choice wins; "auto" (removed
+          // option) and unknown values migrate to the default "steer". Only
+          // when the IDE has no saved choice do we fall back to localStorage.
+          if (isSendMode(prefs.sendMode)) {
+            set({ sendMode: prefs.sendMode });
+            writeLocalSendMode(prefs.sendMode);
+          } else {
+            // A legacy "auto" or unknown value resets to the default rather
+            // than falling back to a stale localStorage copy.
+            set({ sendMode: DEFAULT_SEND_MODE });
+            writeLocalSendMode(DEFAULT_SEND_MODE);
+          }
           // IDE-side preference wins over the dev localStorage fallback.
           if (isThemePreference(prefs.theme)) applyThemePreference(prefs.theme, false);
           if (typeof prefs.language === "string" && prefs.language !== "system" && !isRegistered(prefs.language)) {
@@ -2262,6 +2389,8 @@ export const usePiStore = create<PiStore>((set, get) => {
     async sendImages(text: string, images: Array<{ data: string; mimeType: string }>, mode: SendMode) {
       if (!bridge) return;
       if (!text.trim() && images.length === 0) return;
+      const activeBridge = bridge;
+      const activeEpoch = get().sessionEpoch;
       // 缺陷 2: pi 已退出（实例已删）时绝不把消息发给一个不存在的进程。
       // notStarted / starting 时允许发送：prompt RPC 会按需启动 pi；这也是懒加载
       // 契约要求的行为，不能要求用户先等 status-dot 变 running 再点击发送。
@@ -2276,12 +2405,57 @@ export const usePiStore = create<PiStore>((set, get) => {
       }
       const { isStreaming } = get();
       if (isStreaming) {
-        // pi is busy (spec 005): the message joins the queue instead of
-        // interrupting the run. "auto" while busy means a plain follow-up;
-        // steer fires an插话 into the running turn.
+        if (mode === "immediate") {
+          // Issue #39: interrupt the run, wait for session idle, then prompt.
+          // The message never enters pi's queue; an existing queue is parked
+          // by the abort handler with pauseReason="aborted".
+          const seq = ++immediateSeq;
+          const isCurrent = () => seq === immediateSeq && activeEpoch === get().sessionEpoch;
+          let settleResolve: (() => void) | null = null;
+          const settled = new Promise<void>((resolve) => {
+            settleResolve = resolve;
+          });
+          const onSettled = () => {
+            if (get().isStreaming) return;
+            settleResolve?.();
+            settleResolve = null;
+            unsubscribeSettled();
+          };
+          const unsubscribeSettled = usePiStore.subscribe(onSettled);
+          onSettled();
+          try {
+            await rpc(activeBridge, { type: "abort" });
+          } catch (e) {
+            settleResolve = null;
+            unsubscribeSettled();
+            if (isCurrent()) appendError(t("error.sendImmediate.abortFailed", { msg: (e as Error).message }));
+            return;
+          }
+          if (!isCurrent()) return;
+          const idle = await Promise.race([
+            settled,
+            new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), IMMEDIATE_IDLE_TIMEOUT_MS)),
+          ]);
+          settleResolve = null;
+          unsubscribeSettled();
+          if (idle === "timeout") {
+            if (isCurrent()) appendError(t("error.sendImmediate.timeout"));
+            return;
+          }
+          if (!isCurrent()) {
+            return;
+          }
+          // Refresh the queue mirror so the "aborted / parked" state reaches
+          // the UI before the new run starts.
+          void get().refreshQueue();
+          await sendPromptDirect(activeBridge, text, images, activeEpoch, seq, isCurrent);
+          return;
+        }
+        // steer / followUp join the queue (spec 005); steer fires an插话 into
+        // the running turn.
         const queueMode: QueueMode = mode === "steer" ? "steer" : "followUp";
         try {
-          const res = await bridge.request<{ ok: boolean; retained?: boolean; error?: string }>(
+          const res = await activeBridge.request<{ ok: boolean; retained?: boolean; error?: string }>(
             "queue.enqueue",
             {
               mode: queueMode,
@@ -2316,32 +2490,8 @@ export const usePiStore = create<PiStore>((set, get) => {
         }
         return;
       }
-      // Idle: every mode degrades to a direct send (FR-006) — no queueing.
-      const item = emptyItem("user", [
-        { kind: "text", text, done: true },
-        ...images.map((img) => ({ kind: "image" as const, data: img.data, mimeType: img.mimeType })),
-      ]);
-      item.done = true;
-      // Keep the image data on the optimistic item so sent images render back.
-      set({ items: [...get().items, item] });
-      const command: Record<string, unknown> = { type: "prompt", message: text };
-      if (images.length > 0) {
-        command["images"] = images.map((img) => ({
-          type: "image",
-          data: img.data,
-          mimeType: img.mimeType,
-        }));
-      }
-      try {
-        await rpc(bridge, command);
-      } catch (e) {
-        const errorItem = emptyItem("system", [
-          { kind: "text", text: t("notice.send.failed", { msg: (e as Error).message }), done: true },
-        ]);
-        errorItem.done = true;
-        errorItem.isError = true;
-        set({ items: [...get().items, errorItem] });
-      }
+      // Issue #39: idle always sends directly, independent of the mode setting.
+      await sendPromptDirect(activeBridge, text, images, activeEpoch, null, null);
     },
 
     async resolveRefs(inputs) {
@@ -2661,6 +2811,8 @@ export const usePiStore = create<PiStore>((set, get) => {
 
     async restartPi() {
       if (!bridge) return;
+      immediateSeq += 1;
+      set((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
       try {
         await bridge.request("rpc.restart");
         set({ items: [], stats: undefined, aborted: false, isStreaming: false });
@@ -2690,6 +2842,8 @@ export const usePiStore = create<PiStore>((set, get) => {
 
     async switchSession(file: string): Promise<boolean> {
       if (!bridge) return false;
+      immediateSeq += 1;
+      set((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
       // FR-012: confirm before a session change discards queued entries.
       if (get().queue.items.length > 0) {
         set({ queueDiscardConfirm: { count: get().queue.items.length, kind: "switch", file } });
@@ -3420,7 +3574,7 @@ export const usePiStore = create<PiStore>((set, get) => {
         // Re-ask verbatim: a rewritten prompt would be a different question.
         // Skill-expanded entries go out folded (011 US4) — pi re-expands
         // `/skill:<name>` on send, so the re-asked message stays equivalent.
-        await get().sendImages(displaySkillText(last.text), [], "auto");
+        await get().sendImages(displaySkillText(last.text), [], "immediate");
       } catch (e) {
         appendError(t("error.regenerate.failed", { msg: (e as Error).message }));
       }
@@ -3466,7 +3620,7 @@ export const usePiStore = create<PiStore>((set, get) => {
         }
         // The branch dropped the old version and everything after it, so the
         // optimistic user item lands on a transcript that no longer has it.
-        await get().sendImages(text, [], "auto");
+        await get().sendImages(text, [], "immediate");
       } catch (e) {
         appendError(`edit failed: ${(e as Error).message}`);
       }
@@ -3640,3 +3794,4 @@ export const usePiStore = create<PiStore>((set, get) => {
 if (typeof window !== "undefined") {
   (window as unknown as { __piStore?: typeof usePiStore }).__piStore = usePiStore;
 }
+
