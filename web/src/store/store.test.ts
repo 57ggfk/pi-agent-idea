@@ -142,11 +142,27 @@ describe("message actions: store orchestration", () => {
     expect(usePiStore.getState().pendingPrompt).toBeNull();
   });
 
+  it("quoteSelectionToComposer appends a selected snippet as a blockquote without sending", () => {
+    const before = usePiStore.getState().items.length;
+    usePiStore.getState().quoteSelectionToComposer("selected line\nnext line");
+    const pending = usePiStore.getState().pendingPrompt;
+    expect(pending?.mode).toBe("quote");
+    expect(pending?.text).toBe("> selected line\n> next line");
+    expect(usePiStore.getState().items.length).toBe(before);
+    expect(commandTypes()).not.toContain("prompt");
+  });
+
+  it("quoteSelectionToComposer ignores an empty/whitespace-only selection", () => {
+    usePiStore.setState({ pendingPrompt: null });
+    usePiStore.getState().quoteSelectionToComposer("   \n");
+    expect(usePiStore.getState().pendingPrompt).toBeNull();
+  });
+
   it.each(["notStarted", "starting"] as const)(
     "sends a prompt while pi is %s so the RPC can start pi on demand",
     async (piStatus) => {
       usePiStore.setState({ piStatus });
-      await usePiStore.getState().send("cold start prompt", "auto");
+      await usePiStore.getState().send("cold start prompt", "steer");
 
       expect(command("prompt")).toHaveLength(1);
       expect(command("prompt")[0]["message"]).toBe("cold start prompt");
@@ -156,7 +172,7 @@ describe("message actions: store orchestration", () => {
 
   it("refuses to send when pi has exited", async () => {
     usePiStore.setState({ piStatus: "exited" });
-    await usePiStore.getState().send("dead process prompt", "auto");
+    await usePiStore.getState().send("dead process prompt", "steer");
 
     expect(commandTypes()).not.toContain("prompt");
     expect(usePiStore.getState().items.at(-1)?.isError).toBe(true);
@@ -1993,7 +2009,7 @@ describe("transcript notices through i18n (031)", () => {
     h.state.rpc.set("prompt", () => {
       throw new Error("no provider");
     });
-    await usePiStore.getState().send("hi", "auto");
+    await usePiStore.getState().send("hi", "steer");
     expect(lastText()).toBe("发送失败：no provider");
 
     h.state.rpc.set("set_session_name", () => {
@@ -2023,7 +2039,7 @@ describe("transcript notices through i18n (031)", () => {
     h.state.rpc.set("prompt", () => {
       throw new Error("no provider");
     });
-    await usePiStore.getState().send("hi", "auto");
+    await usePiStore.getState().send("hi", "steer");
     expect(lastText()).toBe("Failed to send: no provider");
 
     h.state.rpc.set("set_model", () => {

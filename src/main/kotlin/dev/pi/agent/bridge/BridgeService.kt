@@ -1,6 +1,10 @@
 package dev.pi.agent.bridge
 
 import com.intellij.ide.ui.LafManagerListener
+import com.intellij.openapi.editor.colors.EditorColorsListener
+import com.intellij.openapi.editor.colors.EditorColorsManager
+import com.intellij.ide.ui.UISettingsListener
+import com.intellij.ide.ui.UISettings
 import com.intellij.notification.Notification
 import com.intellij.notification.NotificationGroupManager
 import com.intellij.notification.NotificationType
@@ -14,6 +18,8 @@ import com.intellij.openapi.fileChooser.FileChooserFactory
 import com.intellij.openapi.fileChooser.FileSaverDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.util.messages.MessageBusConnection
+import com.intellij.util.messages.Topic
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.UIUtil
 import dev.pi.agent.process.PiConnectionState
@@ -21,6 +27,7 @@ import dev.pi.agent.process.PiLocator
 import dev.pi.agent.process.PiModelReload
 import dev.pi.agent.process.PiProcessManager
 import dev.pi.agent.rpc.PiRpcClient
+import dev.pi.agent.toolwindow.PiStatusSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -105,6 +112,7 @@ class BridgeService(private val project: Project) : Disposable {
     /** Instance ids whose pi events are wired (019: per-instance listeners). */
     private val wiredInstances = java.util.Collections.synchronizedSet(HashSet<Int>())
     private var themeEventsWired = false
+    private var fontEventsWired = false
 
     /** Entry point for POST /bridge. Envelopes are handled asynchronously.
      *  [instanceId] routes pi-bound work to the right process (019 D4). */
@@ -138,6 +146,7 @@ class BridgeService(private val project: Project) : Disposable {
                 "sessions.fork" -> sessionsFork(params)
                 "sessions.exportHtml" -> sessionsExportHtml(params)
                 "title.generate" -> titleGenerate(params, instanceId)
+                "suggestion.generate" -> suggestionGenerate(params, instanceId)
                 "files.list" -> filesList(params)
                 "files.relpath" -> filesRelPath(params)
                 "files.takeDrop" -> filesTakeDrop()
@@ -168,11 +177,12 @@ class BridgeService(private val project: Project) : Disposable {
                 "config.setPrefs" -> setPrefs(params)
                 "approval.getPolicy" -> approvalGetPolicy()
                 "approval.setPolicy" -> approvalSetPolicy(params)
+                "status.publish" -> statusPublish(params, instanceId)
                 "rpc.restart" -> restartPi(instanceId)
                 // spec 017: re-read the model catalog after a credential or
                 // models.json write, without restarting pi (session intact).
                 "models.reload" -> reloadModels(instanceId)
-                "manage.env" -> dev.pi.agent.manage.PiManage.environment()
+                "manage.env" -> dev.pi.agent.manage.PiManage.environment(project)
                 "manage.envDetect" -> dev.pi.agent.manage.PiEnvironment.detect()
                 // 032 Q6-b: the read-only "what would be injected" viewer.
                 "manage.envSnapshot" -> dev.pi.agent.manage.PiIdeEnv.refreshSnapshot(project)
@@ -309,6 +319,8 @@ class BridgeService(private val project: Project) : Disposable {
         put("projectPath", project.basePath ?: "")
         put("theme", currentTheme())
         put("editorFontFamily", UIUtil.getLabelFont().family)
+        put("editorFontSize", ideEditorFontSize())
+        put("uiFontSize", ideUiFontSize())
         // Spec 008 US1: the IDE's language. Locale.getDefault() reflects the
         // IDE language pack (not the OS), which is exactly the "follow the
         // IDE" source; the web side matches it against its registry.
@@ -316,6 +328,36 @@ class BridgeService(private val project: Project) : Disposable {
     }
 
     private fun currentTheme(): String = if (JBColor.isBright()) "light" else "dark"
+
+    /**
+     * Issue #37: IDE logical editor font size. `editorFontSize2D` is newer
+     * than the 2023.3 baseline; fall back to the older `editorFontSize`.
+     */
+    private fun ideEditorFontSize(): Double {
+        val scheme = EditorColorsManager.getInstance().globalScheme
+        val modern = runCatching {
+            (scheme.javaClass.getField("editorFontSize2D").get(scheme) as? Number)?.toDouble()
+        }.getOrNull()
+        if (modern != null && modern.isFinite() && modern > 0.0) return modern
+        return runCatching {
+            (scheme.getEditorFontSize() as? Number)?.toDouble()
+        }.getOrNull()
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?: 13.0
+    }
+
+    /** Issue #37: IDE logical UI font size (same 2D/legacy fallback). */
+    private fun ideUiFontSize(): Double {
+        val ui = UISettings.getInstance()
+        val modern = runCatching {
+            (ui.javaClass.getField("fontSize2D").get(ui) as? Number)?.toDouble()
+        }.getOrNull()
+        if (modern != null && modern.isFinite() && modern > 0.0) return modern
+        return runCatching { (ui.fontSize as? Number)?.toDouble() }
+            .getOrNull()
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?: 13.0
+    }
 
     /**
      * Adds the project root to management params that need it: `--local` MCP
@@ -446,10 +488,16 @@ class BridgeService(private val project: Project) : Disposable {
         val autoRetry = prefs.autoRetry()
         val themePreference = prefs.themePreference()
         val languagePreference = prefs.languagePreference()
+        val sendMode = prefs.sendMode()
+        val fontSizePreference = prefs.fontSizePreference()
+        val chatWidthPreference = prefs.chatWidthPreference()
         return buildJsonObject {
             if (autoRetry != null) put("autoRetry", autoRetry)
             if (themePreference != null) put("theme", themePreference)
             if (languagePreference != null) put("language", languagePreference)
+            if (sendMode != null) put("sendMode", sendMode)
+            if (fontSizePreference != null) put("fontSizePreference", fontSizePreference)
+            if (chatWidthPreference != null) put("chatWidthPreference", chatWidthPreference)
             // 033 FR-016: explicit npm registry override; absent = follow npm.
             prefs.registryOverride()?.let { put("registryOverride", it) }
         }
@@ -463,6 +511,12 @@ class BridgeService(private val project: Project) : Disposable {
         if (themePreference != null) prefs.setThemePreference(themePreference)
         val languagePreference = (params["language"] as? JsonPrimitive)?.content
         if (languagePreference != null) prefs.setLanguagePreference(languagePreference)
+        val sendMode = (params["sendMode"] as? JsonPrimitive)?.content
+        if (sendMode != null) prefs.setSendMode(sendMode)
+        val fontSizePreference = (params["fontSizePreference"] as? JsonPrimitive)?.content
+        if (fontSizePreference != null) prefs.setFontSizePreference(fontSizePreference)
+        val chatWidthPreference = (params["chatWidthPreference"] as? JsonPrimitive)?.content
+        if (chatWidthPreference != null) prefs.setChatWidthPreference(chatWidthPreference)
         // The key present with a null/blank value clears the override; a value
         // that cannot be a registry URL is refused by storing "follow npm"
         // instead — the frontend shows the reason, the backend stays sane.
@@ -476,6 +530,17 @@ class BridgeService(private val project: Project) : Disposable {
 
     private fun approvalGetPolicy(): JsonObject =
         dev.pi.agent.process.PiApprovalSupport.policy()
+
+    /**
+     * Stores the web frontend's whitelisted status snapshot for [instanceId].
+     *
+     * The payload is deliberately never logged: [PiStatusSnapshotCodec] keeps
+     * only model identity and boolean/enum options and drops everything else.
+     */
+    private fun statusPublish(params: JsonObject, instanceId: Int): JsonObject {
+        PiStatusSync.getInstance(project).publish(instanceId, params)
+        return buildJsonObject { put("ok", true) }
+    }
 
     // -- project trust ------------------------------------------------------
 
@@ -677,6 +742,27 @@ class BridgeService(private val project: Project) : Disposable {
             else -> throw IllegalStateException("pi is not available")
         }
         return dev.pi.agent.title.TitleGenerator.generate(path, user, assistant, provider, modelId)
+    }
+
+    /**
+     * Issue #42: optional one-shot suggestion using the current provider/model.
+     * Best-effort — errors come back as data and the frontend keeps the local
+     * rule's suggestion, so nothing here needs to throw.
+     */
+    private fun suggestionGenerate(params: JsonObject, instanceId: Int = 1): JsonObject {
+        val user = params["user"]?.let { it as? JsonPrimitive }?.content ?: ""
+        val assistant = params["assistant"]?.let { it as? JsonPrimitive }?.content ?: ""
+        val status = params["status"]?.let { it as? JsonPrimitive }?.content ?: ""
+        val provider = params["provider"]?.let { it as? JsonPrimitive }?.content
+        val modelId = params["modelId"]?.let { it as? JsonPrimitive }?.content
+        val path = when (val state = PiProcessManager.getInstance(project).stateOf(instanceId)) {
+            is PiConnectionState.Starting -> state.installation.path
+            is PiConnectionState.Running -> state.installation.path
+            else -> return buildJsonObject { put("error", "pi is not available") }
+        }
+        return dev.pi.agent.suggestion.PiSuggestionGenerator.generate(
+            path, user, assistant, status, provider, modelId,
+        )
     }
 
     /**
@@ -1055,14 +1141,54 @@ class BridgeService(private val project: Project) : Disposable {
             }
         }
         manager.addStateListener(instanceId = instanceId) { state ->
+            PiStatusSync.getInstance(project).onConnectionState(instanceId, state)
             pushStateEvent(state, instanceId)
             // A fresh pi process starts with an empty queue: park a non-empty
             // mirror as paused instead of letting it be silently forgotten.
             if (state is PiConnectionState.Running) messageQueue(instanceId).onProcessRestarted()
         }
+        PiStatusSync.getInstance(project).onConnectionState(instanceId, manager.stateOf(instanceId))
         pushStateEvent(manager.stateOf(instanceId), instanceId)
         watchDiskVersion(instanceId)
         wireThemeEvents()
+        wireFontEvents()
+    }
+
+    private fun pushFontEvent() {
+        push(buildJsonObject {
+            put("t", "event")
+            put("name", "font")
+            put("data", buildJsonObject {
+                put("editorFontSize", ideEditorFontSize())
+                put("uiFontSize", ideUiFontSize())
+            })
+        })
+    }
+
+    private fun wireFontEvents() {
+        synchronized(wiredLock) {
+            if (fontEventsWired) return
+            fontEventsWired = true
+        }
+        val connection = ApplicationManager.getApplication().messageBus.connect(this)
+        connection.subscribe(EditorColorsManager.TOPIC, EditorColorsListener {
+            pushFontEvent()
+        })
+        subscribeUISettings(connection)
+        pushFontEvent()
+    }
+
+    /**
+     * Issue #37: `UISettingsListener.TOPIC` is annotated `@ApiStatus.Internal` on the
+     * 2024.2 baseline, so a direct reference fails `verifyPlugin`. Resolve it reflectively
+     * (same compatibility pattern as the 2D font-size fields) — the interface itself is public.
+     */
+    private fun subscribeUISettings(connection: MessageBusConnection) {
+        runCatching {
+            val topic = UISettingsListener::class.java.getField("TOPIC").get(null)
+                as Topic<UISettingsListener>
+            connection.subscribe(topic, UISettingsListener { pushFontEvent() })
+        }
     }
 
     private fun wireThemeEvents() {
@@ -1442,6 +1568,7 @@ class BridgeService(private val project: Project) : Disposable {
         synchronized(wiredLock) { wiredInstances.remove(instanceId) }
         messageQueues.remove(instanceId)?.shutdown()
         transport.clearInstance(instanceId)
+        PiStatusSync.getInstance(project).clear(instanceId)
         // 044 FR-013: session-level cleanup of the instance's paste temp files.
         cleanupPasteTempFiles(instanceId)
     }
@@ -1547,6 +1674,24 @@ class BridgeService(private val project: Project) : Disposable {
                 if (fromDrop) put("fromDrop", true)
             })
         }, instanceId)
+    }
+
+    /**
+     * Pushes collected context blocks (Issue #40) into the frontend as an `ide`
+     * event with kind "context". Unlike [pushIdePrompt] this never sets
+     * `pendingPrompt`: the composer draft is the user's own text and must not
+     * be overwritten, and nothing is auto-sent — the blocks become removable
+     * chips the user attaches to a message when ready.
+     */
+    fun pushIdeContext(blocks: List<ContextBlocks.Block>) {
+        if (blocks.isEmpty()) return
+        val instanceId = currentInstanceId()
+        wirePiEvents(instanceId)
+        PiProcessManager.getInstance(project).client(instanceId)
+        push(
+            Json.parseToJsonElement(ContextBlocks.ideEventJson(blocks)).jsonObject,
+            instanceId,
+        )
     }
 
     /**

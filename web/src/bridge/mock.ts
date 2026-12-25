@@ -312,6 +312,8 @@ export class MockBridge implements Bridge {
    * sessionStorage，所以另存一份内存回显供单测断言。
    */
   lastRevealPath: string | null = null;
+  /** Issue #36: last snapshot published to the Kotlin status bar popup. */
+  lastStatusSnapshot: Record<string, unknown> | null = null;
   /** 024: monotonic counter for list-level fork file names. */
   private forkSeq = 0;
   private listeners: Listener[] = [];
@@ -327,6 +329,31 @@ export class MockBridge implements Bridge {
   private autoCompactionEnabled = true;
   private autoRetryEnabled: boolean | null = null;
   private themePreference: "system" | "light" | "dark" = "system";
+  /** Issue #37: e2e can inject IDE logical font sizes via ?editorFontSize / ?uiFontSize. */
+  private editorFontSize: number = (() => {
+    const raw = query()?.get("editorFontSize");
+    const n = raw == null ? NaN : Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : 13;
+  })();
+  private uiFontSize: number = (() => {
+    const raw = query()?.get("uiFontSize");
+    const n = raw == null ? NaN : Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : 13;
+  })();
+  private fontSizePreference: string = (() => {
+    try {
+      return localStorage.getItem("pi-agent.font-size-preference") ?? "medium";
+    } catch {
+      return "medium";
+    }
+  })();
+  private chatWidthPreference: string = (() => {
+    try {
+      return localStorage.getItem("pi-agent.chat-width-preference") ?? "medium";
+    } catch {
+      return "medium";
+    }
+  })();
   /** Language preference mirror (spec 008 FR-001); persisted via setPrefs. */
   private languagePreference: string = (() => {
     try {
@@ -336,6 +363,17 @@ export class MockBridge implements Bridge {
     } catch {
       return "system";
     }
+  })();
+  /** Issue #39 streaming send mode; localStorage fallback for standalone runs. */
+  private sendModePreference: "immediate" | "steer" | "followUp" = (() => {
+    const raw = (() => {
+      try {
+        return globalThis.localStorage?.getItem("pi-agent.send-mode") ?? null;
+      } catch {
+        return null;
+      }
+    })();
+    return raw === "immediate" || raw === "followUp" ? raw : "steer";
   })();
   // Project trust. Defaults to trusted so the standalone UI looks like a
   // normal working project; `?trusted=0` exercises the untrusted banner and
@@ -952,6 +990,10 @@ export class MockBridge implements Bridge {
     if (typeof window !== "undefined") {
       (window as unknown as { __piMockIde?: (data: unknown) => void }).__piMockIde = (data) =>
         this.emit("ide", data);
+      // Issue #37 e2e hook: lets Playwright simulate a live IDE font change.
+      (window as unknown as {
+        __piMockFont?: (data: { editorFontSize?: number; uiFontSize?: number }) => void;
+      }).__piMockFont = (data) => this.emitFont(data);
       // 20261204-221808 e2e hook: 探测结果 / 能力 / 远程后端由测试注入。
       (
         window as unknown as {
@@ -969,6 +1011,10 @@ export class MockBridge implements Bridge {
       const gate = this.gate(source);
       if (gate.error) throw new Error(gate.error);
       await gate.wait;
+    }
+    if (method === "status.publish") {
+      this.lastStatusSnapshot = (params ?? null) as Record<string, unknown> | null;
+      return Promise.resolve({ ok: true } as T);
     }
     if (method === "files.list") {
       this.fileReads += 1;
@@ -1235,6 +1281,17 @@ export class MockBridge implements Bridge {
       }
       return Promise.resolve({ title: `Mock: ${user.slice(0, 20)}` } as T);
     }
+    if (method === "suggestion.generate") {
+      // Issue #42: deterministic stand-in for the one-shot pi generator.
+      // `?suggestionfail=1` exercises the silent fallback to local rules;
+      // `?suggestiontext=...` supplies the model's enhanced suggestion.
+      if (query()?.get("suggestionfail") === "1") {
+        return Promise.reject(new Error("mock suggestion: no credentials"));
+      }
+      const override = query()?.get("suggestiontext");
+      if (override) return Promise.resolve({ suggestion: override } as T);
+      return Promise.resolve({ error: "mock: no model suggestion available" } as T);
+    }
     if (method === "sessions.exportHtml") {
       const file = (params as { file?: string })?.file ?? "";
       return Promise.resolve({ ok: true, path: file.replace(/\.jsonl$/, ".html") } as T);
@@ -1245,6 +1302,8 @@ export class MockBridge implements Bridge {
         projectPath: "/tmp/mock-project",
         theme: "light",
         editorFontFamily: "monospace",
+        editorFontSize: this.editorFontSize,
+        uiFontSize: this.uiFontSize,
         // e2e simulates a Chinese IDE with ?locale=zh (spec 008 US1).
         locale: query()?.get("locale") ?? "en",
       } as T);
@@ -1268,6 +1327,9 @@ export class MockBridge implements Bridge {
         ...(this.autoRetryEnabled == null ? {} : { autoRetry: this.autoRetryEnabled }),
         theme: this.themePreference,
         language: this.languagePreference,
+        sendMode: this.sendModePreference,
+        fontSizePreference: this.fontSizePreference,
+        chatWidthPreference: this.chatWidthPreference,
         providerSetupSkipped: this.providerSetupSkipped,
         // 033: explicit npm registry override; absent = follow npm config.
         ...(this.registryOverride == null ? {} : { registryOverride: this.registryOverride }),
@@ -1278,6 +1340,9 @@ export class MockBridge implements Bridge {
         autoRetry?: boolean;
         theme?: string;
         language?: string;
+        sendMode?: string;
+        fontSizePreference?: string;
+        chatWidthPreference?: string;
         providerSetupSkipped?: boolean;
         registryOverride?: string | null;
       } | undefined;
@@ -1286,6 +1351,14 @@ export class MockBridge implements Bridge {
         this.themePreference = prefs.theme;
       }
       if (typeof prefs?.language === "string") this.languagePreference = prefs.language;
+      if (prefs?.sendMode === "immediate" || prefs?.sendMode === "steer" || prefs?.sendMode === "followUp") {
+        this.sendModePreference = prefs.sendMode;
+        try {
+          globalThis.localStorage?.setItem("pi-agent.send-mode", prefs.sendMode);
+        } catch {
+          // node test env has no localStorage
+        }
+      }
       if (typeof prefs?.providerSetupSkipped === "boolean") this.providerSetupSkipped = prefs.providerSetupSkipped;
       if (prefs && "registryOverride" in prefs) {
         this.registryOverride = typeof prefs.registryOverride === "string" && prefs.registryOverride.trim()
@@ -1299,6 +1372,22 @@ export class MockBridge implements Bridge {
           }
         } catch {
           // node test env has no sessionStorage
+        }
+      }
+      if (prefs?.fontSizePreference === "small" || prefs?.fontSizePreference === "medium" || prefs?.fontSizePreference === "large" || prefs?.fontSizePreference === "ide") {
+        this.fontSizePreference = prefs.fontSizePreference;
+        try {
+          globalThis.localStorage?.setItem("pi-agent.font-size-preference", prefs.fontSizePreference);
+        } catch {
+          // node test env has no localStorage
+        }
+      }
+      if (prefs?.chatWidthPreference === "medium" || prefs?.chatWidthPreference === "narrow" || prefs?.chatWidthPreference === "wide") {
+        this.chatWidthPreference = prefs.chatWidthPreference;
+        try {
+          globalThis.localStorage?.setItem("pi-agent.chat-width-preference", prefs.chatWidthPreference);
+        } catch {
+          // node test env has no localStorage
         }
       }
       return Promise.resolve({ ok: true } as T);
@@ -1505,6 +1594,199 @@ export class MockBridge implements Bridge {
         const home = "/tmp/mock-home";
         const tool = (path: string) =>
           degrade ? { found: false, path: "", version: "" } : { found: true, path, version: "v22.19.0" };
+        // 041: `?buildenv=1` shows a Maven + Gradle project with full facts;
+        // `?buildenv=missing` shows the degraded Maven-only shape (plugin
+        // unavailable, nothing but project-file facts). Default: no build rows.
+        const buildEnv = query()?.get("buildenv");
+        const buildTools =
+          buildEnv === "1"
+            ? [
+                {
+                  id: "maven",
+                  name: "Maven",
+                  detected: true,
+                  wrapper: true,
+                  wrapperPath: "mvnw",
+                  wrapperVersion: "3.9.9",
+                  home: `${home}/tools/apache-maven-3.9.9`,
+                  homeSource: "IDE Maven settings",
+                  version: "3.9.9",
+                  versionSource: "wrapper properties",
+                  jdk: "Oracle JDK 21 (21.0.1)",
+                  jdkHome: `${home}/tools/jdk-21`,
+                  jdkSource: "Maven runner JRE → project SDK",
+                  localRepo: `${home}/.m2/repository`,
+                  gradleUserHome: "",
+                  projectCount: 3,
+                  rootProject: "com.example:demo:1.0.0",
+                  modelSource: "IDE Maven model",
+                  degraded: false,
+                  note: "",
+                  probing: false,
+                },
+                {
+                  id: "gradle",
+                  name: "Gradle",
+                  detected: true,
+                  wrapper: true,
+                  wrapperPath: "gradlew",
+                  wrapperVersion: "8.14.4",
+                  home: `${home}/tools/gradle-8.14.4`,
+                  homeSource: "IDE Gradle settings",
+                  version: "8.14.4",
+                  versionSource: "IDE Gradle model",
+                  jdk: "Oracle JDK 21 (21.0.1)",
+                  jdkHome: `${home}/tools/jdk-21`,
+                  jdkSource: "Gradle JVM → project SDK",
+                  localRepo: "",
+                  gradleUserHome: `${home}/.gradle`,
+                  projectCount: 2,
+                  rootProject: "demo",
+                  modelSource: "IDE Gradle model",
+                  degraded: false,
+                  note: "",
+                  probing: false,
+                },
+              ]
+            : buildEnv === "python"
+              ? [
+                  {
+                    id: "python",
+                    name: "Python",
+                    detected: true,
+                    wrapper: true,
+                    wrapperPath: "uv",
+                    wrapperVersion: "",
+                    home: `${home}/proj/.venv/bin/python`,
+                    homeSource: "project .venv",
+                    version: "3.12.3",
+                    versionSource: "pyvenv.cfg",
+                    jdk: "uv 0.11.3",
+                    jdkHome: `${home}/.local/bin/uv`,
+                    jdkSource: "resolved executable",
+                    localRepo: "pip 24.0 · uv 0.11.3",
+                    localRepoSource: "probed",
+                    gradleUserHome: `${home}/proj/.venv`,
+                    gradleUserHomeSource: "project .venv",
+                    projectCount: null,
+                    rootProject: "",
+                    modelSource: "IDE Python model",
+                    degraded: false,
+                    note: "",
+                    probing: false,
+                  },
+                ]
+              : buildEnv === "python-missing"
+                ? [
+                    {
+                      id: "python",
+                      name: "Python",
+                      detected: true,
+                      wrapper: false,
+                      wrapperPath: "",
+                      wrapperVersion: "",
+                      home: "",
+                      homeSource: "",
+                      version: "",
+                      versionSource: "",
+                      jdk: "",
+                      jdkHome: "",
+                      jdkSource: "",
+                      localRepo: "",
+                      localRepoSource: "",
+                      gradleUserHome: "",
+                      gradleUserHomeSource: "",
+                      projectCount: null,
+                      rootProject: "",
+                      modelSource: "project files",
+                      degraded: true,
+                      note: "Python plugin unavailable — facts from project files and environment only",
+                      probing: false,
+                    },
+                  ]
+                : buildEnv === "webstorm"
+                  ? [
+                      {
+                        id: "webstorm",
+                        name: "WebStorm",
+                        detected: true,
+                        wrapper: true,
+                        wrapperPath: "pnpm",
+                        wrapperVersion: "pnpm-lock.yaml",
+                        home: `${home}/proj/node_modules/.bin/pnpm`,
+                        homeSource: "IDE JS/TS model",
+                        version: "10.4.0",
+                        versionSource: "IDE JS/TS model",
+                        jdk: "typescript 5.7.3",
+                        jdkHome: `${home}/proj/node_modules/.bin/tsc`,
+                        jdkSource: "node_modules/typescript/package.json",
+                        localRepo: "vite 6.0.5 · next 15.1.2",
+                        localRepoSource: "node_modules",
+                        gradleUserHome: "tsconfig.json, vite.config.ts, next.config.mjs",
+                        gradleUserHomeSource: "project configs",
+                        projectCount: null,
+                        rootProject: "",
+                        modelSource: "IDE JS/TS model",
+                        degraded: false,
+                        note: "",
+                        probing: false,
+                      },
+                    ]
+                  : buildEnv === "webstorm-missing"
+                    ? [
+                        {
+                          id: "webstorm",
+                          name: "WebStorm",
+                          detected: true,
+                          wrapper: true,
+                          wrapperPath: "npm",
+                          wrapperVersion: "package.json",
+                          home: "",
+                          homeSource: "",
+                          version: "",
+                          versionSource: "",
+                          jdk: "",
+                          jdkHome: "",
+                          jdkSource: "",
+                          localRepo: "",
+                          localRepoSource: "",
+                          gradleUserHome: "",
+                          gradleUserHomeSource: "",
+                          projectCount: null,
+                          rootProject: "",
+                          modelSource: "project files",
+                          degraded: true,
+                          note: "JS/TS plugin unavailable — facts from project files and environment only",
+                          probing: false,
+                        },
+                      ]
+                    : buildEnv === "missing"
+              ? [
+                  {
+                    id: "maven",
+                    name: "Maven",
+                    detected: true,
+                    wrapper: false,
+                    wrapperPath: "",
+                    wrapperVersion: "",
+                    home: "",
+                    homeSource: "",
+                    version: "",
+                    versionSource: "",
+                    jdk: "",
+                    jdkHome: "",
+                    jdkSource: "",
+                    localRepo: "",
+                    gradleUserHome: "",
+                    projectCount: null,
+                    rootProject: "",
+                    modelSource: "project files",
+                    degraded: true,
+                    note: "Maven plugin unavailable — facts from project files and environment only",
+                    probing: false,
+                  },
+                ]
+              : [];
         return {
           ok: true,
           found: true,
@@ -1517,6 +1799,7 @@ export class MockBridge implements Bridge {
           pluginVersion: degrade ? "" : "0.5.10-mock",
           buildTime: degrade ? "" : "2026-11-16 20:15",
           commitId: degrade ? "" : "abc1234",
+          buildTools,
         };
       }
       // Standalone/mock runs already have pi unless the e2e suite asks for a
@@ -2413,6 +2696,13 @@ export class MockBridge implements Bridge {
     });
   }
 
+  private emitFont(data: { editorFontSize?: number; uiFontSize?: number }) {
+    this.emit("font", {
+      editorFontSize: data.editorFontSize ?? this.editorFontSize,
+      uiFontSize: data.uiFontSize ?? this.uiFontSize,
+    });
+  }
+
   /**
    * Aligns the mirror against pi's arrays (by text, item by item — spec 005
    * plan decision 3), then pushes a full queue_state snapshot. This is the
@@ -3132,6 +3422,35 @@ export class MockBridge implements Bridge {
               "```svg\n" +
               '<svg viewBox="0 0 20 20" width="20"><script>alert(1)</script></svg>\n' +
               "```"
+              : this.mdKnob === "reading"
+                ? [
+                    "Reading sample SELECT_ME.",
+                    "",
+                    "| A | B |",
+                    "| --- | --- |",
+                    "| 1 | 2 |",
+                    "",
+                    "```ts",
+                    "const answer = 42;",
+                    "```",
+                    "",
+                    "```mermaid",
+                    "graph TD;",
+                    "  A --> B;",
+                    "```",
+                    "",
+                    "```svg",
+                    '<svg viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="10" r="8"></circle></svg>',
+                    "```",
+                    "",
+                    "```latex",
+                    "E = mc^2",
+                    "```",
+                    "",
+                    "$$",
+                    "\\sum_{i=1}^{2} i",
+                    "$$",
+                  ].join("\n")
               : this.mdKnob === "csv" || this.mdKnob === "csv-big" || this.mdKnob === "csv-wide"
                 ? // 050: the delimited-text fixtures — see csvScenarioText.
                   csvScenarioText(this.mdKnob ?? "")

@@ -45,6 +45,17 @@ class PiIdeEnvState {
 
     @Volatile
     var lastEnabled: Boolean = true
+
+    /**
+     * Cached async Maven / Gradle version probes (Issue #41), keyed by
+     * `toolId|executable`. Successes live for [PiBuildEnv.PROBE_TTL_MS],
+     * failures for [PiBuildEnv.PROBE_FAIL_TTL_MS] so a broken tool is not
+     * re-spawned on every prompt.
+     */
+    val buildVersionProbes = java.util.concurrent.ConcurrentHashMap<String, PiBuildEnv.CachedProbe>()
+
+    /** Single-flight guard for the background build-tool version probe. */
+    val buildProbeInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 }
 
 /**
@@ -204,6 +215,16 @@ object PiIdeEnv {
             state.nodeProbed = true
         }
         nodeTier(reflected, fallbackNode, state.nodeVersion)?.let { tiers.add(it) }
+
+        // 041: Maven / Gradle build environment. This path only reads project
+        // files, environment variables and the IDE model — no process. A still
+        // unknown version schedules a cached background probe instead.
+        val buildEnv = runCatching { PiBuildEnv.collect(project, state, envSource) }
+            .onFailure { LOG.warn("build env collection failed (degrading): ${it.message}") }
+            .getOrNull()
+        if (buildEnv != null) {
+            PiBuildEnv.tiers(buildEnv).forEach { tiers.add(it) }
+        }
 
         // B-tier: whitelisted environment variables + cached login-shell PATH.
         if (state.shellPathDirs == null) {

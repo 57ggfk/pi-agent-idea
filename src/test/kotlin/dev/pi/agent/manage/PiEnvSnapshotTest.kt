@@ -106,4 +106,24 @@ class PiEnvSnapshotTest {
         val none = PiEnvSnapshot.suggestedCommands(listOf("README.md"))
         assertTrue(none.isEmpty())
     }
+
+    @Test
+    fun `python environment variables pass the filter without credentials`() {
+        val filtered = PiEnvSnapshot.filterEnvVars(
+            mapOf(
+                "CONDA_PREFIX" to "/opt/conda/envs/demo",
+                "CONDA_DEFAULT_ENV" to "demo",
+                "UV_PROJECT_ENVIRONMENT" to ".venv-uv",
+                "POETRY_VIRTUALENVS_PATH" to "/home/u/.cache/pypoetry/virtualenvs",
+                "CONDA_TOKEN" to "secret",
+                "UV_INDEX_PASSWORD" to "pw",
+            ),
+        )
+        assertEquals("/opt/conda/envs/demo", filtered["CONDA_PREFIX"])
+        assertEquals("demo", filtered["CONDA_DEFAULT_ENV"])
+        assertEquals(".venv-uv", filtered["UV_PROJECT_ENVIRONMENT"])
+        assertEquals("/home/u/.cache/pypoetry/virtualenvs", filtered["POETRY_VIRTUALENVS_PATH"])
+        assertFalse("CONDA_TOKEN" in filtered)
+        assertFalse("UV_INDEX_PASSWORD" in filtered)
+    }
 }

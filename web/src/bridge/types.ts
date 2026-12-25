@@ -14,6 +14,7 @@ export type BridgeEventName =
   | "pi-disk-version"
   | "ide"
   | "theme"
+  | "font"
   | "queue"
   | "auth";
 
@@ -55,6 +56,7 @@ export type BridgeMethod =
   | "config.setPrefs"
   | "approval.getPolicy"
   | "approval.setPolicy"
+  | "status.publish"
   | "manage.env"
   | "manage.envDetect"
   | "manage.envInstall"
@@ -122,7 +124,8 @@ export type BridgeMethod =
   | "queue.promote"
   | "queue.pause"
   | "queue.resume"
-  | "queue.clear";
+  | "queue.clear"
+  | "suggestion.generate";
 
 export type AppTheme = "light" | "dark";
 export type ThemePreference = "system" | "light" | "dark";
@@ -132,12 +135,21 @@ export interface EnvInfo {
   projectPath: string;
   theme: AppTheme;
   editorFontFamily: string;
+  /** IDE logical editor font size (chat body / input / code). */
+  editorFontSize?: number;
+  /** IDE logical UI font size (tabs / buttons / menus / status bar). */
+  uiFontSize?: number;
   /** IDE language (Locale.getDefault().language), e.g. "en" / "zh" (008). */
   locale?: string;
 }
 
 export interface ThemeEventData {
   theme: AppTheme;
+}
+
+export interface FontEventData {
+  editorFontSize?: number;
+  uiFontSize?: number;
 }
 
 export interface PiStateEvent {

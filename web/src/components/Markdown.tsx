@@ -16,6 +16,8 @@ import { normalizeFootnoteDefs } from "../lib/footnotePreprocess";
 import { markedKatexExtended, LATEX_SOURCE_ATTR } from "../lib/katexInline";
 import { isLatexFenceLang, renderLatexDisplay } from "../lib/latexFence";
 import { renderMermaid, mermaidBuiltInTheme, type MermaidTheme } from "../lib/mermaidRender";
+import { sourceEntriesForTokens, type BlockSourceEntry } from "../lib/markdownBlocks";
+import { buildReadingPreviewPayload } from "../lib/readingPreview";
 
 marked.setOptions({ gfm: true, breaks: true });
 // 038 US2: marked ^15 has no GFM footnote support of its own (measured:
@@ -34,6 +36,19 @@ marked.use(markedFootnote());
 // guard: a `$` that touches a word character is never math — see
 // lib/katexInline.ts.
 marked.use(markedKatexExtended({ throwOnError: false }));
+
+const MARKDOWN_SANITIZE_OPTIONS = {
+  // 039 FR-002 (explicit whitelist posture): inline SVG renders via
+  // DOMPurify's default svg profile; these are forbidden even if
+  // a future DOMPurify default ever loosened them. Measured with
+  // DOMPurify 3.x: script / on* / foreignObject are already stripped —
+  // this pins the guarantee at our call site.
+  // <style> 也禁掉：DOMPurify 不清洗 style 的文本内容，里面的
+  // @import / url(http…) 是外链向量（039 FR-002 要求移除）。
+  // 远程 href 不靠 DOMPurify（实测它放行 http/https），靠
+  // registerPurifyHooks 里的 SVG 命名空间剥除。
+  FORBID_TAGS: ["script", "foreignObject", "style"],
+};
 
 // Links must never navigate the SPA: the IDE (Kotlin) intercepts the click and
 // opens the system browser; standalone the browser opens a new tab. The hook
@@ -772,6 +787,7 @@ function pointerInside(el: Element): boolean {
 function wireBlockActions(block: HTMLElement, actions: HTMLElement) {
   rememberPointer();
   let hideTimer: number | null = null;
+  let showTimer: number | null = null;
   const show = () => {
     if (hideTimer !== null) {
       window.clearTimeout(hideTimer);
@@ -780,19 +796,36 @@ function wireBlockActions(block: HTMLElement, actions: HTMLElement) {
     block.classList.add("is-actions-visible");
   };
   const hideSoon = () => {
+    if (showTimer !== null) {
+      window.clearTimeout(showTimer);
+      showTimer = null;
+    }
     if (hideTimer !== null) window.clearTimeout(hideTimer);
     hideTimer = window.setTimeout(() => {
       hideTimer = null;
       block.classList.remove("is-actions-visible");
     }, 300);
   };
-  block.addEventListener("mouseenter", show);
+  // A short dwell before enabling clicks: a bar appearing on hover must not
+  // steal an in-flight click on an inline link or on the message-level toolbar.
+  const showSoon = () => {
+    if (hideTimer !== null) {
+      window.clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+    if (showTimer !== null) window.clearTimeout(showTimer);
+    showTimer = window.setTimeout(() => {
+      showTimer = null;
+      show();
+    }, 260);
+  };
+  block.addEventListener("mouseenter", showSoon);
   block.addEventListener("mouseleave", hideSoon);
   actions.addEventListener("mouseenter", show);
   actions.addEventListener("mouseleave", hideSoon);
   requestAnimationFrame(() => {
     if (!pointerInside(block) && !pointerInside(actions)) return;
-    show();
+    showSoon();
     // The bar was just rebuilt (React replaces the whole innerHTML on every
     // streaming delta): show it WITHOUT the fade, otherwise the buttons
     // flicker half-transparent while the reply is still streaming.
@@ -870,6 +903,139 @@ function stripDecorativeNewlines(html: string): string {
 }
 
 /**
+ * Block-level Markdown source, keyed by the `.md-block` wrapper created for
+ * each top-level token. A WeakMap keeps long sources out of DOM attributes
+ * and lets old streaming DOM trees be collected.
+ */
+const blockSources = new WeakMap<Element, string>();
+
+/**
+ * Wraps each top-level rendered element group in `.md-block` and pairs it
+ * with the Markdown source of the token that produced it. Raw HTML tokens can
+ * produce more than one top-level element, so `entry.count` drives the walk.
+ */
+function wrapMarkdownBlocks(root: HTMLElement, entries: BlockSourceEntry[]) {
+  if (!root.firstElementChild) return;
+  if (root.firstElementChild.classList.contains("md-block")) return;
+  const nodes = Array.from(root.childNodes);
+  let nodeIndex = 0;
+  let entryIndex = 0;
+  while (nodeIndex < nodes.length) {
+    while (entryIndex < entries.length && entries[entryIndex].count <= 0) entryIndex++;
+    const entry = entryIndex < entries.length ? entries[entryIndex] : null;
+    const wanted = entry ? Math.max(1, entry.count) : 1;
+    const group: Node[] = [];
+    let elementCount = 0;
+    while (nodeIndex < nodes.length && elementCount < wanted) {
+      const node = nodes[nodeIndex++];
+      group.push(node);
+      if (node.nodeType === Node.ELEMENT_NODE) elementCount++;
+    }
+    if (elementCount === 0) continue;
+    const wrapper = document.createElement("div");
+    wrapper.className = "md-block";
+    const elements = group.filter((node): node is HTMLElement => node.nodeType === Node.ELEMENT_NODE);
+    if (elements.length === 1 && elements[0].tagName === "PRE") wrapper.dataset.mdKind = "code";
+    if (entry?.source) blockSources.set(wrapper, entry.source);
+    root.insertBefore(wrapper, group[0]);
+    for (const node of group) wrapper.appendChild(node);
+    if (entry) entryIndex++;
+  }
+}
+
+function isZoomableBlock(block: HTMLElement): boolean {
+  const elements = Array.from(block.children).filter((child) => !child.classList.contains("md-block-actions"));
+  return elements.length > 0 && !elements.every((child) => child.tagName === "HR");
+}
+
+/** Block-level 「复制 Markdown」 button; flashes ✓/✗ like the other copy actions. */
+function makeCopyMarkdownButton(getSource: () => string) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "copy-markdown-btn block-action-btn";
+  btn.dataset.testid = "copy-markdown-btn";
+  const label = () => i18n.t("markdown.copyMarkdown");
+  btn.setAttribute("aria-label", label());
+  btn.title = label();
+  btn.dataset.label = label();
+  const recover = () => {
+    setTimeout(() => {
+      btn.dataset.label = label();
+    }, COPY_FLASH_MS);
+  };
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void copyText(getSource()).then(
+      (ok) => {
+        btn.dataset.label = ok ? "✓" : "✗";
+        recover();
+      },
+      () => {
+        btn.dataset.label = "✗";
+        recover();
+      },
+    );
+  });
+  return btn;
+}
+
+function makeBlockZoomButton(
+  getTarget: () => Element | null,
+  kind: "block" | "message",
+  label: string,
+) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "block-zoom-btn block-action-btn";
+  btn.dataset.testid = "block-zoom-btn";
+  btn.dataset.label = i18n.t("markdown.zoom");
+  btn.title = i18n.t("markdown.zoomTitle");
+  btn.setAttribute("aria-label", i18n.t("markdown.zoomTitle"));
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const target = getTarget();
+    if (!target) return;
+    usePiStore.getState().openReadingPreview(buildReadingPreviewPayload(target, kind, label));
+  });
+  return btn;
+}
+
+function addBlockZoomEntry(
+  actions: Element | null | undefined,
+  getTarget: () => Element | null,
+  label: string,
+) {
+  if (!actions || actions.querySelector(".block-zoom-btn")) return;
+  actions.appendChild(makeBlockZoomButton(getTarget, "block", label));
+}
+
+/** Adds the hover bar for ordinary rendered blocks (code blocks use their header). */
+function addMarkdownBlockActions(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>(":scope > .md-block").forEach((block) => {
+    if (block.dataset.mdKind === "code") return;
+    if (block.querySelector(":scope > .md-block-actions")) return;
+    const source = blockSources.get(block) ?? null;
+    const zoomable = isZoomableBlock(block);
+    if (!source && !zoomable) return;
+    const actions = document.createElement("div");
+    actions.className = "block-actions md-block-actions";
+    actions.setAttribute("role", "group");
+    actions.setAttribute("aria-label", i18n.t("markdown.blockActions"));
+    if (source) {
+      actions.appendChild(
+        makeCopyMarkdownButton(() => blockSources.get(block) ?? ""),
+      );
+    }
+    if (zoomable) {
+      actions.appendChild(makeBlockZoomButton(() => block, "block", i18n.t("reading.blockLabel")));
+    }
+    block.appendChild(actions);
+    block.classList.add("has-block-actions");
+    wireBlockActions(block, actions);
+  });
+}
+
+/**
  * Adds the block action bar **above** every fenced code block: Copy + "open
  * in IDE" (041 FR-001, side by side in one container so they never overlap).
  *
@@ -903,6 +1069,8 @@ function addCopyButtons(
     const host = pre.parentElement;
     // Already wrapped (this effect ran twice on the same DOM).
     if (host?.classList.contains("block-shell") && host.querySelector(".code-copy-btn")) return;
+    const mdBlock = pre.closest(".md-block");
+    const markdownSource = mdBlock ? blockSources.get(mdBlock) ?? null : null;
     const shell = document.createElement("div");
     shell.className = "block-shell";
     host?.insertBefore(shell, pre);
@@ -966,6 +1134,14 @@ function addCopyButtons(
         }, COPY_FLASH_MS);
       });
     });
+    if (markdownSource !== null) {
+      actions.appendChild(
+        makeCopyMarkdownButton(() => {
+          const owner = pre.closest(".md-block");
+          return (owner && blockSources.get(owner)) || markdownSource;
+        }),
+      );
+    }
     actions.appendChild(btn);
     actions.appendChild(ideBtn);
 
@@ -1082,6 +1258,7 @@ function renderSvgFence(code: HTMLElement): boolean {
   syncGutter(pre);
   const actions = pre.closest(".block-shell")?.querySelector(".block-actions");
   addImageCopyEntry(actions, () => fig?.querySelector("svg") ?? null, () => source);
+  addBlockZoomEntry(actions, () => fig, languageLabel(code));
   return true;
 }
 
@@ -1137,6 +1314,7 @@ function renderLatexFence(code: HTMLElement): boolean {
       return katexEl.querySelector("annotation")?.textContent ?? "";
     },
   );
+  addBlockZoomEntry(actions, () => fig, languageLabel(code));
   return true;
 }
 
@@ -1216,6 +1394,8 @@ function renderDelimitedTable(code: HTMLElement): boolean {
   // （实测：表格底 310、空 pre 底 326）。源码模式再把它放回来。
   pre.style.display = "none";
   syncGutter(pre);
+  const actions = pre.closest(".block-shell")?.querySelector(".block-actions");
+  addBlockZoomEntry(actions, () => wrap, languageLabel(code));
   return true;
 }
 
@@ -1264,6 +1444,8 @@ function showSourceBlock(pre: HTMLElement, code: HTMLElement) {
   pre.closest(".block-shell")?.querySelector(".copy-image-btn")?.remove();
   // 052: 「复制源码」与「复制为图片」同生共死（都是渲染成功才挂、切回源码都撤）。
   pre.closest(".block-shell")?.querySelector(".copy-source-btn")?.remove();
+  // Issue #38: 放大入口也只属于渲染态；源码模式不提供放大。
+  pre.closest(".block-shell")?.querySelector(".block-zoom-btn")?.remove();
   syncGutter(pre);
 }
 
@@ -1349,6 +1531,7 @@ async function renderMermaidBlock(code: HTMLElement, theme: MermaidTheme): Promi
   // action bar (degraded blocks never get a figure, hence no entry).
   const actions = pre.closest(".block-shell")?.querySelector(".block-actions");
   addImageCopyEntry(actions, () => fig!.querySelector("svg"), () => source);
+  addBlockZoomEntry(actions, () => fig, languageLabel(code));
   return true;
 }
 
@@ -1424,26 +1607,25 @@ async function applyBlockViewMode(
 
 export default function Markdown({ text }: { text: string }) {
   registerPurifyHooks();
-  const html = useMemo(
-    () =>
-      stripDecorativeNewlines(
-        DOMPurify.sanitize(
-          marked.parse(normalizeFootnoteDefs(text), { async: false }) as string,
-          {
-          // 039 FR-002 (explicit whitelist posture): inline SVG renders via
-          // DOMPurify's default svg profile; these are forbidden even if
-          // a future DOMPurify default ever loosened them. Measured with
-          // DOMPurify 3.x: script / on* / foreignObject are already stripped —
-          // this pins the guarantee at our call site.
-          // <style> 也禁掉：DOMPurify 不清洗 style 的文本内容，里面的
-          // @import / url(http…) 是外链向量（039 FR-002 要求移除）。
-          // 远程 href 不靠 DOMPurify（实测它放行 http/https），靠
-          // registerPurifyHooks 里的 SVG 命名空间剥除。
-          FORBID_TAGS: ["script", "foreignObject", "style"],
-        }),
-      ),
-    [text],
-  );
+  const rendered = useMemo(() => {
+    const tokens = marked.lexer(normalizeFootnoteDefs(text));
+    // marked.parse() runs walkTokens after lexing; marked-footnote keeps
+    // per-lexer state that walkTokens resets. Calling lexer directly without
+    // this step leaks state between streaming prefixes (a `[^1]` reference
+    // before its definition arrives crashes the next render).
+    if (marked.defaults.walkTokens) {
+      marked.walkTokens(tokens, marked.defaults.walkTokens);
+    }
+    const entries = sourceEntriesForTokens(tokens, (token) =>
+      String(DOMPurify.sanitize(marked.parser([token]) as string, MARKDOWN_SANITIZE_OPTIONS)),
+    );
+    const rawHtml = marked.parser(tokens) as string;
+    const html = stripDecorativeNewlines(
+      String(DOMPurify.sanitize(rawHtml, MARKDOWN_SANITIZE_OPTIONS)),
+    );
+    return { html, entries };
+  }, [text]);
+  const { html, entries } = rendered;
   const ref = useRef<HTMLDivElement>(null);
   const copiedUntil = useRef<Map<number, number>>(new Map());
   const openFile = usePiStore((s) => s.openFile);
@@ -1467,6 +1649,10 @@ export default function Markdown({ text }: { text: string }) {
       if (!code) return;
       carryForwardState(blockStateKey(langOf(code), idx, code.textContent ?? ""));
     });
+    // Issue #38: pair every top-level rendered block with its original
+    // Markdown source, then mount the hover Copy Markdown / Zoom bar.
+    wrapMarkdownBlocks(root, entries);
+    addMarkdownBlockActions(root);
     addCopyButtons(root, copiedUntil.current, openSnippet, theme);
     // Inline code tokens (`path.ts:12`) become clickable file links.
     // 20261204-221808 T12c：反引号 token 已由 `INLINE_FILE_RE` 严格锚定，不再叠加
@@ -1526,7 +1712,7 @@ export default function Markdown({ text }: { text: string }) {
       const mode = readViewMode(blockStateKey(lang, idx, code.textContent ?? ""));
       void applyBlockViewMode(code, theme, mode, idx);
     });
-  }, [html, openSnippet, theme, probePaths]);
+  }, [html, entries, openSnippet, theme, probePaths]);
 
   // One delegated handler covers links rendered via dangerouslySetInnerHTML.
   const onContainerClick = (e: MouseEvent<HTMLDivElement>) => {

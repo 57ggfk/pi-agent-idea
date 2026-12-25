@@ -110,6 +110,74 @@
 - **规则**：①聊天列 `.message-list` 与会话列表 `.sessions-list`、会话工具栏 `.sessions-toolbar` 的留白统一为 **10px**（与管理页 `.manage-content` 一致），不再用 `--col-gutter`（16px）或硬编码 20px；②内容列封顶 `--content-max` 从 1040px 降到 **900px**，宽面板下列宽不超过 900px、左右由 `margin: 0 auto` 均分，窄面板下列宽≈满宽、留白≈10px；③移除窄窗（≤480px）对会话/聊天列的 gutter 切换，统一 10px。
 - **验证**：`web/e2e/chat-area-width.spec.ts` 断言 1100/1280/1440px下列宽 ≤900 且左右对称；480px 下聊天列与输入框留白 ≈10px；1280px 下会话列表容器与聊天列容器左/右边缘一致（≤1px）；`layout.spec.ts` / `layout-regressions.spec.ts` 全档无横向溢出。
 
+### R14 — 渲染内容放大查看必须可读、可选、可控（2026-12-25，P1）
+
+- **问题/反例**：把普通代码块源码模式也挂上放大入口；用 `pointerdown` 拖拽平移代替文本选择，导致用户拖选文字变成平移；放大后只显示截图或 `user-select: none` 文本，无法选中复制；全屏层不拦截滚轮导致背后 transcript 滚动；360px 工具窗下工具栏按钮溢出遮罩。
+- **规则**：①可渲染块与用户/Agent 整条消息必须有放大入口；普通代码块与可渲染块的源码模式不得显示放大入口；②全屏遮罩层沿用图片预览的放大/缩小/重置/ESC/遮罩关闭模型；③文本内容不做拖拽平移，使用原生滚动条访问放大区域，放大后必须保留原生文本选择与复制；④查看层与操作按钮四边必须在视口/`.app` 内，页面不得出现横向溢出。
+- **验证**：`web/e2e/reading-experience.spec.ts` 在 360px / 430px 下断言 `reading-preview-dialog` 与工具栏按钮 rect 在视口内；点击放大后内容 rect 宽度增加；在放大层内拖选文本并点击选区工具条复制，剪贴板精确等于选区；切换源码模式后 `.block-zoom-btn` 消失；ESC/遮罩关闭且内容点击不关闭。
+
+### R15 — 选区工具条只服务选区，不抢原生交互（2026-12-25，P1）
+
+- **问题/反例**：在按钮、输入框、操作栏上弹出选区工具条；工具条出现后 `preventDefault` 全局 pointerdown/scroll，导致无法拖选、滚轮失效或代码块按钮点不动；点击引用覆盖 Composer 草稿或自动发送；工具条跑出窄窗口。
+- **规则**：①工具条只在用户/Agent 消息正文（及放大查看内容）的非空文本选区出现，且只有「复制」「引用」两个动作；②复制内容精确等于选区；引用以引用格式追加到 Composer，保留已有草稿且不自动发送；③选区收起、点击外部、滚动、窗口 resize 时关闭；工具条按钮自身 `mousedown` 只保选区，不阻断其它 pointer/scroll；④工具条按 `.app` 实测 rect 夹取，四边不得越界，不覆盖 Composer。
+- **验证**：`web/e2e/reading-experience.spec.ts` 断言工具条按钮数恰为 2、rect 在 `.app` 内；在用户与 Agent 消息中分别选择文本并断言剪贴板精确值；已有草稿时引用后值为 `草稿\n\n> 选区` 且消息数不变；点击外部/收起选区/滚动后工具条消失；选区存在时代码块 Copy Markdown 仍可点击、消息列表仍可滚动。
+
+### R16 — 块级复制 Markdown 必须保留原始写法并区别于复制源码（2026-12-25，P1）
+
+- **问题/反例**：从渲染 DOM 的 `textContent` 反推 Markdown，丢失代码语言围栏、GFM 表格管道、Mermaid/SVG 围栏、LaTeX `$$` 定界符；把「复制源码」改名为「复制 Markdown」导致内容体与完整块语义混淆；无源块仍渲染一个点了没反应的复制按钮。
+- **规则**：①消息悬浮工具条现有 copy 入口明确命名为「复制 Markdown」，用户与 Agent 消息都覆盖，不新增重复消息级复制按钮；②块级 `.block-actions` 的「复制 Markdown」必须从原始 Markdown 顶层 token 的 `raw` 取源，保留完整围栏/表格/定界符；③「复制源码」继续只复制图形/公式内容体，与「复制 Markdown」并存且可区分；④没有 Markdown 源的块不渲染复制按钮；⑤用户消息与 Agent 消息内的块行为一致。
+- **验证**：`web/src/lib/markdownBlocks.test.ts` 断言代码围栏/表格/Mermaid/SVG/LaTeX/`$$`/脚注源与无源；`web/src/components/Markdown.reading.test.tsx` 断言点击按钮写入精确 Markdown、无源无按钮；`web/e2e/reading-experience.spec.ts` 在用户和 Agent 消息中分别断言剪贴板完整值与「复制源码」不同，消息级 `act-copy` 的 `aria-label`/`title` 为「复制 Markdown」且只出现一次。
+
+### R17 — 块级操作栏不得侵入正文文本流与点击热区（2026-12-25，P1）
+
+- **问题/反例**：给顶层 Markdown token 包 `.md-block` 后，把悬浮操作条放在块内右上角，带来多处回归：① 用户气泡里 `.item-body p` 的 `margin-bottom: 10px` 不再与容器边距折叠，单行「好的」气泡从 30.8px 涨到 40.8px；② 按钮文字进入 `.item-body.textContent`，破坏「气泡文本精确等于发送内容」的断言；③ 操作条覆盖行内文件链接的点击中心，`.file-link` 被 `Zoom` 按钮拦截；④ 在代码行上拖选时，选区工具条把鼠标拖动的后续事件误判为外部点击，测试卡到超时；⑤ 把块级操作条统一放到块上方外侧后，短用户气泡首个块的按钮又盖住消息级 `act-copy` / `act-quote` / `act-zoom` 的点击中心。
+- **规则**：①块级操作条默认绝对定位在块**上方外侧**（`bottom: 100%`），不得占用正文行盒、不得遮住正文与链接；只在 `wireBlockActions` 判定该块被持续悬停并加上 `is-actions-visible` 后才给 `pointer-events: auto`，避免 hover 瞬间抢走正文链接/消息工具栏的点击；②注入的按钮文案不得成为消息正文 `textContent` 的一部分（用 `aria-label` / `title` + `data-label` + CSS `::before { content: attr(data-label) }` 呈现可见文字与 ✓/✗ 反馈）；③`.md-block` 包装不能改变原 `.item-body > :last-child` 的边距归零语义，需按 `.item-body .markdown > .md-block:last-child` 精确补偿；④选区工具条对正在进行的指针拖拽（`pointerdown` 到 `pointerup` 之间）不判外部点击，也不 `preventDefault` 影响原生拖选。
+- **验证**：`web/e2e/ui-polish.spec.ts` 单行气泡 ≤32px 且文本精确；`web/e2e/link-context-menu.spec.ts` pi-path 链接左键可达；`web/e2e/code-block-header.spec.ts` 代码拖选不串行号；`web/e2e/message-actions.spec.ts` 与 `skill-reference.spec.ts` 消息级复制/引用/编辑可点；`web/e2e/reading-experience.spec.ts` 块级操作栏可见可点且选区工具条正常。
+### R18 — 横向滚轮方向与横向 Tab 条滚轮接管（2026-12-25，P1）
+
+- **问题**：Windows JCEF 中真实 `WM_MOUSEHWHEEL` 与 `Shift+滚轮` 到达页面时 `deltaX` 与操作系统方向相反；`web/src/lib/wheel.ts` 在 `|deltaX| >= |deltaY|` 时直接返回，把反向结果交给浏览器。管理页 `.manage-tabs` 只有 `overflow-x: auto` 且隐藏滚动条，普通纵向滚轮不会横向滚动（360px 视口实测 `scrollWidth 569 / clientWidth 360`，滚轮后 `scrollLeft` 不变）。真机探针（`web/probe-wheel-horizontal.mjs`，旧构建）实测 JCEF 144：`HWHEEL +120` → `deltaX=-100, shiftKey=true, wheelDeltaX=+100`、`scrollLeft 100→0`；`HWHEEL -120` → `deltaX=+100`、`100→200`；`Shift+WHEEL +120`（滚轮向上，应向左）→ `deltaX=+100`、`100→200`；普通 `WHEEL` 只给 `deltaY`、`manage-tabs` 的 `scrollLeft` 不动。同一台机器、同一输入助手的普通 Windows Chromium 156 对照：`HWHEEL +120` → `deltaX=+100, shiftKey=false, wheelDeltaX=-120`、`scrollLeft 100→200`（方向本来就正确）；`Shift+WHEEL +120` → `deltaY=-100, shiftKey=true`（方向也正确）。**不能对所有 Windows 浏览器统一取反**，否则浏览器直连会被反向。
+- **规则**：① 文档级滚轮层必须识别横向意图：水平倾斜/触控板横向 `deltaX`、以及 `Shift+纵向滚轮` 都走横向目标，不能落回纵向滚轮路径；② 只修正实测的 JCEF 形态：Windows 平台 + 横向通道（`deltaX != 0`）+ `shiftKey=true`（JCEF 的 AWT 横向滚轮桥接在纯横向倾斜上也置位）；普通 Windows Chromium 纯倾斜 `shiftKey=false`，保留其原生方向；非 Windows 一律不取反；`Shift+滚轮` 仍以 `deltaY` 到达（`horizontalChannel=false`）时只映射方向、不取反；③ 只横向溢出的条带（如 `.manage-tabs`）用显式 `data-wheel-axis="x"` opt-in，让普通纵向滚轮映射为横向滚动；不得按 `overflow-x: auto` 全局猜测，否则代码块/表格会抢走纵向滚轮；④ 边界处保留 scroll chaining：非 Windows/非 JCEF 形态在边界不 `preventDefault`，交给浏览器；JCEF 由接管层按修正方向寻找下一个可滚动祖先，若没有可滚动祖先则阻止反向回弹；纵向仍沿用「滚不动就放行给浏览器」；模态框打开时整层不接管。
+- **反例**：在 `|deltaX| >= |deltaY|` 时直接返回；对 Windows 上所有横向 `deltaX` 无条件取反（会破坏普通 Chromium 直连）；给所有 `overflow-x: auto` 容器无条件接管纵向滚轮；用 `overflow: hidden` 隐藏溢出；把 `Shift+滚轮` 当纵向滚轮先消费。
+- **验证**：Playwright 在 360px 下断言 manage tabs 的普通滚轮/横向滚轮/`Shift+滚轮` 方向与滚动量；用 `navigator.platform = Win32` 与实测事件形状（JCEF：`deltaX=-100, shiftKey=true`；普通 Chromium：`deltaX=+100, shiftKey=false`）分别验证「JCEF 取反 / Windows 普通浏览器不取反 / 非 Windows 不取反」；用 `?md=longline` 与 `?md=csv-wide` 断言代码块/宽表自身横向滚动且纵向滚轮仍滚动 transcript；现有 `wheel-gain.spec.ts` 守住纵向增益、模态隔离与 chaining。Playwright/CDP 注入不会复现 Windows JCEF 的原生 `deltaX` 反号与 `shiftKey` 置位，需以 `web/probe-wheel-horizontal.mjs`（真实 `WM_MOUSEHWHEEL` / `WM_MOUSEWHEEL`）在 Windows JCEF 上复核。**限制**：探针需要真实 IDE 窗口与 `-Dide.browser.jcef.debug.port=9222`，且页面服务的是已安装插件的构建产物；修复后的真机复核必须重装/重启 IDE 后重跑，不能拿旧构建的探针结果冒充修复后验证。另：普通 Windows Chromium 上真实 `Shift+横向倾斜` 也会带 `shiftKey=true`，会被当作 JCEF 形态取反（纯倾斜、普通 `Shift+纵向滚轮` 与 JCEF 主路径不受影响）。
+
+### R19 — 输入框行首/空白后键入 `+` 打开加号菜单（2026-12-25，P2）
+
+- **问题**：加号菜单此前只能点击左下角 `+` 按钮打开；`/` 与 `@` 都能在输入框内键入触发，用户自然预期行首或空白后的 `+` 也能打开同一菜单，且触发字符不应留在草稿里。
+- **规则**：① 仅在 textarea 的 `keydown` 收到 `+` 时判断：非 IME composition、无 `ctrl/meta/alt`、非按键重复、且加号菜单尚未打开；② 触发边界是选区起点为 0 或前一个字符为空白（空格 / Tab / 换行）；普通文本中间与标点后的 `+`（如 `a+b`、`foo(+`）必须按普通字符插入；③ 触发时 `preventDefault` 吞掉该字符；若存在选区则删除选区并把 caret 放回触发边界，不得把 `+` 留在输入框；④ 弹出的是现有加号菜单，不新增桥接；`activeMenu` 仍以加号菜单为最高层，打开时关闭 Options / 模型 / 思考等级等底部弹层；Esc 先关加号菜单，若草稿仍匹配 `@` 或 `/` 则露出下层菜单，再按一次才关下层；⑤ 加号菜单已打开时键入 `+` 不重复触发，沿用「任意键入关闭加号菜单并落入输入框」的既有行为。
+- **反例**：在 `input`/`keyup`/粘贴里按 `text.endsWith("+")` 任意扫描并触发；把 `+` 留在输入框再打开菜单；把 `a+b`、`foo(+` 或 IME 组合中的 `+` 当触发键；触发后让 Options / 模型选择器留在加号菜单背后；Esc 一次性把所有层全关掉。
+- **验证**：`web/src/lib/composerPlusTrigger.test.ts` 覆盖行首、空白/换行、标点、选区、IME/修饰键/重复/非 `+` 键与已打开状态；`web/e2e/plus-trigger.spec.ts` 断言真实键入后的菜单可见性、草稿内容、caret 位置、普通文本保留 `+`、IME 与粘贴不触发、Options / 模型 / 思考选择器互斥，以及 Esc 与 `@` / `/` 的分层关闭；现有 `plus-menu.spec.ts` 守住点击打开、键盘导航与菜单几何。粘贴不是 `keydown`，只按普通文本进入草稿，不触发菜单。
+
+
+### R20 — Composer 内 Ctrl+Z 必须撤销最近一次编辑（2026-12-26，P0）
+
+- **问题**：JCEF / Chromium 的 textarea 原生 undo 只覆盖浏览器自己写入的输入；Composer 的折叠粘贴、IME 组合提交、IDE 注入草稿走 React `setText` 直接改受控值，会清空或跳过原生 undo 栈，于是焦点在输入框时按 `Ctrl+Z` 偶尔「无反应」或退到 IDE 全局 Undo。另有 JCEF/IDE 快捷键链路中部分按键可能先到 IDE action 层，因此修复必须只在 Composer 输入框获得焦点时生效，不能做全局键位劫持或改绑其他键。
+- **规则**：① `Ctrl+Z` / `Cmd+Z` 只在 Composer 的 textarea 自身处理（不挂 document/window 全局捕获、不改 `plugin.xml` 键位），焦点在别处时完全放行 IDE 全局 Undo；②普通键入与普通粘贴继续交给浏览器原生 undo，不拦截；③对绕过原生栈的受控写入（折叠粘贴、IME 提交、注入草稿）记录写入前快照，在 textarea 的 `onKeyDown` 里恢复文本、选区与粘贴 chip 映射，并同步清理失效的原生栈引用；④IME 组合中本级不抢键，组合结束后的短窗口由 Composer 栈接管，避免 Chromium 挂起组合 undo 条目造成「无反应」。
+- **反例**：在 `window` 上 `preventDefault` 所有 `Ctrl+Z`；把 `Ctrl+Z` 重映射为 `Ctrl+Y` 或别的键；用 `execCommand("undo")` 替代受控状态恢复（会与 React 状态脱节）；发送/重置草稿后仍保留旧撤销历史。
+- **验证**：`web/e2e/composer-undo.spec.ts` 在真实浏览器中断言键入、粘贴、折叠粘贴各撤销一步，IME 提交撤销回提交前文本，焦点离开 Composer 时事件不被 `preventDefault`；`web/src/lib/composerUndo.test.ts` 覆盖快捷键判定与快照栈；真机 JCEF CDP 探针验证折叠粘贴 / IME 路径的 `Ctrl+Z` 行为。
+
+### R21 — Composer 上下文块条必须换行且不进入消息正文（2026-12-26，P1）
+
+- **问题/反例**：把采集到的终端 / Problems 上下文渲染成 Composer 上方的 chip 条时，常见回归有三处：① chip 条 `flex-wrap` 缺失，长来源名或长截断说明在 360px 工具窗里横向溢出；② 把 `note` 直接拼进 chip 的可见文本，用户消息气泡 `textContent` 断言被截断说明污染；③ 直接把上下文内容写进 Composer 输入框（覆盖草稿）或发送时把它当成独立消息（自动发送）。
+- **规则**：①上下文条 `.context-blocks-bar` 用 `display: flex; flex-wrap: wrap; gap`，每个 chip `max-width: 100%`，来源 `.context-block-source` 用 `text-overflow: ellipsis` + 固定 `max-width`，截断说明用独立 span 且 `color: var(--text-tertiary)`；②上下文块只存在于 store 的 `contextBlocks`，绝不写 `pendingPrompt`、绝不改 Composer textarea 值；③发送时由 `formatContextBlocks()` 把每块格式化为 `### kind — source` + 围栏文本附在消息正文末尾，移除某块后发送内容不再包含它；④发送成功 / 切会话 / 新建分支清空上下文块；⑤chip 的移除按钮带 `aria-label` 与 `data-testid="context-block-remove"`。
+- **反例**：把上下文拼进草稿文本；用 `overflow: hidden` 掩盖 chip 溢出；发送时把上下文块当独立消息发出去；移除一块后仍把它留在发送正文里。
+- **验证**：`web/src/store/contextBlocks.test.ts` 断言契约解析、上限、格式化与追加/移除；`web/e2e/context-collection.spec.ts` 断言 chip 渲染、截断提示、已有草稿逐字符不变、不自动发送、发送内容含格式化上下文且发一次、发送后清空；真机 360px 下确认 chip 条换行不溢出。
+
+
+### R22 — 输入框内联推荐语：绝不参与输入测量或抢占菜单（2026-12-26，P1）
+
+- **问题**：Issue #42 的灰色内联建议与 `Tab` 徽标若直接塞进 textarea 同行文本或镜像层，会改变 `.composer-mirror` 的换行决定、撑高输入框、甚至被误当成草稿内容发送；若 `Tab` 处理早于 `@` / `/` / `+` 菜单，会抢走补全键；若徽标被压窄，中文「接受建议」会像 R7 的「全局」徽标一样竖排。 - **规则**：①内联建议只在草稿为空（含无附件）且无菜单打开时渲染，作为 `.composer-input-wrap` 内独立绝对定位层，文本 `pointer-events: none`、仅 `Tab` 徽标可点，不参与 textarea 与镜像测量；②`Tab` 优先级严格低于所有菜单分支，无建议时不 `preventDefault`，保持浏览器默认焦点切换；③徽标 `white-space: nowrap; flex-shrink: 0`，文本单行省略不溢出 `.composer-box`；④接受建议只调用 `applyText` 填入输入框，绝不调用发送路径；输入、`Esc`、发送、新运行开始时立即隐藏。 - **反例**：把建议当作 `placeholder` 动态切换（无法点击徽标、无法局部灰色）；把建议文本拼进 textarea（发送时会被当作草稿）；在 `activeMenu === "at"` 时先处理建议的 `Tab`（文件补全失效）。 - **验证**：`web/e2e/composer-suggestions.spec.ts` 断言建议灰字颜色与输入框文本色不同、徽标 `data-tip` 为「接受建议」/「Accept suggestion」、徽标高度 ≤22px 且不竖排、建议 rect 完全落在 `.composer-box` 与 `.app` 内、`scrollWidth === clientWidth`；断言 Tab / 点击后输入框等于建议文本且 transcript 未新增消息；断言草稿不覆盖、输入/Esc/发送隐藏、无建议时 Tab 切走焦点。 
+
+- **规则**：①内联建议只在草稿为空（含无附件）且无菜单打开时渲染，作为 `.composer-input-wrap` 内独立绝对定位层，文本 `pointer-events: none`、仅 `Tab` 徽标可点，不参与 textarea 与镜像测量；②`Tab` 优先级严格低于所有菜单分支，无建议时不 `preventDefault`，保持浏览器默认焦点切换；③徽标 `white-space: nowrap; flex-shrink: 0`，文本单行省略不溢出 `.composer-box`；④接受建议只调用 `applyText` 填入输入框，绝不调用发送路径；输入、`Esc`、发送、新运行开始时立即隐藏。
+- **反例**：把建议当作 `placeholder` 动态切换（无法点击徽标、无法局部灰色）；把建议文本拼进 textarea（发送时会被当作草稿）；在 `activeMenu === "at"` 时先处理建议的 `Tab`（文件补全失效）。
+- **验证**：`web/e2e/composer-suggestions.spec.ts` 断言建议灰字颜色与输入框文本色不同、徽标 `data-tip` 为「接受建议」/「Accept suggestion」、徽标高度 ≤22px 且不竖排、建议 rect 完全落在 `.composer-box` 与 `.app` 内、`scrollWidth === clientWidth`；断言 Tab / 点击后输入框等于建议文本且 transcript 未新增消息；断言草稿不覆盖、输入/Esc/发送隐藏、无建议时 Tab 切走焦点。
+
+### R23 — 字号与聊天区宽度走统一变量轴，不动字体族与工具窗宽度（2026-12-26，P1）
+
+- **问题/反例**：`styles.css` 散落上百处硬编码 px `font-size`，字号偏好无法统一调节；把「跟随 IDE」做成切换字体族（消费误命名的 `editorFontFamily`）会改变 `--font-ui` / `--font-mono`，超出 Issue #37 范围；把聊天区宽度实现成 `width` 或改工具窗宽度会打破 R13 的 10px gutter 与消息列/输入框/队列/审批卡同轴；宽档用 `width: 100%` 且不带 `min-width: 0` 会撑破包含块；用 `overflow: hidden` 掩盖溢出；字号无夹取时 IDE 的异常/超大值会把弹层与表单顶出 `.app`。
+- **规则**：① 所有字体字号由 JS 写入 `--fs-ui`（插件 UI）与 `--fs-editor`（聊天正文、输入框、代码块），`--fs-xs/sm/base/md/lg` 从 `--fs-ui` 派生，聊天正文/输入框/代码块按 `--fs-editor` 及其比例派生，**字体栈 `--font-ui` / `--font-mono` 逐字不变**；② 跟随 IDE 时聊天正文/输入框/代码块取 IDE 编辑器字号，其余 UI 取 IDE UI 字号；固定档小/中/大同时给出一对逻辑字号；③ 字号只接受有限数值并夹取到 `[9, 24]`，缺失/非法回退默认中档，事件到达即时更新；④ 聊天区宽度只改共享 `--content-max`：适中 900px、窄 720px、宽 `none`（撑满可用宽度但保留 10px gutter 与 `margin: 0 auto` 居中），工具窗自身宽度不变，四列同轴、左右对称；⑤ 选项顺序遵循需求：字体大小「小/中/大/跟随 IDE」、聊天区宽度「适中/窄/宽」，偏好持久化到 `PiUserPrefs` 并留 `localStorage` 兜底。
+- **验证**：`web/src/lib/fontSizeWidth.test.ts` 覆盖档位/夹取/非法输入/变量映射；`web/e2e/font-size-width.spec.ts` 在 360 / 430 / 760 / 1280px 下断言计算后的 `font-size` 与 `--content-max`、切换前后 `font-family` 完全相等、`font` 事件即时生效、刷新后偏好保持、页面 `scrollWidth <= clientWidth`、Options 弹层四边在 `.app` 内、消息列/输入框/队列/审批卡左右边缘一致（≤1px）且左右留白对称；`web/e2e/chat-area-width.spec.ts` 与 `layout-regressions.spec.ts` 守住 R13 契约。真机 100% / 125% / 150% DPI 下用 `web/probe-wheel-scale.mjs` 读 `devicePixelRatio` 并校准 1:1 逻辑字号。
+
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；

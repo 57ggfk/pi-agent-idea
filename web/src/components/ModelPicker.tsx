@@ -6,6 +6,7 @@ import { buildPickerData, ensureVisible, type PickerModelData } from "../lib/mod
 import { bumpHoverRender } from "../lib/perf";
 import { tip } from "./Tooltip";
 import Icon from "./Icon";
+import { useCloseOnComposerOverlay } from "../lib/composerOverlays";
 
 /**
  * Bottom-bar model chip + searchable popover (011 US1–US3, 018 US5).
@@ -108,6 +109,7 @@ const ModelOption = memo(function ModelOption({
 
 export default function ModelPicker() {
   const [open, setOpen] = useState(false);
+  useCloseOnComposerOverlay(open, setOpen);
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
   const [collapsed, setCollapsed] = useState<Set<string>>(loadCollapsed);

@@ -7,6 +7,17 @@ import type {
   RevealResult,
   ThemePreference,
 } from "../bridge/types";
+import type { FontEventData } from "../bridge/types";
+import {
+  DEFAULT_CHAT_WIDTH,
+  DEFAULT_FONT_SIZE,
+  fontSizeVariables,
+  isChatWidthPreference,
+  isFontSizePreference,
+  resolveChatWidthMax,
+  type ChatWidthPreference,
+  type FontSizePreference,
+} from "../lib/fontSizeWidth";
 import { rpc } from "../bridge/types";
 import { getBridge } from "../bridge";
 import { displaySkillText, parseSkillBlock } from "../lib/skillDisplay";
@@ -26,6 +37,8 @@ import {
   type SkillInfo,
 } from "../manage";
 import { FLASH_CLASS, prefersReducedMotion } from "../lib/scrollToItem";
+import { localSuggestion, type SuggestionContext } from "../lib/composerSuggestions";
+import { buildStatusSnapshot } from "./statusSnapshot";
 
 /**
  * Panel-side mirror of one pi OAuth login. `events` is capped: providers emit
@@ -55,11 +68,13 @@ import {
   SUBAGENT_ASYNC_WIDGET_KEY,
   toClipboardMatches,
   toPickedFiles,
+  toContextBlocks,
   upsertExtensionStatus,
   type AsyncStatusSnapshot,
   type ChatItem,
   type ClipboardMatch,
   type CommandInfo,
+  type ContextBlock,
   type ConfirmRequest,
   type ExtensionStatus,
   type ModelInfo,
@@ -91,6 +106,7 @@ import { perfMark } from "../lib/perf";
 import { withTimeout } from "../lib/timeout";
 import { copyText } from "../lib/clipboard";
 import { i18n, initI18n, isRegistered } from "../i18n";
+import type { ReadingPreviewPayload } from "../lib/readingPreview";
 
 /** Shorthand for store-side (non-React) copy; English falls out of the base bundle. */
 const t = i18n.t.bind(i18n);
@@ -219,7 +235,41 @@ export function isSwitchLong(startedAt: number, now: number): boolean {
  */
 const INTERNAL_COMMAND_PREFIX = "pi-agent-";
 
-export type SendMode = "auto" | "steer" | "followUp";
+export type SendMode = "immediate" | "steer" | "followUp";
+
+/**
+ * Issue #39: send mode exists ONLY for streaming sends. Idle sends are always
+ * direct prompts. `immediate` interrupts the run before sending; `steer`
+ * (the default) and `followUp` enqueue into the running session.
+ */
+export const DEFAULT_SEND_MODE: SendMode = "steer";
+
+export function isSendMode(value: unknown): value is SendMode {
+  return value === "immediate" || value === "steer" || value === "followUp";
+}
+
+const SEND_MODE_STORAGE_KEY = "pi-agent.send-mode";
+
+function readLocalSendMode(): SendMode {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(SEND_MODE_STORAGE_KEY);
+    return isSendMode(raw) ? raw : DEFAULT_SEND_MODE;
+  } catch {
+    return DEFAULT_SEND_MODE;
+  }
+}
+
+function writeLocalSendMode(mode: SendMode) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(SEND_MODE_STORAGE_KEY, mode);
+  } catch {
+    // Non-fatal: PiUserPrefs is authoritative inside the IDE.
+  }
+}
+
+/** Issue #39: wait for pi to settle after abort before sending the new prompt. */
+const IMMEDIATE_IDLE_TIMEOUT_MS = 15_000;
+let immediateSeq = 0;
 export type Tab = "chat" | "sessions" | "manage";
 
 /**
@@ -381,6 +431,70 @@ function writeLocalThemePreference(preference: ThemePreference) {
   }
 }
 
+// Issue #37: same two-layer scheme as theme/language. Inside the IDE,
+// PiUserPrefs wins; the localStorage copy covers standalone/mock runs.
+const FONT_SIZE_STORAGE_KEY = "pi-agent.font-size-preference";
+const CHAT_WIDTH_STORAGE_KEY = "pi-agent.chat-width-preference";
+
+function readLocalFontSizePreference(): FontSizePreference {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(FONT_SIZE_STORAGE_KEY);
+    return isFontSizePreference(raw) ? raw : DEFAULT_FONT_SIZE;
+  } catch {
+    return DEFAULT_FONT_SIZE;
+  }
+}
+
+function writeLocalFontSizePreference(preference: FontSizePreference) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(FONT_SIZE_STORAGE_KEY, preference);
+  } catch {
+    // Non-fatal: the IDE preference is the authoritative store.
+  }
+}
+
+function readLocalChatWidthPreference(): ChatWidthPreference {
+  try {
+    const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(CHAT_WIDTH_STORAGE_KEY);
+    return isChatWidthPreference(raw) ? raw : DEFAULT_CHAT_WIDTH;
+  } catch {
+    return DEFAULT_CHAT_WIDTH;
+  }
+}
+
+function writeLocalChatWidthPreference(preference: ChatWidthPreference) {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(CHAT_WIDTH_STORAGE_KEY, preference);
+  } catch {
+    // Non-fatal: the IDE preference is the authoritative store.
+  }
+}
+
+const initialFontSizePreference = readLocalFontSizePreference();
+const initialChatWidthPreference = readLocalChatWidthPreference();
+
+function applyDocumentFont(
+  preference: FontSizePreference,
+  sizes: Partial<FontEventData>,
+) {
+  if (typeof document === "undefined") return;
+  const vars = fontSizeVariables(preference, sizes);
+  const root = document.documentElement;
+  root.style.setProperty("--fs-ui", vars["--fs-ui"]);
+  root.style.setProperty("--fs-editor", vars["--fs-editor"]);
+}
+
+function applyDocumentChatWidth(preference: ChatWidthPreference) {
+  if (typeof document === "undefined") return;
+  document.documentElement.style.setProperty("--content-max", resolveChatWidthMax(preference));
+}
+
+if (typeof document !== "undefined") {
+  applyDocumentFont(initialFontSizePreference, {});
+  applyDocumentChatWidth(initialChatWidthPreference);
+}
+applyDocumentChatWidth(initialChatWidthPreference);
+
 // Language preference (spec 008): same two-layer scheme as the theme. Inside
 // the IDE the PiUserPrefs value wins; the localStorage copy only matters in
 // standalone/mock runs where the loopback port changes between sessions.
@@ -488,8 +602,14 @@ interface PiStore {
   theme: AppTheme;
   /** "system" follows the IDE; "light"/"dark" are explicit user overrides. */
   themePreference: ThemePreference;
+  /** Issue #37: "small" / "medium" / "large" / "ide". */
+  fontSizePreference: FontSizePreference;
+  /** Issue #37: "medium" / "narrow" / "wide". */
+  chatWidthPreference: ChatWidthPreference;
   /** Last theme reported by the IDE (light/dark). */
   ideTheme: AppTheme;
+  /** Last IDE logical editor/UI font sizes received via env or a font event. */
+  fontSizes: Partial<FontEventData>;
   tab: Tab;
 
   piStatus: "notStarted" | "starting" | "running" | "exited";
@@ -563,6 +683,18 @@ interface PiStore {
   /** Editor-initiated prompt ("ide" event) waiting for the Composer to pick up. */
   pendingPrompt: PendingPrompt | null;
   /**
+   * Removable context blocks (Issue #40) collected from the terminal / run
+   * console and the Problems view. Never auto-sent, never overwrite the draft;
+   * the Composer attaches them to a message at send time.
+   */
+  contextBlocks: ContextBlock[];
+  /** Appends IDE-pushed context blocks (no draft overwrite, no auto-send). */
+  addContextBlocks(blocks: ContextBlock[]): void;
+  /** Removes one context block by id. */
+  removeContextBlock(id: string): void;
+  /** Clears all context blocks (session switch / send success). */
+  clearContextBlocks(): void;
+  /**
    * spec 016 兜底：页面没收到 HTML5 drop 时由 IDE 主动推送引用（ide 事件带
    * fromDrop）。记下时间，Composer 在随后的一次 drop 里据此跳过 DataTransfer
    * 兜底，避免同一批文件插出两个 chip。
@@ -588,6 +720,13 @@ interface PiStore {
    * on change (007 FR-013).
    */
   composerResetSeq: number;
+  /**
+   * Issue #42: one inline follow-up suggestion for the empty composer.
+   * `seq` ties an async model replacement to the trigger that produced it,
+   * so a late answer can never overwrite a newer state or a user draft.
+   */
+  composerSuggestion: { text: string; source: "local" | "model"; seq: number } | null;
+  hideSuggestion(): void;
 
   // -- session outline & search (spec 006) -----------------------------------
 
@@ -722,6 +861,8 @@ interface PiStore {
   providerStep: "hidden" | "offered";
   /** Open image preview request (012 US7, T139): which block to show. */
   imagePreview: { itemId: number; blockIndex: number } | null;
+  /** Rendered block / whole-message reading preview (Issue #38). */
+  readingPreview: ReadingPreviewPayload | null;
   /** Composer-side preview request (018 US2): the images live in the
    *  composer's local state, so a click hands the modal the list itself. */
   composerPreview: { images: Array<{ src: string; label: string }>; index: number } | null;
@@ -809,6 +950,10 @@ interface PiStore {
   /** pi-managed toggles; null until get_state / config.getPrefs answered. */
   autoCompaction: boolean | null;
   autoRetry: boolean | null;
+  /** Streaming-only send mode (issue #39); "steer" by default, remembered across sessions. */
+  sendMode: SendMode;
+  /** Incremented on session/reconnect boundaries to cancel a waiting immediate send. */
+  sessionEpoch: number;
   /**
    * Last failure of an options-menu switch. A switch that silently reverts
    * reads as a broken app, so the popover shows this next to it instead of
@@ -818,6 +963,11 @@ interface PiStore {
 
   setTab(tab: Tab): void;
   setThemePreference(preference: ThemePreference): void;
+  setFontSizePreference(preference: FontSizePreference): void;
+  setChatWidthPreference(preference: ChatWidthPreference): void;
+  setSendMode(mode: SendMode): void;
+  /** Cancels any immediate send waiting for the previous run to settle. */
+  cancelPendingImmediate(): void;
   init(): Promise<void>;
   send(text: string, mode: SendMode): Promise<void>;
   sendImages(text: string, images: Array<{ data: string; mimeType: string }>, mode: SendMode): Promise<void>;
@@ -922,6 +1072,9 @@ interface PiStore {
   /** Image preview (012 US7). */
   openImagePreview(itemId: number, blockIndex: number): void;
   closeImagePreview(): void;
+  /** Reading preview (Issue #38): rendered block or whole message. */
+  openReadingPreview(payload: ReadingPreviewPayload): void;
+  closeReadingPreview(): void;
   /** Composer image preview (018 US2). */
   openComposerPreview(images: Array<{ src: string; label: string }>, index: number): void;
   closeComposerPreview(): void;
@@ -943,6 +1096,8 @@ interface PiStore {
   clearPendingPrompt(): void;
   /** Puts the message into the composer as a blockquote, after the draft. */
   quoteToComposer(item: ChatItem): void;
+  /** Appends a selected snippet as a blockquote, after the draft. */
+  quoteSelectionToComposer(text: string): void;
   /** Branches at the last user message and re-answers it (FR-008). */
   regenerate(): Promise<void>;
   /** Opens edit-and-resend for a message without touching the transcript yet. */
@@ -983,11 +1138,13 @@ interface PiStore {
 export const usePiStore = create<PiStore>((set, get) => {
   let bridge: Bridge | null = null;
   let initStarted = false;
+  let lastPublishedStatus = "";
   let promptSeq = 0;
   /** 20261204-221808: platform abilities never change mid-session, so one query is enough. */
   let capabilitiesCache: PathCapabilities | null = null;
   /** Sequence guard for sessions.search responses (US3 race rule). */
   let sessionSearchSeq = 0;
+  let suggestionSeq = 0;
 
   /** Applies a preference and, in system mode, the current IDE theme. */
   const applyThemePreference = (preference: ThemePreference, persist: boolean) => {
@@ -1234,7 +1391,11 @@ export const usePiStore = create<PiStore>((set, get) => {
     subagentPending = undefined;
     set({
       pendingPrompt: null,
+      // Issue #40: a new conversation must not inherit the old session's
+      // collected terminal / Problems context blocks.
+      contextBlocks: [],
       editing: null,
+      readingPreview: null,
       queue: { items: [], paused: false, pauseReason: null, drift: false },
       composerResetSeq: get().composerResetSeq + 1,
       // 006 FR-015: a new conversation must not inherit the old outline or
@@ -1254,6 +1415,8 @@ export const usePiStore = create<PiStore>((set, get) => {
    * more with zero feedback. A failure restores the snapshot (D2).
    */
   const runNewSession = async () => {
+    immediateSeq += 1;
+    set((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
     if (!bridge) return;
     // 026 FR-004: a pending switch must never silently block a new session.
     // kind:"new" → the identical action is already in flight; firing another
@@ -1533,6 +1696,7 @@ export const usePiStore = create<PiStore>((set, get) => {
       // would re-render (and re-scroll) the whole message list.
       ...(changed ? { items: updated } : {}),
     });
+    if (data.paused) maybeSuggest();
   };
 
   /**
@@ -1589,13 +1753,21 @@ export const usePiStore = create<PiStore>((set, get) => {
     const state = get();
     if (type === "agent_start") {
       set({ isStreaming: true, aborted: false });
+      suggestionSeq++;
+      if (get().composerSuggestion !== null) set({ composerSuggestion: null });
       return;
     }
     if (type === "agent_settled") {
       // Pending approval dialogs belong to the finished run — drop them so a
       // stale card never blocks the composer.
       set({ isStreaming: false, aborted: Boolean(event["aborted"]), approvals: [] });
+      if (event["aborted"] === true) void get().refreshQueue();
+      // The native abort handler parks the queue AFTER `agent_settled` is
+      // emitted; refresh once more on the next tick so the paused banner
+      // always reflects the final state.
+      if (event["aborted"] === true) setTimeout(() => void get().refreshQueue(), 0);
       void get().refreshStats();
+      maybeSuggest();
       return;
     }
     if (type === "auto_retry_start") {
@@ -1659,7 +1831,10 @@ export const usePiStore = create<PiStore>((set, get) => {
         return;
       }
       const request = approvalFromEvent(event);
-      if (request) set({ approvals: [...get().approvals, request] });
+      if (request) {
+        set({ approvals: [...get().approvals, request] });
+        maybeSuggest();
+      }
       return;
     }
     if (type === "thinking_level_changed") {
@@ -1667,6 +1842,14 @@ export const usePiStore = create<PiStore>((set, get) => {
       return;
     }
     set({ items: applyEvent(state.items, event) });
+    if (
+      (type === "message_update" &&
+        (event["assistantMessageEvent"] as Record<string, unknown> | undefined)?.["type"] === "error") ||
+      (type === "message_end" &&
+        (event["message"] as Record<string, unknown> | undefined)?.["errorMessage"])
+    ) {
+      maybeSuggest();
+    }
     // FR-011 channel D, LIVE path: a sub-agent record arrives as an event
     // while the session runs — a `message_end` carrying the
     // `subagent-notify` custom message (background), or the `subagent`
@@ -1785,12 +1968,146 @@ export const usePiStore = create<PiStore>((set, get) => {
     }
   };
 
+  /**
+   * Direct prompt send: shared by idle sends and the post-abort hop of
+   * `immediate`. A cancelled/superseded request must never append an
+   * optimistic item or issue a prompt.
+   */
+  const sendPromptDirect = async (
+    activeBridge: Bridge,
+    text: string,
+    images: Array<{ data: string; mimeType: string }>,
+    activeEpoch: number,
+    seq: number | null,
+    isCurrent: (() => boolean) | null,
+  ) => {
+    const valid = () => isCurrent == null || isCurrent();
+    if (!valid() || (seq !== null && seq !== immediateSeq) || activeEpoch !== get().sessionEpoch) return;
+    const item = emptyItem("user", [
+      { kind: "text", text, done: true },
+      ...images.map((img) => ({ kind: "image" as const, data: img.data, mimeType: img.mimeType })),
+    ]);
+    item.done = true;
+    // Keep the image data on the optimistic item so sent images render back.
+    set({ items: [...get().items, item] });
+    const command: Record<string, unknown> = { type: "prompt", message: text };
+    if (images.length > 0) {
+      command["images"] = images.map((img) => ({
+        type: "image",
+        data: img.data,
+        mimeType: img.mimeType,
+      }));
+    }
+    try {
+      await rpc(activeBridge, command);
+      // Issue #40: the context blocks rode along with this message; clear
+      // them so a later message does not re-attach stale terminal/Problems.
+      if (valid()) get().clearContextBlocks();
+    } catch (e) {
+      if (valid()) {
+        const errorItem = emptyItem("system", [
+          { kind: "text", text: t("notice.send.failed", { msg: (e as Error).message }), done: true },
+        ]);
+        errorItem.done = true;
+        errorItem.isError = true;
+        set({ items: [...get().items, errorItem] });
+      }
+    }
+  };
+
+  /** Snapshot of the evidence the offline rules and the one-shot prompt read. */
+  const suggestionContext = (state: PiStore, localeOverride?: string): SuggestionContext => {
+    const tail = [...state.items].reverse();
+    const lastErrorText = tail
+      .filter((i) => i.isError)
+      .flatMap((i) => i.blocks.filter((b) => b.kind === "text").map((b) => ("text" in b ? b.text : "")))
+      .join(" ")
+      .slice(0, 400);
+    const lastAssistantText = tail
+      .find((i) => i.role === "assistant")
+      ?.blocks.filter((b) => b.kind === "text")
+      .map((b) => ("text" in b ? b.text : ""))
+      .join(" ") ?? "";
+    return {
+      piStatus: state.piStatus,
+      isStreaming: state.isStreaming,
+      aborted: state.aborted,
+      paused: state.queue.paused,
+      pauseReason: state.queue.pauseReason ?? null,
+      approvalCount: state.approvals.length,
+      retryInfo: state.retryInfo,
+      lastErrorText,
+      lastAssistantText,
+      locale: localeOverride ?? state.language,
+    };
+  };
+
+  /** True only when the composer is idle (or waiting on the user) and safe to suggest. */
+  const canSuggest = (s: PiStore): boolean =>
+    s.piStatus === "running" &&
+    s.pendingSwitch == null &&
+    s.editing == null &&
+    (!s.isStreaming || s.approvals.length > 0);
+
+  /**
+   * Issue #42: local rule first (synchronous, zero token), then one optional
+   * one-shot `pi -p` generation. Any failure or timeout silently leaves the
+   * local rule visible; `seq` invalidates a late answer after hide/new trigger.
+   */
+  const maybeSuggest = () => {
+    const s = get();
+    if (!canSuggest(s)) {
+      hideSuggestion();
+      return;
+    }
+    const seq = ++suggestionSeq;
+    const context = suggestionContext(s);
+    const local = localSuggestion(context);
+    if (!local) {
+      if (get().composerSuggestion !== null) set({ composerSuggestion: null });
+      return;
+    }
+    set({ composerSuggestion: { text: local, source: "local", seq } });
+    const b = bridge;
+    if (!b) return;
+    const lastUserText = [...s.items].reverse().find((i) => i.role === "user")
+      ?.blocks.filter((block) => block.kind === "text")
+      .map((block) => ("text" in block ? block.text : ""))
+      .join(" ") ?? "";
+    const status = context.approvalCount > 0 ? "waiting for user approval"
+      : context.paused ? `queue paused: ${context.pauseReason ?? "manual"}`
+      : context.aborted ? "run aborted"
+      : context.lastErrorText ? `error: ${context.lastErrorText}`
+      : "idle after a completed turn";
+    void b.request<{ suggestion?: string; error?: string }>("suggestion.generate", {
+      user: lastUserText.slice(0, 600),
+      assistant: context.lastAssistantText.slice(0, 400),
+      status: status.slice(0, 200),
+      provider: s.model?.provider,
+      modelId: s.model?.id,
+    }, 25_000).then((r) => {
+      const text = typeof r?.suggestion === "string" ? r.suggestion.trim() : "";
+      const now = get();
+      if (!text || seq !== suggestionSeq || now.composerSuggestion?.seq !== seq) return;
+      if (!canSuggest(now)) return;
+      set({ composerSuggestion: { text, source: "model", seq } });
+    }).catch(() => undefined);
+  };
+
+  const hideSuggestion = () => {
+    suggestionSeq++;
+    if (get().composerSuggestion !== null) set({ composerSuggestion: null });
+  };
+
   return {
     ready: false,
     bridgeKind: "connecting",
     theme: initialTheme,
     themePreference: initialPreference,
+    fontSizePreference: initialFontSizePreference,
+    chatWidthPreference: initialChatWidthPreference,
     ideTheme: "light",
+    fontSizes: {},
     tab: "chat",
     pickerSignal: null,
 
@@ -1815,10 +2132,12 @@ export const usePiStore = create<PiStore>((set, get) => {
     queueDiscardConfirm: null,
     authLogin: { phase: "idle", provider: null, events: [], browserOpened: false, prompt: null, done: null },
     pendingPrompt: null,
+    contextBlocks: [],
     lastIdeDropAt: 0,
     editing: null,
     confirm: null,
     composerResetSeq: 0,
+    composerSuggestion: null,
 
     outlineOpen: false,
     statusPanelOpen: false,
@@ -1840,6 +2159,8 @@ export const usePiStore = create<PiStore>((set, get) => {
     approvalMode: "yolo",
     autoCompaction: null,
     autoRetry: null,
+    sendMode: readLocalSendMode(),
+    sessionEpoch: 0,
     settingsError: null,
 
     models: [],
@@ -1858,6 +2179,7 @@ export const usePiStore = create<PiStore>((set, get) => {
     setupGate: { needsSetup: false, state: "loading" },
     providerStep: "hidden",
     imagePreview: null,
+    readingPreview: null,
     composerPreview: null,
     manageTab: "packages",
     sources: emptySources(),
@@ -2019,6 +2341,38 @@ export const usePiStore = create<PiStore>((set, get) => {
       applyThemePreference(preference, true);
     },
 
+    setFontSizePreference(preference: FontSizePreference) {
+      if (!isFontSizePreference(preference)) return;
+      set({ fontSizePreference: preference });
+      writeLocalFontSizePreference(preference);
+      applyDocumentFont(preference, get().fontSizes);
+      if (bridge) {
+        void bridge.request("config.setPrefs", { fontSizePreference: preference }).catch(() => undefined);
+      }
+    },
+
+    setChatWidthPreference(preference: ChatWidthPreference) {
+      if (!isChatWidthPreference(preference)) return;
+      set({ chatWidthPreference: preference });
+      writeLocalChatWidthPreference(preference);
+      applyDocumentChatWidth(preference);
+      if (bridge) {
+        void bridge.request("config.setPrefs", { chatWidthPreference: preference }).catch(() => undefined);
+      }
+    },
+
+    setSendMode(mode: SendMode) {
+      if (!isSendMode(mode)) return;
+      set({ sendMode: mode });
+      writeLocalSendMode(mode);
+      if (bridge) void bridge.request("config.setPrefs", { sendMode: mode }).catch(() => undefined);
+    },
+
+    cancelPendingImmediate() {
+      immediateSeq += 1;
+      set((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
+    },
+
     async setLanguagePreference(pref: "system" | string) {
       // FR-001: an unknown code is corrected back to "system" so the failure
       // path cannot repeat on every start.
@@ -2027,6 +2381,11 @@ export const usePiStore = create<PiStore>((set, get) => {
       writeLocalLanguagePreference(safe);
       const language = await initI18n(safe, get().envLocale);
       set({ language });
+      const current = get().composerSuggestion;
+      if (current?.source === "local") {
+        const next = localSuggestion(suggestionContext(get(), language));
+        set({ composerSuggestion: next ? { ...current, text: next } : null });
+      }
       if (bridge) {
         void bridge.request("config.setPrefs", { language: safe }).catch(() => undefined);
       }
@@ -2036,8 +2395,29 @@ export const usePiStore = create<PiStore>((set, get) => {
       // React StrictMode (dev) mounts effects twice; event wiring must happen once.
       if (initStarted) return;
       initStarted = true;
+      // A fresh bridge connection invalidates any immediate send waiting on
+      // the previous pi process's idle event.
+      immediateSeq += 1;
+      set((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
       bridge = await getBridge();
       set({ bridgeKind: bridge.kind });
+      // Issue #36: keep Kotlin's status bar popup in sync with the whitelisted
+      // subset the webview knows. Deduplicate by serialized payload so
+      // unrelated state changes (streaming text, panels, etc.) stay silent.
+      usePiStore.subscribe((state) => {
+        if (!state.ready) return;
+        const snapshot = buildStatusSnapshot({
+          piStatus: state.piStatus,
+          model: state.model,
+          autoCompaction: state.autoCompaction,
+          autoRetry: state.autoRetry,
+          approvalMode: state.approvalMode,
+        });
+        const serialized = JSON.stringify(snapshot);
+        if (serialized === lastPublishedStatus) return;
+        lastPublishedStatus = serialized;
+        void bridge?.request("status.publish", snapshot).catch(() => undefined);
+      });
       bridge.onEvent((name, data) => {
         if (name === "pi") {
           handlePiEvent(data as Record<string, unknown>);
@@ -2049,7 +2429,13 @@ export const usePiStore = create<PiStore>((set, get) => {
         } else if (name === "ide") {
           // Editor action (e.g. "Explain with Pi"): pre-fill the composer and
           // switch to chat. The Composer consumes pendingPrompt and focuses.
-          const d = (data ?? {}) as { kind?: string; text?: string; files?: unknown; fromDrop?: boolean };
+          const d = (data ?? {}) as {
+            kind?: string;
+            text?: string;
+            files?: unknown;
+            fromDrop?: boolean;
+            blocks?: unknown;
+          };
           const dropStamp = d.fromDrop ? Date.now() : get().lastIdeDropAt;
           if (d.kind === "prompt") {
             const refs = toPendingRefs(d.files);
@@ -2083,10 +2469,24 @@ export const usePiStore = create<PiStore>((set, get) => {
                 lastIdeDropAt: dropStamp,
               });
             }
+          } else if (d.kind === "context") {
+            // Issue #40: collected terminal / Problems context. Appends as
+            // removable blocks — never touches pendingPrompt (draft preserved)
+            // and never auto-sends.
+            const blocks = toContextBlocks(d.blocks);
+            if (blocks.length > 0) set({ tab: "chat", contextBlocks: [...get().contextBlocks, ...blocks] });
           }
         } else if (name === "theme") {
           const t = (data ?? {}) as { theme?: unknown };
           if (isAppTheme(t.theme)) applyIdeTheme(t.theme);
+        } else if (name === "font") {
+          const f = (data ?? {}) as Partial<FontEventData>;
+          const sizes = {
+            editorFontSize: f.editorFontSize,
+            uiFontSize: f.uiFontSize,
+          };
+          set({ fontSizes: sizes });
+          applyDocumentFont(get().fontSizePreference, sizes);
         } else if (name === "pi-disk-version") {
           // The on-disk installation moved (an external update). Keep the
           // running version untouched — it is still what the process runs.
@@ -2152,8 +2552,21 @@ export const usePiStore = create<PiStore>((set, get) => {
       // 012 T121: exactly ONE envDetect per boot — SetupCard reads the gate.
       void get().detectSetup();
       try {
-        const env = await bridge.request<{ theme?: unknown; locale?: string; projectPath?: string }>("env");
+        const env = await bridge.request<{
+          theme?: unknown;
+          locale?: string;
+          projectPath?: string;
+          editorFontSize?: unknown;
+          uiFontSize?: unknown;
+        }>("env");
         if (isAppTheme(env.theme)) applyIdeTheme(env.theme);
+        if (typeof env.editorFontSize === "number" || typeof env.uiFontSize === "number") {
+          const sizes = { editorFontSize: env.editorFontSize, uiFontSize: env.uiFontSize } as Partial<FontEventData>;
+          if (sizes.editorFontSize !== undefined || sizes.uiFontSize !== undefined) {
+            set({ fontSizes: sizes });
+            applyDocumentFont(get().fontSizePreference, sizes);
+          }
+        }
         set({ envLocale: String(env.locale ?? ""), projectPath: String(env.projectPath ?? "") });
       } catch {
         // standalone mock provides env as well; ignore failures
@@ -2171,8 +2584,39 @@ export const usePiStore = create<PiStore>((set, get) => {
           if (policy.mode === "yolo" || policy.mode === "ask") set({ approvalMode: policy.mode });
         }),
         get().loadSource("prefs", async () => {
-          const prefs = await b.request<{ autoRetry?: boolean; theme?: unknown; language?: unknown }>("config.getPrefs");
+          const prefs = await b.request<{
+            autoRetry?: boolean;
+            fontSizePreference?: unknown;
+            chatWidthPreference?: unknown;
+            theme?: unknown;
+            language?: unknown;
+            sendMode?: unknown;
+          }>("config.getPrefs");
           if (typeof prefs.autoRetry === "boolean") set({ autoRetry: prefs.autoRetry });
+          // Issue #37: IDE-side preferences win; localStorage only backs
+          // standalone/mock runs.
+          if (isFontSizePreference(prefs.fontSizePreference)) {
+            set({ fontSizePreference: prefs.fontSizePreference, fontSizes: get().fontSizes });
+            writeLocalFontSizePreference(prefs.fontSizePreference);
+            applyDocumentFont(prefs.fontSizePreference, get().fontSizes);
+          }
+          if (isChatWidthPreference(prefs.chatWidthPreference)) {
+            set({ chatWidthPreference: prefs.chatWidthPreference });
+            writeLocalChatWidthPreference(prefs.chatWidthPreference);
+            applyDocumentChatWidth(prefs.chatWidthPreference);
+          }
+          // Issue #39: an explicit IDE-side choice wins; "auto" (removed
+          // option) and unknown values migrate to the default "steer". Only
+          // when the IDE has no saved choice do we fall back to localStorage.
+          if (isSendMode(prefs.sendMode)) {
+            set({ sendMode: prefs.sendMode });
+            writeLocalSendMode(prefs.sendMode);
+          } else {
+            // A legacy "auto" or unknown value resets to the default rather
+            // than falling back to a stale localStorage copy.
+            set({ sendMode: DEFAULT_SEND_MODE });
+            writeLocalSendMode(DEFAULT_SEND_MODE);
+          }
           // IDE-side preference wins over the dev localStorage fallback.
           if (isThemePreference(prefs.theme)) applyThemePreference(prefs.theme, false);
           if (typeof prefs.language === "string" && prefs.language !== "system" && !isRegistered(prefs.language)) {
@@ -2262,6 +2706,9 @@ export const usePiStore = create<PiStore>((set, get) => {
     async sendImages(text: string, images: Array<{ data: string; mimeType: string }>, mode: SendMode) {
       if (!bridge) return;
       if (!text.trim() && images.length === 0) return;
+      hideSuggestion();
+      const activeBridge = bridge;
+      const activeEpoch = get().sessionEpoch;
       // 缺陷 2: pi 已退出（实例已删）时绝不把消息发给一个不存在的进程。
       // notStarted / starting 时允许发送：prompt RPC 会按需启动 pi；这也是懒加载
       // 契约要求的行为，不能要求用户先等 status-dot 变 running 再点击发送。
@@ -2276,12 +2723,57 @@ export const usePiStore = create<PiStore>((set, get) => {
       }
       const { isStreaming } = get();
       if (isStreaming) {
-        // pi is busy (spec 005): the message joins the queue instead of
-        // interrupting the run. "auto" while busy means a plain follow-up;
-        // steer fires an插话 into the running turn.
+        if (mode === "immediate") {
+          // Issue #39: interrupt the run, wait for session idle, then prompt.
+          // The message never enters pi's queue; an existing queue is parked
+          // by the abort handler with pauseReason="aborted".
+          const seq = ++immediateSeq;
+          const isCurrent = () => seq === immediateSeq && activeEpoch === get().sessionEpoch;
+          let settleResolve: (() => void) | null = null;
+          const settled = new Promise<void>((resolve) => {
+            settleResolve = resolve;
+          });
+          const onSettled = () => {
+            if (get().isStreaming) return;
+            settleResolve?.();
+            settleResolve = null;
+            unsubscribeSettled();
+          };
+          const unsubscribeSettled = usePiStore.subscribe(onSettled);
+          onSettled();
+          try {
+            await rpc(activeBridge, { type: "abort" });
+          } catch (e) {
+            settleResolve = null;
+            unsubscribeSettled();
+            if (isCurrent()) appendError(t("error.sendImmediate.abortFailed", { msg: (e as Error).message }));
+            return;
+          }
+          if (!isCurrent()) return;
+          const idle = await Promise.race([
+            settled,
+            new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), IMMEDIATE_IDLE_TIMEOUT_MS)),
+          ]);
+          settleResolve = null;
+          unsubscribeSettled();
+          if (idle === "timeout") {
+            if (isCurrent()) appendError(t("error.sendImmediate.timeout"));
+            return;
+          }
+          if (!isCurrent()) {
+            return;
+          }
+          // Refresh the queue mirror so the "aborted / parked" state reaches
+          // the UI before the new run starts.
+          void get().refreshQueue();
+          await sendPromptDirect(activeBridge, text, images, activeEpoch, seq, isCurrent);
+          return;
+        }
+        // steer / followUp join the queue (spec 005); steer fires an插话 into
+        // the running turn.
         const queueMode: QueueMode = mode === "steer" ? "steer" : "followUp";
         try {
-          const res = await bridge.request<{ ok: boolean; retained?: boolean; error?: string }>(
+          const res = await activeBridge.request<{ ok: boolean; retained?: boolean; error?: string }>(
             "queue.enqueue",
             {
               mode: queueMode,
@@ -2316,32 +2808,8 @@ export const usePiStore = create<PiStore>((set, get) => {
         }
         return;
       }
-      // Idle: every mode degrades to a direct send (FR-006) — no queueing.
-      const item = emptyItem("user", [
-        { kind: "text", text, done: true },
-        ...images.map((img) => ({ kind: "image" as const, data: img.data, mimeType: img.mimeType })),
-      ]);
-      item.done = true;
-      // Keep the image data on the optimistic item so sent images render back.
-      set({ items: [...get().items, item] });
-      const command: Record<string, unknown> = { type: "prompt", message: text };
-      if (images.length > 0) {
-        command["images"] = images.map((img) => ({
-          type: "image",
-          data: img.data,
-          mimeType: img.mimeType,
-        }));
-      }
-      try {
-        await rpc(bridge, command);
-      } catch (e) {
-        const errorItem = emptyItem("system", [
-          { kind: "text", text: t("notice.send.failed", { msg: (e as Error).message }), done: true },
-        ]);
-        errorItem.done = true;
-        errorItem.isError = true;
-        set({ items: [...get().items, errorItem] });
-      }
+      // Issue #39: idle always sends directly, independent of the mode setting.
+      await sendPromptDirect(activeBridge, text, images, activeEpoch, null, null);
     },
 
     async resolveRefs(inputs) {
@@ -2436,6 +2904,7 @@ export const usePiStore = create<PiStore>((set, get) => {
       if (!bridge) return;
       // Approval cards belong to the run being aborted.
       set({ approvals: [] });
+      hideSuggestion();
       try {
         await rpc(bridge, { type: "abort" });
       } catch {
@@ -2661,6 +3130,8 @@ export const usePiStore = create<PiStore>((set, get) => {
 
     async restartPi() {
       if (!bridge) return;
+      immediateSeq += 1;
+      set((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
       try {
         await bridge.request("rpc.restart");
         set({ items: [], stats: undefined, aborted: false, isStreaming: false });
@@ -2690,6 +3161,8 @@ export const usePiStore = create<PiStore>((set, get) => {
 
     async switchSession(file: string): Promise<boolean> {
       if (!bridge) return false;
+      immediateSeq += 1;
+      set((state) => ({ sessionEpoch: state.sessionEpoch + 1 }));
       // FR-012: confirm before a session change discards queued entries.
       if (get().queue.items.length > 0) {
         set({ queueDiscardConfirm: { count: get().queue.items.length, kind: "switch", file } });
@@ -2927,6 +3400,14 @@ export const usePiStore = create<PiStore>((set, get) => {
 
     closeImagePreview() {
       set({ imagePreview: null });
+    },
+
+    openReadingPreview(payload: ReadingPreviewPayload) {
+      set({ readingPreview: payload });
+    },
+
+    closeReadingPreview() {
+      set({ readingPreview: null });
     },
 
     openComposerPreview(images: Array<{ src: string; label: string }>, index: number) {
@@ -3385,12 +3866,32 @@ export const usePiStore = create<PiStore>((set, get) => {
       set({ pendingPrompt: null });
     },
 
+    addContextBlocks(blocks) {
+      if (blocks.length === 0) return;
+      // Collected context belongs to the composer — land on chat like the
+      // other ide pushes. Never touches pendingPrompt (draft preserved).
+      set({ tab: "chat", contextBlocks: [...get().contextBlocks, ...blocks] });
+    },
+
+    removeContextBlock(id) {
+      set({ contextBlocks: get().contextBlocks.filter((b) => b.id !== id) });
+    },
+
+    clearContextBlocks() {
+      set({ contextBlocks: [] });
+    },
+
     quoteToComposer(item) {
       // Nothing to quote on a pure-image message; the button is hidden there,
       // so this is a guard for programmatic callers.
       const source = itemToMarkdownSource(item);
       if (!source) return;
       pushPendingPrompt(quoteMarkdownSource(source), "quote");
+    },
+
+    quoteSelectionToComposer(text) {
+      if (text.trim().length === 0) return;
+      pushPendingPrompt(quoteMarkdownSource(text), "quote");
     },
 
     async regenerate() {
@@ -3420,7 +3921,7 @@ export const usePiStore = create<PiStore>((set, get) => {
         // Re-ask verbatim: a rewritten prompt would be a different question.
         // Skill-expanded entries go out folded (011 US4) — pi re-expands
         // `/skill:<name>` on send, so the re-asked message stays equivalent.
-        await get().sendImages(displaySkillText(last.text), [], "auto");
+        await get().sendImages(displaySkillText(last.text), [], "immediate");
       } catch (e) {
         appendError(t("error.regenerate.failed", { msg: (e as Error).message }));
       }
@@ -3466,7 +3967,7 @@ export const usePiStore = create<PiStore>((set, get) => {
         }
         // The branch dropped the old version and everything after it, so the
         // optimistic user item lands on a transcript that no longer has it.
-        await get().sendImages(text, [], "auto");
+        await get().sendImages(text, [], "immediate");
       } catch (e) {
         appendError(`edit failed: ${(e as Error).message}`);
       }
@@ -3632,6 +4133,8 @@ export const usePiStore = create<PiStore>((set, get) => {
         console.warn("set_auto_retry failed", e);
       }
     },
+
+    hideSuggestion,
   };
 });
 

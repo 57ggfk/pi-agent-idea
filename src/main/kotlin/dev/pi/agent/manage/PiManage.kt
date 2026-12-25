@@ -1,5 +1,6 @@
 package dev.pi.agent.manage
 
+import com.intellij.openapi.project.Project
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -1007,9 +1008,11 @@ object PiManage {
      * frontend reads exactly these fields.
      */
     fun environment(
+        project: Project? = null,
         locatePath: () -> String? = { dev.pi.agent.process.PiLocator.locatePath() },
         diskVersion: () -> String? = { dev.pi.agent.process.PiDiskVersion.current() },
         detectTools: () -> Pair<JsonObject, JsonObject> = { PiEnvironment.detectTools() },
+        buildTools: (Project?) -> JsonArray = { p -> PiBuildEnv.diagnosticsJson(p) },
     ): JsonObject {
         val path = locatePath()
         val version = diskVersion()
@@ -1025,6 +1028,8 @@ object PiManage {
             // already computes — no second detection path to drift.
             put("node", node)
             put("npm", npm)
+            // 041: Maven / Gradle facts share the env snapshot's collector.
+            put("buildTools", buildTools(project))
             // 036 FR-006: the UI shortens home-prefixed paths for display only.
             put("homeDir", System.getProperty("user.home") ?: "")
             put("pluginVersion", pluginVersion())

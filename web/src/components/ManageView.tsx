@@ -252,7 +252,7 @@ export default function ManageView() {
         </div>
       ) : null}
 
-      <div className="manage-tabs">
+      <div className="manage-tabs" data-wheel-axis="x">
         {TABS.map((tabItem) => (
           <button
             key={tabItem.id}

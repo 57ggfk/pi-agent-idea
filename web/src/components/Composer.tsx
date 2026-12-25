@@ -18,10 +18,14 @@ import {
   type PasteTokenWords,
 } from "../lib/pasteCollapse";
 import { findTempRefPaths } from "../lib/tempRefs";
+import { resolvePlusTrigger } from "../lib/composerPlusTrigger";
+import { closeComposerOverlays } from "../lib/composerOverlays";
+import { ComposerUndoStack, isComposerUndoShortcut } from "../lib/composerUndo";
 import { BUILTIN_COMMANDS, type BuiltinCommand, type SlashBuiltinDescKey } from "../lib/builtinCommands";
 import { useT } from "../i18n/useT";
 import type { TFunction } from "i18next";
 import type { CommandInfo } from "../store/types";
+import { formatContextBlocks } from "../store/types";
 import ModelPicker from "./ModelPicker";
 import SendButton from "./SendButton";
 import ThinkingPicker from "./ThinkingPicker";
@@ -156,7 +160,8 @@ interface PasteEntry {
 export default function Composer() {
   const { t } = useT();
   const [text, setText] = useState("");
-  const [mode, setMode] = useState<SendMode>("auto");
+  const mode = usePiStore((s) => s.sendMode);
+  const setMode = usePiStore((s) => s.setSendMode);
   const [images, setImages] = useState<PendingImage[]>([]);
   // 044: folded pastes — the textarea carries the token, this map holds the
   // full original per token id (plus the kind and the line count, so the
@@ -267,6 +272,10 @@ export default function Composer() {
   const compact = usePiStore((s) => s.compact);
   const pendingPrompt = usePiStore((s) => s.pendingPrompt);
   const composerResetSeq = usePiStore((s) => s.composerResetSeq);
+  const composerSuggestion = usePiStore((s) => s.composerSuggestion);
+  const hideSuggestion = usePiStore((s) => s.hideSuggestion);
+  const contextBlocks = usePiStore((s) => s.contextBlocks);
+  const removeContextBlock = usePiStore((s) => s.removeContextBlock);
   const clearPendingPrompt = usePiStore((s) => s.clearPendingPrompt);
   const resolveRefs = usePiStore((s) => s.resolveRefs);
   const savePasteToTempFile = usePiStore((s) => s.savePasteToTempFile);
@@ -279,6 +288,10 @@ export default function Composer() {
   const cancelEditMessage = usePiStore((s) => s.cancelEditMessage);
   const sendEdited = usePiStore((s) => s.sendEdited);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  /** Caret to restore after a typed `+` consumed a selection. Restored in a
+   *  layout effect so the controlled textarea has already committed the new
+   *  value and cannot jump the caret to the end. */
+  const pendingCaretRef = useRef<number | null>(null);
   const controlsRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
   // 025 FR-003/004: the injection measured before the layout existed (hidden
@@ -294,12 +307,46 @@ export default function Composer() {
   // browser mutates the textarea freely; measuring in between makes the box
   // bounce under the candidate window. Resizing resumes on compositionend.
   const composingRef = useRef(false);
+  /** Issue #34: undo entries for React-controlled writes (folded pastes,
+   *  IME commits, injected drafts) that bypass Chromium's native undo stack. */
+  const undoStackRef = useRef(new ComposerUndoStack());
+  const undoFlagRef = useRef(false);
+  const skipUndoRecordRef = useRef(false);
+  // Chromium keeps an IME composition's undo entry pending until compositionend
+  // finishes; a Ctrl+Z arriving in that same window must go to our stack.
+  const imeUndoWindowRef = useRef(false);
+  /** Every controlled write invalidates Chromium's native undo entries. Once
+   *  a native undo runs again, our stack must be cleared so the two histories
+   *  cannot desynchronise. */
+  const nativeUndoPendingRef = useRef(false);
+  /** Token ids whose paste payloads were removed (e.g. auto-saved to a temp
+   *  file); restoring a draft containing such a token restores its payload. */
+  const removedPastesRef = useRef(new Map<number, PasteEntry>());
   const [density, setDensity] = useState<Density>(0);
+
+  /** Snapshots the current value before a controlled write so Ctrl+Z can
+   *  restore it. Cleared on send/reset (a fresh draft starts a fresh history). */
+  const recordUndo = useCallback((ta: HTMLTextAreaElement | null, currentText: string) => {
+    if (skipUndoRecordRef.current || composingRef.current || imeUndoWindowRef.current) return;
+    if (nativeUndoPendingRef.current) {
+      nativeUndoPendingRef.current = false;
+      undoStackRef.current.clear();
+    }
+    const start = ta?.selectionStart ?? currentText.length;
+    const end = ta?.selectionEnd ?? start;
+    undoStackRef.current.push({ text: currentText, selectionStart: start, selectionEnd: end });
+  }, []);
 
   /** The single growth entry point: every path that puts text into the box —
    *  typing, IDE injection, quote, queue take-back, `@` completion — ends
    *  here so the height is recomputed after React commits the new value. */
   const applyText = useCallback((next: string) => {
+    if (undoFlagRef.current) {
+      undoFlagRef.current = false;
+    } else if (!imeUndoWindowRef.current) {
+      recordUndo(taRef.current, textRef.current);
+    }
+    nativeUndoPendingRef.current = true;
     setText(next);
     // 044 #2b: keep the mirror ref in sync synchronously — callbacks fired in
     // the same tick (auto-save after a fold) must read the applied draft, not
@@ -309,7 +356,17 @@ export default function Composer() {
       const ta = taRef.current;
       if (ta && !composingRef.current) autosize(ta, ta.closest(".app") as HTMLElement | null);
     });
-  }, []);
+  }, [recordUndo]);
+
+  useLayoutEffect(() => {
+    const caret = pendingCaretRef.current;
+    if (caret === null) return;
+    pendingCaretRef.current = null;
+    const ta = taRef.current;
+    if (!ta) return;
+    ta.focus();
+    ta.setSelectionRange(caret, caret);
+  }, [text]);
 
   /** Shrinks the box back to one line once the draft is gone (FR-008).
    *  Deliberately deferred: `setText("")` only takes effect after React
@@ -355,10 +412,12 @@ export default function Composer() {
       const selBefore = ta ? [ta.selectionStart, ta.selectionEnd] : null;
       const next = text.slice(0, start) + content + text.slice(end);
       selfChangeRef.current = true;
+    recordUndo(ta, text);
       applyText(next);
       setPastes((prev) => {
         const m = new Map(prev);
         m.delete(id);
+        removedPastesRef.current.delete(id);
         return m;
       });
       cancelPreviewClose();
@@ -371,7 +430,7 @@ export default function Composer() {
         }
       });
     },
-    [applyText, pastes, text],
+    [applyText, pastes, recordUndo, text],
   );
 
   /** The mirror's children: the full text (identical flow → identical
@@ -597,9 +656,10 @@ export default function Composer() {
     const lines = countLines(current.replace(/\r\n/g, "\n"));
     const token = pasteToken(id, kind, lines, tokenWords);
     selfChangeRef.current = true;
+    recordUndo(taRef.current, text);
     applyText(text.slice(0, start) + token + text.slice(end));
     setPastes((prev) => new Map(prev).set(id, { content: current, kind, lines }));
-  }, [applyText, expandedPaste, text, tokenWords]);
+  }, [applyText, expandedPaste, recordUndo, text, tokenWords]);
 
   /** Folds a paste in at the current selection (FR-001/FR-002). 044 #4: pastes
    *  beyond the file threshold auto-save to a temp file reference — no prompt
@@ -618,6 +678,7 @@ export default function Composer() {
       const start = ta?.selectionStart ?? text.length;
       const end = ta?.selectionEnd ?? text.length;
       const next = text.slice(0, start) + token + trailing + text.slice(end);
+      recordUndo(ta, text);
       applyText(next);
       setPastes((prev) => new Map(prev).set(id, { content: plain, kind, lines }));
       if (shouldAutoSaveAsFile(lines)) {
@@ -641,7 +702,7 @@ export default function Composer() {
     // tokenWords IS a dependency: a language switch must change the wording
     // of the NEXT token (issue #11).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [applyText, text, tokenWords],
+    [applyText, recordUndo, text, tokenWords],
   );
 
   /** FR-011/FR-012: swap a folded chip for an `@path` reference to a temp
@@ -674,6 +735,7 @@ export default function Composer() {
         setPastes((prev) => {
           const m = new Map(prev);
           m.delete(info.id);
+          removedPastesRef.current.delete(info.id);
           return m;
         });
         setExpandedPaste(null);
@@ -772,6 +834,7 @@ export default function Composer() {
     if (!pendingPrompt) return;
     const value = pendingPrompt.text;
     const promptMode = pendingPrompt.mode ?? "replace";
+    recordUndo(taRef.current, textRef.current);
     setSlashDismissed(false);
     setFileDismissed(false);
     // The IDE handed the composer a new draft — the "+" menu belongs to the
@@ -878,14 +941,16 @@ export default function Composer() {
       revealPendingRef.current = suspect ? promptId : null;
     };
     requestAnimationFrame(settle);
-  }, [pendingPrompt, clearPendingPrompt]);
+  }, [pendingPrompt, clearPendingPrompt, recordUndo]);
 
   // 007 FR-013: a branch (fork / new session) must not carry the old draft or
   // its images into the new conversation. Those live in local state, so the
   // store bumps a counter instead of reaching into the component.
   useEffect(() => {
     if (composerResetSeq === 0) return;
+    undoStackRef.current.clear();
     setText("");
+    removedPastesRef.current.clear();
     setImages([]);
     // The "+" menu belongs to the draft it was opened for. A reset means a
     // new draft, so the menu closes with it.
@@ -1120,6 +1185,7 @@ export default function Composer() {
   }, [atCandidate, loadFiles]);
 
   const doSend = async () => {
+    hideSuggestion();
     // 021: the send path is gated on the switch, not just the button (a
     // keyboard shortcut must not slip through a disabled button).
     if (pendingSwitch != null) return;
@@ -1141,14 +1207,19 @@ export default function Composer() {
       text,
       new Map([...pastes].map(([id, entry]) => [id, { content: entry.content, lines: entry.lines }])),
     ).trim();
+    // Issue #40: collected context blocks ride along with this message.
+    const contextSuffix = formatContextBlocks(contextBlocks);
+    const bodyWithContext = body.length > 0 ? `${body}${contextSuffix}` : contextSuffix;
     // Tokens live inline in the text (018 US1) — a message of only references
     // is non-empty text, so "text or images" is the whole sendability rule.
-    if (!body && images.length === 0) return;
+    if (!bodyWithContext && images.length === 0) return;
     // Read the mode before clearing: an edit owns the composer, and sending it
     // must branch the old version off rather than append to it.
     const isEditing = editing != null;
+    undoStackRef.current.clear();
     setText("");
     setPastes(new Map());
+    removedPastesRef.current.clear();
     setExpandedPaste(null);
     setPastePreview(null);
     setBigPasteHint(null);
@@ -1159,16 +1230,18 @@ export default function Composer() {
     // leftover blank space. Measured after the empty value lands.
     collapseComposer();
     if (isEditing) {
-      void sendEdited(body);
+      void sendEdited(bodyWithContext);
       return;
     }
-    void send(body, images.map((img) => ({ data: img.data, mimeType: img.mimeType })), mode);
+    void send(bodyWithContext, images.map((img) => ({ data: img.data, mimeType: img.mimeType })), mode);
   };
 
   /** Drops the edit target and the draft it filled in — no RPC, no history change. */
   const cancelEdit = () => {
     cancelEditMessage();
+    undoStackRef.current.clear();
     setText("");
+    removedPastesRef.current.clear();
     collapseComposer();
   };
 
@@ -1179,6 +1252,9 @@ export default function Composer() {
    * needs it before they ask for it (plan.md §2.7).
    */
   const openPlusMenu = () => {
+    // A typed `+` opens the menu without a mousedown, so the other composer
+    // popovers would otherwise stay open behind it.
+    closeComposerOverlays();
     setPlusOpen(true);
     setPlusHighlight(0);
     setPlusSubmenu("none");
@@ -1792,6 +1868,33 @@ export default function Composer() {
         </div>
       ) : null}
       <div className="composer-box">
+      {contextBlocks.length > 0 ? (
+        <div className="context-blocks-bar" data-testid="context-blocks-bar">
+          {contextBlocks.map((block) => (
+            <span
+              key={block.id}
+              className="context-block"
+              data-testid="context-block"
+              title={block.note ?? block.source}
+            >
+              <span className="context-block-kind">{block.kind === "terminal" ? t("context.terminal") : t("context.problems")}</span>
+              <span className="context-block-source">{block.source}</span>
+              {block.truncated && block.note ? (
+                <span className="context-block-note">{block.note}</span>
+              ) : null}
+              <button
+                type="button"
+                className="chip-remove"
+                data-testid="context-block-remove"
+                aria-label={t("context.removeAria", { source: block.source })}
+                onClick={() => removeContextBlock(block.id)}
+              >
+                <Icon name="x" className="ic-sm" />
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
       {images.length > 0 ? (
         <div className="image-chips" data-testid="image-chips">
           {images.map((img, i) => {
@@ -1839,6 +1942,32 @@ export default function Composer() {
           <div className="composer-mirror" data-testid="composer-mirror" aria-hidden="true" ref={mirrorRef}>
             {mirrorContent}
           </div>
+          {/* Issue #42: inline next-step suggestion, shown ONLY when the draft
+              is empty and no menu owns the screen. It is an absolute layer and
+              never enters the textarea or the mirror measurement. */}
+          {composerSuggestion && text === "" && images.length === 0 && activeMenu === "none" ? (
+            <div className="composer-suggestion" data-testid="composer-suggestion">
+              <span className="composer-suggestion-text" data-testid="composer-suggestion-text">
+                {composerSuggestion.text}
+              </span>
+              <button
+                type="button"
+                className="composer-suggestion-badge"
+                data-testid="composer-suggestion-badge"
+                {...tip(t("composer.suggestion.accept"))}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  const current = usePiStore.getState().composerSuggestion;
+                  if (!current || textRef.current !== "") return;
+                  applyText(current.text);
+                  hideSuggestion();
+                  taRef.current?.focus();
+                }}
+              >
+                Tab
+              </button>
+            </div>
+          ) : null}
           {/* 044 FR-004 + #2b: the collapse affordance — lives while the paste
               is expanded; folding captures the edited current text. */}
           {expandedPaste ? (
@@ -1908,6 +2037,7 @@ export default function Composer() {
           onScroll={syncMirrorScroll}
           onChange={(e) => {
             setText(e.target.value);
+            if (e.target.value !== "") hideSuggestion();
             setHighlightIndex(0);
             setSlashDismissed(false);
             setFileDismissed(false);
@@ -1917,10 +2047,17 @@ export default function Composer() {
             if (!composingRef.current) autosize(e.target, e.target.closest(".app") as HTMLElement | null);
           }}
           onCompositionStart={() => {
+            imeUndoWindowRef.current = false;
+            recordUndo(taRef.current, textRef.current);
             composingRef.current = true;
           }}
           onCompositionEnd={(e) => {
             composingRef.current = false;
+            imeUndoWindowRef.current = true;
+            nativeUndoPendingRef.current = true;
+            window.setTimeout(() => {
+              imeUndoWindowRef.current = false;
+            }, 0);
             // One final resize now that the composition is committed.
             autosize(e.currentTarget, e.currentTarget.closest(".app") as HTMLElement | null);
           }}
@@ -1996,6 +2133,61 @@ export default function Composer() {
             }
           }}
           onKeyDown={(e) => {
+            // Issue #34: the Composer owns Ctrl+Z only while its textarea has
+            // focus. Native typing/paste undo stays with Chromium; controlled
+            // writes (folded paste, IME commit, injected drafts) are restored
+            // from undoStackRef. Everything else — including IDE undo when
+            // focus is elsewhere — is left untouched.
+            if (isComposerUndoShortcut(e)) {
+              const entry = composingRef.current ? null : undoStackRef.current.pop();
+              if (entry && entry.value !== textRef.current && e.cancelable) {
+                e.preventDefault();
+                e.stopPropagation();
+                undoFlagRef.current = true;
+                imeUndoWindowRef.current = false;
+                nativeUndoPendingRef.current = false;
+                setText(entry.value);
+                textRef.current = entry.value;
+                // Restore the paste payloads that belong to tokens present in
+                // the restored draft (chips must still expand), while dropping
+                // payloads for tokens that no longer exist.
+                setPastes((prev) => {
+                  const restored = new Map<number, PasteEntry>();
+                  const ids = new Set<number>();
+                  for (const match of entry.value.matchAll(/\[[^\]]*#(\d+)\s+\+\d+/g)) {
+                    ids.add(Number(match[1]));
+                  }
+                  for (const id of ids) {
+                    const entryPaste = removedPastesRef.current.get(id) ?? prev.get(id);
+                    if (entryPaste) restored.set(id, entryPaste);
+                  }
+                  return restored;
+                });
+                setExpandedPaste(null);
+                setPastePreview(null);
+                setPlusOpen(false);
+                setSlashDismissed(false);
+                setFileDismissed(false);
+                const ta = taRef.current;
+                if (ta) {
+                  const start = Math.min(entry.selectionStart, entry.value.length);
+                  const end = Math.min(entry.selectionEnd, entry.value.length);
+                  ta.setSelectionRange(start, end);
+                }
+                requestAnimationFrame(() => {
+                  const el = taRef.current;
+                  if (el) {
+                    const start = Math.min(entry.selectionStart, entry.value.length);
+                    const end = Math.min(entry.selectionEnd, entry.value.length);
+                    el.setSelectionRange(start, end);
+                    autosize(el, el.closest(".app") as HTMLElement | null);
+                  }
+                  undoFlagRef.current = false;
+                });
+                return;
+              }
+              if (!composingRef.current) undoStackRef.current.clear();
+            }
             // The "+" menu answers the keyboard first — it is the topmost
             // layer. Everything about it lives HERE and nowhere else: a
             // document-level listener would see the same Enter (the textarea
@@ -2124,6 +2316,32 @@ export default function Composer() {
                 return;
               }
             }
+            // Typing `+` at a line start / after whitespace opens the plus
+            // menu, mirroring `/`. Placed after the menu key handlers so an
+            // already-open menu still owns its keys; plusActive keeps a `+`
+            // typed into an open plus menu literal (and closes it via
+            // onChange).
+            const plusTrigger = resolvePlusTrigger({
+              text,
+              selectionStart: e.currentTarget.selectionStart ?? text.length,
+              selectionEnd: e.currentTarget.selectionEnd ?? text.length,
+              key: e.key,
+              composing: composingRef.current || e.nativeEvent.isComposing,
+              ctrlKey: e.ctrlKey,
+              metaKey: e.metaKey,
+              altKey: e.altKey,
+              repeat: e.repeat,
+              plusActive,
+            });
+            if (plusTrigger) {
+              e.preventDefault();
+              if (plusTrigger.textChanged) {
+                pendingCaretRef.current = plusTrigger.caret;
+                applyText(plusTrigger.text);
+              }
+              openPlusMenu();
+              return;
+            }
             // One Backspace at a pill's right edge removes the whole token
             // (018 US1, separator space included). Skipped while the @ menu
             // is open: the trailing token is then a query being typed, which
@@ -2156,6 +2374,23 @@ export default function Composer() {
               // smaller, more expected action.
               e.preventDefault();
               cancelEdit();
+            }
+            // Issue #42: suggestion Tab/Esc sit BELOW every menu branch so
+            // @ / / / + completion keeps the key. Without a suggestion, Tab
+            // is untouched and keeps the browser's focus cycle.
+            if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+              const current = usePiStore.getState().composerSuggestion;
+              if (current && textRef.current === "" && activeMenu === "none") {
+                e.preventDefault();
+                applyText(current.text);
+                hideSuggestion();
+                return;
+              }
+            }
+            if (e.key === "Escape" && usePiStore.getState().composerSuggestion) {
+              e.preventDefault();
+              hideSuggestion();
+              return;
             }
           }}
         />
