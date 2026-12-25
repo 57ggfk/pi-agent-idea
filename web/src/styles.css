@@ -4878,6 +4878,53 @@ button {
   white-space: nowrap;
 }
 
+/* 041: Maven / Gradle rows stack their facts inside the shared value column;
+   each line wraps inside the column instead of widening the card. */
+.diag-env-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.diag-env-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.diag-env-key {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.diag-env-key::after {
+  content: ":";
+}
+
+.diag-env-from {
+  color: var(--text-tertiary);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+.diag-env-chip {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.diag-env-build-note {
+  color: var(--text-tertiary);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
 .diag-env-update {
   align-self: flex-start;
 }
