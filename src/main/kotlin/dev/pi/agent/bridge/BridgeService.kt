@@ -172,7 +172,7 @@ class BridgeService(private val project: Project) : Disposable {
                 // spec 017: re-read the model catalog after a credential or
                 // models.json write, without restarting pi (session intact).
                 "models.reload" -> reloadModels(instanceId)
-                "manage.env" -> dev.pi.agent.manage.PiManage.environment()
+                "manage.env" -> dev.pi.agent.manage.PiManage.environment(project)
                 "manage.envDetect" -> dev.pi.agent.manage.PiEnvironment.detect()
                 // 032 Q6-b: the read-only "what would be injected" viewer.
                 "manage.envSnapshot" -> dev.pi.agent.manage.PiIdeEnv.refreshSnapshot(project)

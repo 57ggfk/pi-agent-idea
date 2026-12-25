@@ -406,6 +406,8 @@ export interface EnvironmentResult extends CliOutcome {
   pluginVersion?: string;
   buildTime?: string;
   commitId?: string;
+  /** 041: Maven / Gradle facts for detected build projects; empty otherwise. */
+  buildTools?: BuildToolStatus[];
 }
 
 /** One detected tool: node, npm or pi. */
@@ -413,6 +415,35 @@ export interface ToolStatus {
   found: boolean;
   path: string;
   version: string;
+}
+
+/**
+ * 041: one build tool in the diagnostics environment card. Mirrors
+ * `PiBuildEnv.ToolFacts.toJson` on the Kotlin side; new tool ids can reuse
+ * the same shape, leaving the fields they do not have empty.
+ */
+export interface BuildToolStatus {
+  id: string;
+  name: string;
+  detected: boolean;
+  wrapper: boolean;
+  wrapperPath: string;
+  wrapperVersion: string;
+  home: string;
+  homeSource: string;
+  version: string;
+  versionSource: string;
+  jdk: string;
+  jdkHome: string;
+  jdkSource: string;
+  localRepo: string;
+  gradleUserHome: string;
+  projectCount: number | null;
+  rootProject: string;
+  modelSource: string;
+  degraded: boolean;
+  note: string;
+  probing: boolean;
 }
 
 /** npm registry offered during first-run setup. */

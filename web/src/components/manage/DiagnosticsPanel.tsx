@@ -1,7 +1,13 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePiStore } from "../../store/store";
 import type { Bridge } from "../../bridge/types";
-import { manageApi, type EnvUpdateResult, type EnvironmentResult, type ToolStatus } from "../../manage";
+import {
+  manageApi,
+  type BuildToolStatus,
+  type EnvUpdateResult,
+  type EnvironmentResult,
+  type ToolStatus,
+} from "../../manage";
 import { useT } from "../../i18n/useT";
 import { shortPath } from "../../lib/shortPath";
 import { piVersionDisplay, piVersionNoteKey } from "../../lib/piVersion";
@@ -96,6 +102,110 @@ function ToolLine({ label, tool, homeDir, testid }: { label: string; tool?: Tool
 }
 
 /**
+ * One build tool row (041): Maven or Gradle. The version leads, the remaining
+ * facts stack as key/value lines. Each fact carries its own explicit missing
+ * state ("not found" / "unknown" / "not resolved"), and a degraded read adds
+ * a note instead of leaving the row blank. Paths reuse EnvPath so the narrow
+ * panel shortens them to `~/`.
+ */
+function BuildToolLine({ tool, homeDir }: { tool: BuildToolStatus; homeDir?: string }) {
+  const { t } = useT();
+  const id = tool.id;
+  const probing = tool.probing && !tool.version;
+  const from = (source: string) =>
+    source ? <span className="diag-env-from">{t("manage.env.buildEnv.from", { source })}</span> : null;
+  const model =
+    tool.projectCount != null
+      ? `${t("manage.env.buildEnv.projects", { count: tool.projectCount })}${
+          tool.rootProject ? ` · ${t("manage.env.buildEnv.root", { project: tool.rootProject })}` : ""
+        }`
+      : tool.modelSource.startsWith("IDE")
+        ? t("manage.env.buildEnv.detected")
+        : t("manage.env.buildEnv.notLinked");
+
+  return (
+    <EnvRow label={tool.name} testid={`env-${id}`}>
+      <span className="diag-env-stack">
+        <span className="diag-env-line">
+          <b data-testid={`env-${id}-version`}>
+            {probing ? t("manage.env.buildEnv.probing") : tool.version || t("manage.env.unknown")}
+          </b>
+          {tool.version ? from(tool.versionSource) : null}
+          {tool.wrapper ? (
+            <span className="diag-env-chip" data-testid={`env-${id}-wrapper`}>
+              {tool.wrapperVersion ? `${tool.wrapperPath} (${tool.wrapperVersion})` : tool.wrapperPath}
+            </span>
+          ) : (
+            <span className="diag-env-chip" data-testid={`env-${id}-wrapper`}>
+              {t("manage.env.buildEnv.noWrapper")}
+            </span>
+          )}
+        </span>
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.home")}</span>
+          {tool.home ? (
+            <EnvPath path={tool.home} homeDir={homeDir} testid={`env-${id}-home`} />
+          ) : (
+            <span className="manage-env-missing" data-testid={`env-${id}-home`}>
+              {t("manage.env.notFound")}
+            </span>
+          )}
+          {tool.home ? from(tool.homeSource) : null}
+        </span>
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.jdk")}</span>
+          <span data-testid={`env-${id}-jdk`}>
+            {tool.jdk ? (
+              <>
+                {tool.jdk}
+                {tool.jdkHome ? (
+                  <>
+                    {" "}
+                    <EnvPath path={tool.jdkHome} homeDir={homeDir} testid={`env-${id}-jdk-home`} />
+                  </>
+                ) : null}
+              </>
+            ) : (
+              t("manage.env.buildEnv.notResolved")
+            )}
+          </span>
+          {tool.jdk ? from(tool.jdkSource) : null}
+        </span>
+        {id === "maven" ? (
+          <span className="diag-env-line">
+            <span className="diag-env-key">{t("manage.env.buildEnv.localRepo")}</span>
+            {tool.localRepo ? (
+              <EnvPath path={tool.localRepo} homeDir={homeDir} testid={`env-${id}-local-repo`} />
+            ) : (
+              <span data-testid={`env-${id}-local-repo`}>{t("manage.env.unknown")}</span>
+            )}
+          </span>
+        ) : (
+          <span className="diag-env-line">
+            <span className="diag-env-key">{t("manage.env.buildEnv.userHome")}</span>
+            {tool.gradleUserHome ? (
+              <EnvPath path={tool.gradleUserHome} homeDir={homeDir} testid={`env-${id}-user-home`} />
+            ) : (
+              <span data-testid={`env-${id}-user-home`}>{t("manage.env.unknown")}</span>
+            )}
+          </span>
+        )}
+        <span className="diag-env-line">
+          <span className="diag-env-key">{t("manage.env.buildEnv.model")}</span>
+          <span data-testid={`env-${id}-model`}>{model}</span>
+          {from(tool.modelSource)}
+        </span>
+        {tool.note ? (
+          <span className="diag-env-build-note" data-testid={`env-${id}-note`}>
+            {tool.note}
+          </span>
+        ) : null}
+      </span>
+    </EnvRow>
+  );
+}
+
+/**
  * One place to answer "what is the plugin actually unhappy about?" (spec 003
  * US4).
  *
@@ -132,6 +242,24 @@ export default function DiagnosticsPanel({ api, bridge }: { api: ReturnType<type
   useEffect(() => {
     void refreshEnv();
   }, [refreshEnv]);
+
+  // 041: a version probe runs on a background thread after the first read.
+  // Re-read a few times while a tool says it is still probing, then stop —
+  // the card never spins forever if the probe cannot finish.
+  const probing = Boolean(env?.buildTools?.some((tool) => tool.probing && !tool.version));
+  const probeAttempts = useRef(0);
+  useEffect(() => {
+    if (!probing) {
+      probeAttempts.current = 0;
+      return;
+    }
+    if (probeAttempts.current >= 3) return;
+    const timer = window.setTimeout(() => {
+      probeAttempts.current += 1;
+      void refreshEnv();
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [probing, env, refreshEnv]);
 
   /**
    * The version on disk.
@@ -265,6 +393,11 @@ export default function DiagnosticsPanel({ api, bridge }: { api: ReturnType<type
           {/* 036 US1/US2: the card answers the full "what is on this machine?" question. */}
           <ToolLine label="node" tool={env?.node} homeDir={env?.homeDir} testid="env-node" />
           <ToolLine label="npm" tool={env?.npm} homeDir={env?.homeDir} testid="env-npm" />
+
+          {/* 041: Maven / Gradle rows appear only when a project is detected. */}
+          {(env?.buildTools ?? []).map((tool) => (
+            <BuildToolLine key={tool.id} tool={tool} homeDir={env?.homeDir} />
+          ))}
 
           <EnvRow label={t("manage.env.plugin")} testid="env-plugin">
             {env === null ? (

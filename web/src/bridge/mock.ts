@@ -1505,6 +1505,87 @@ export class MockBridge implements Bridge {
         const home = "/tmp/mock-home";
         const tool = (path: string) =>
           degrade ? { found: false, path: "", version: "" } : { found: true, path, version: "v22.19.0" };
+        // 041: `?buildenv=1` shows a Maven + Gradle project with full facts;
+        // `?buildenv=missing` shows the degraded Maven-only shape (plugin
+        // unavailable, nothing but project-file facts). Default: no build rows.
+        const buildEnv = query()?.get("buildenv");
+        const buildTools =
+          buildEnv === "1"
+            ? [
+                {
+                  id: "maven",
+                  name: "Maven",
+                  detected: true,
+                  wrapper: true,
+                  wrapperPath: "mvnw",
+                  wrapperVersion: "3.9.9",
+                  home: `${home}/tools/apache-maven-3.9.9`,
+                  homeSource: "IDE Maven settings",
+                  version: "3.9.9",
+                  versionSource: "wrapper properties",
+                  jdk: "Oracle JDK 21 (21.0.1)",
+                  jdkHome: `${home}/tools/jdk-21`,
+                  jdkSource: "Maven runner JRE → project SDK",
+                  localRepo: `${home}/.m2/repository`,
+                  gradleUserHome: "",
+                  projectCount: 3,
+                  rootProject: "com.example:demo:1.0.0",
+                  modelSource: "IDE Maven model",
+                  degraded: false,
+                  note: "",
+                  probing: false,
+                },
+                {
+                  id: "gradle",
+                  name: "Gradle",
+                  detected: true,
+                  wrapper: true,
+                  wrapperPath: "gradlew",
+                  wrapperVersion: "8.14.4",
+                  home: `${home}/tools/gradle-8.14.4`,
+                  homeSource: "IDE Gradle settings",
+                  version: "8.14.4",
+                  versionSource: "IDE Gradle model",
+                  jdk: "Oracle JDK 21 (21.0.1)",
+                  jdkHome: `${home}/tools/jdk-21`,
+                  jdkSource: "Gradle JVM → project SDK",
+                  localRepo: "",
+                  gradleUserHome: `${home}/.gradle`,
+                  projectCount: 2,
+                  rootProject: "demo",
+                  modelSource: "IDE Gradle model",
+                  degraded: false,
+                  note: "",
+                  probing: false,
+                },
+              ]
+            : buildEnv === "missing"
+              ? [
+                  {
+                    id: "maven",
+                    name: "Maven",
+                    detected: true,
+                    wrapper: false,
+                    wrapperPath: "",
+                    wrapperVersion: "",
+                    home: "",
+                    homeSource: "",
+                    version: "",
+                    versionSource: "",
+                    jdk: "",
+                    jdkHome: "",
+                    jdkSource: "",
+                    localRepo: "",
+                    gradleUserHome: "",
+                    projectCount: null,
+                    rootProject: "",
+                    modelSource: "project files",
+                    degraded: true,
+                    note: "Maven plugin unavailable — facts from project files and environment only",
+                    probing: false,
+                  },
+                ]
+              : [];
         return {
           ok: true,
           found: true,
@@ -1517,6 +1598,7 @@ export class MockBridge implements Bridge {
           pluginVersion: degrade ? "" : "0.5.10-mock",
           buildTime: degrade ? "" : "2026-11-16 20:15",
           commitId: degrade ? "" : "abc1234",
+          buildTools,
         };
       }
       // Standalone/mock runs already have pi unless the e2e suite asks for a

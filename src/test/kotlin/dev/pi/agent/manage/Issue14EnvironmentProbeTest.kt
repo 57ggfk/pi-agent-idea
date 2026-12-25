@@ -1,6 +1,9 @@
 package dev.pi.agent.manage
 
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlin.test.Test
@@ -66,9 +69,47 @@ class Issue14EnvironmentProbeTest {
         for (key in listOf(
             "ok", "found", "path", "version", "agentDir",
             "node", "npm", "homeDir", "pluginVersion", "buildTime", "commitId",
+            "buildTools",
         )) {
             assertTrue(env.containsKey(key), "the environment card must keep the \"$key\" field")
         }
+    }
+
+    @Test
+    fun `buildTools is carried alongside the unchanged environment fields (041)`() {
+        val tools = buildJsonArray {
+            add(
+                buildJsonObject {
+                    put("id", "maven")
+                    put("name", "Maven")
+                    put("detected", true)
+                    put("version", "3.9.9")
+                    put("home", "/opt/apache-maven-3.9.9")
+                },
+            )
+        }
+        val env = PiManage.environment(
+            locatePath = { "C:/pi/pi.cmd" },
+            diskVersion = { "1.6.1" },
+            detectTools = { nodeJson to npmJson },
+            buildTools = { tools },
+        )
+        assertEquals("C:/pi/pi.cmd", env["path"]?.jsonPrimitive?.content)
+        assertEquals("1.6.1", env["version"]?.jsonPrimitive?.content)
+        val buildTools = env["buildTools"]!!.jsonArray
+        assertEquals(1, buildTools.size)
+        assertEquals("maven", buildTools[0].jsonObject["id"]?.jsonPrimitive?.content)
+        assertEquals("3.9.9", buildTools[0].jsonObject["version"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun `buildTools defaults to an empty array without a project`() {
+        val env = PiManage.environment(
+            locatePath = { null },
+            diskVersion = { null },
+            detectTools = { emptyJson to emptyJson },
+        )
+        assertEquals(0, env["buildTools"]!!.jsonArray.size)
     }
 
     @Test

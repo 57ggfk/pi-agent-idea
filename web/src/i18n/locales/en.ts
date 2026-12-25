@@ -786,6 +786,20 @@ export const en = {
   "manage.env.update": "Update pi",
   "manage.env.updateConfirm": "pi is running. Updating restarts the pi process; the session in progress will be interrupted.",
   "manage.env.updateYes": "Update now",
+  "manage.env.buildEnv.home": "home",
+  "manage.env.buildEnv.jdk": "JDK",
+  "manage.env.buildEnv.localRepo": "local repo",
+  "manage.env.buildEnv.userHome": "user home",
+  "manage.env.buildEnv.model": "project model",
+  "manage.env.buildEnv.noWrapper": "no wrapper",
+  "manage.env.buildEnv.notResolved": "not resolved",
+  "manage.env.buildEnv.probing": "probing…",
+  "manage.env.buildEnv.from": "from {{source}}",
+  "manage.env.buildEnv.detected": "detected",
+  "manage.env.buildEnv.notLinked": "not imported in the IDE",
+  "manage.env.buildEnv.projects_one": "{{count}} project",
+  "manage.env.buildEnv.projects_other": "{{count}} projects",
+  "manage.env.buildEnv.root": "root {{project}}",
 
   // -- MCP partition (the whole panel used to be hardcoded English while the
   //    rest of the manage view is localized — same page, two languages) ------

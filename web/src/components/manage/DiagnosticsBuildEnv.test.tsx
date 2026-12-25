@@ -1,0 +1,193 @@
+// @vitest-environment jsdom
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createRoot, type Root } from "react-dom/client";
+import { act } from "react";
+
+/**
+ * Issue #41 phase 1: the diagnostics environment card shows Maven / Gradle
+ * facts from `manage.env.buildTools` — full, degraded, and absent.
+ */
+const h = vi.hoisted(() => ({
+  bridge: {
+    kind: "mock" as const,
+    request: () => Promise.resolve({}),
+    onEvent() {},
+  },
+}));
+
+vi.mock("../../bridge", () => ({ getBridge: () => Promise.resolve(h.bridge) }));
+
+import DiagnosticsPanel from "./DiagnosticsPanel";
+import { initI18n } from "../../i18n";
+import type { Bridge } from "../../bridge/types";
+import type { BuildToolStatus, manageApi } from "../../manage";
+
+beforeAll(async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  await initI18n("en", "en");
+});
+
+const mounted: Array<{ root: Root; container: HTMLElement }> = [];
+
+afterEach(() => {
+  for (const m of mounted) {
+    act(() => m.root.unmount());
+    m.container.remove();
+  }
+  mounted.length = 0;
+});
+
+function tool(overrides: Partial<BuildToolStatus>): BuildToolStatus {
+  return {
+    id: "maven",
+    name: "Maven",
+    detected: true,
+    wrapper: false,
+    wrapperPath: "",
+    wrapperVersion: "",
+    home: "",
+    homeSource: "",
+    version: "",
+    versionSource: "",
+    jdk: "",
+    jdkHome: "",
+    jdkSource: "",
+    localRepo: "",
+    gradleUserHome: "",
+    projectCount: null,
+    rootProject: "",
+    modelSource: "project files",
+    degraded: false,
+    note: "",
+    probing: false,
+    ...overrides,
+  };
+}
+
+function apiWith(buildTools?: BuildToolStatus[]) {
+  return {
+    environment: () =>
+      Promise.resolve({
+        ok: true,
+        found: true,
+        path: "/usr/local/bin/pi",
+        version: "1.4.0-mock",
+        agentDir: "/tmp/mock-home/.pi/agent",
+        homeDir: "/tmp/mock-home",
+        pluginVersion: "0.5.12-mock",
+        buildTime: "2026-12-25 21:00",
+        commitId: "abc1234",
+        node: { found: true, path: "/tmp/mock-home/tools/node", version: "v22.19.0" },
+        npm: { found: true, path: "/tmp/mock-home/tools/npm", version: "v22.19.0" },
+        buildTools,
+      }),
+    envUpdate: () => Promise.resolve({ ok: false }),
+  } as unknown as ReturnType<typeof manageApi>;
+}
+
+async function mount(buildTools?: BuildToolStatus[]): Promise<HTMLElement> {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const api = apiWith(buildTools);
+  const bridge = h.bridge as unknown as Bridge;
+  await act(async () => {
+    root.render(<DiagnosticsPanel api={api} bridge={bridge} />);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  mounted.push({ root, container });
+  return container;
+}
+
+function text(container: HTMLElement, testid: string): string {
+  const el = container.querySelector(`[data-testid="${testid}"]`);
+  expect(el, `missing ${testid}`).not.toBeNull();
+  return el!.textContent ?? "";
+}
+
+describe("diagnostics build environment rows (041)", () => {
+  it("renders Maven and Gradle facts from buildTools", async () => {
+    const el = await mount([
+      tool({
+        id: "maven",
+        name: "Maven",
+        wrapper: true,
+        wrapperPath: "mvnw",
+        wrapperVersion: "3.9.9",
+        home: "/tmp/mock-home/tools/apache-maven-3.9.9",
+        homeSource: "IDE Maven settings",
+        version: "3.9.9",
+        versionSource: "wrapper properties",
+        jdk: "Oracle JDK 21 (21.0.1)",
+        jdkHome: "/tmp/mock-home/tools/jdk-21",
+        jdkSource: "Maven runner JRE → project SDK",
+        localRepo: "/tmp/mock-home/.m2/repository",
+        projectCount: 3,
+        rootProject: "com.example:demo:1.0.0",
+        modelSource: "IDE Maven model",
+      }),
+      tool({
+        id: "gradle",
+        name: "Gradle",
+        wrapper: true,
+        wrapperPath: "gradlew",
+        wrapperVersion: "8.14.4",
+        home: "/tmp/mock-home/tools/gradle-8.14.4",
+        homeSource: "IDE Gradle settings",
+        version: "8.14.4",
+        versionSource: "IDE Gradle model",
+        jdk: "Oracle JDK 21 (21.0.1)",
+        jdkHome: "/tmp/mock-home/tools/jdk-21",
+        jdkSource: "Gradle JVM → project SDK",
+        gradleUserHome: "/tmp/mock-home/.gradle",
+        projectCount: 2,
+        rootProject: "demo",
+        modelSource: "IDE Gradle model",
+      }),
+    ]);
+
+    expect(text(el, "env-maven-version")).toBe("3.9.9");
+    expect(text(el, "env-maven-home-full")).toContain("/tmp/mock-home/tools/apache-maven-3.9.9");
+    expect(text(el, "env-maven-jdk")).toContain("Oracle JDK 21 (21.0.1)");
+    expect(text(el, "env-maven-jdk-home-full")).toContain("/tmp/mock-home/tools/jdk-21");
+    expect(text(el, "env-maven-local-repo-full")).toContain("/tmp/mock-home/.m2/repository");
+    expect(text(el, "env-maven-wrapper")).toContain("mvnw (3.9.9)");
+    expect(text(el, "env-maven-model")).toContain("3 projects");
+    expect(text(el, "env-maven-model")).toContain("com.example:demo:1.0.0");
+
+    expect(text(el, "env-gradle-version")).toBe("8.14.4");
+    expect(text(el, "env-gradle-home-full")).toContain("/tmp/mock-home/tools/gradle-8.14.4");
+    expect(text(el, "env-gradle-user-home-full")).toContain("/tmp/mock-home/.gradle");
+    expect(text(el, "env-gradle-wrapper")).toContain("gradlew (8.14.4)");
+    expect(text(el, "env-gradle-model")).toContain("2 projects");
+  });
+
+  it("shows explicit degraded copy instead of blanks", async () => {
+    const el = await mount([
+      tool({
+        degraded: true,
+        note: "Maven plugin unavailable — facts from project files and environment only",
+      }),
+    ]);
+    expect(text(el, "env-maven-version")).toBe("unknown");
+    expect(text(el, "env-maven-home")).toBe("not found");
+    expect(text(el, "env-maven-wrapper")).toBe("no wrapper");
+    expect(text(el, "env-maven-jdk")).toBe("not resolved");
+    expect(text(el, "env-maven-local-repo")).toBe("unknown");
+    expect(text(el, "env-maven-note")).toContain("plugin unavailable");
+    expect(el.querySelector('[data-testid="env-gradle"]')).toBeNull();
+  });
+
+  it("adds no build rows when buildTools is empty (existing card stays 7 rows)", async () => {
+    const el = await mount([]);
+    expect(el.querySelector('[data-testid="manage-env"]')).not.toBeNull();
+    expect(el.querySelector('[data-testid="env-maven"]')).toBeNull();
+    expect(el.querySelector('[data-testid="env-gradle"]')).toBeNull();
+    expect(el.querySelectorAll(".diag-env-row")).toHaveLength(7);
+  });
+
+  it("says probing instead of unknown while an async version probe runs", async () => {
+    const el = await mount([tool({ probing: true })]);
+    expect(text(el, "env-maven-version")).toBe("probing…");
+  });
+});
