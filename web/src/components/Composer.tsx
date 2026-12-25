@@ -25,6 +25,7 @@ import { BUILTIN_COMMANDS, type BuiltinCommand, type SlashBuiltinDescKey } from 
 import { useT } from "../i18n/useT";
 import type { TFunction } from "i18next";
 import type { CommandInfo } from "../store/types";
+import { formatContextBlocks } from "../store/types";
 import ModelPicker from "./ModelPicker";
 import SendButton from "./SendButton";
 import ThinkingPicker from "./ThinkingPicker";
@@ -271,6 +272,8 @@ export default function Composer() {
   const compact = usePiStore((s) => s.compact);
   const pendingPrompt = usePiStore((s) => s.pendingPrompt);
   const composerResetSeq = usePiStore((s) => s.composerResetSeq);
+  const contextBlocks = usePiStore((s) => s.contextBlocks);
+  const removeContextBlock = usePiStore((s) => s.removeContextBlock);
   const clearPendingPrompt = usePiStore((s) => s.clearPendingPrompt);
   const resolveRefs = usePiStore((s) => s.resolveRefs);
   const savePasteToTempFile = usePiStore((s) => s.savePasteToTempFile);
@@ -1201,9 +1204,12 @@ export default function Composer() {
       text,
       new Map([...pastes].map(([id, entry]) => [id, { content: entry.content, lines: entry.lines }])),
     ).trim();
+    // Issue #40: collected context blocks ride along with this message.
+    const contextSuffix = formatContextBlocks(contextBlocks);
+    const bodyWithContext = body.length > 0 ? `${body}${contextSuffix}` : contextSuffix;
     // Tokens live inline in the text (018 US1) — a message of only references
     // is non-empty text, so "text or images" is the whole sendability rule.
-    if (!body && images.length === 0) return;
+    if (!bodyWithContext && images.length === 0) return;
     // Read the mode before clearing: an edit owns the composer, and sending it
     // must branch the old version off rather than append to it.
     const isEditing = editing != null;
@@ -1221,10 +1227,10 @@ export default function Composer() {
     // leftover blank space. Measured after the empty value lands.
     collapseComposer();
     if (isEditing) {
-      void sendEdited(body);
+      void sendEdited(bodyWithContext);
       return;
     }
-    void send(body, images.map((img) => ({ data: img.data, mimeType: img.mimeType })), mode);
+    void send(bodyWithContext, images.map((img) => ({ data: img.data, mimeType: img.mimeType })), mode);
   };
 
   /** Drops the edit target and the draft it filled in — no RPC, no history change. */
@@ -1859,6 +1865,33 @@ export default function Composer() {
         </div>
       ) : null}
       <div className="composer-box">
+      {contextBlocks.length > 0 ? (
+        <div className="context-blocks-bar" data-testid="context-blocks-bar">
+          {contextBlocks.map((block) => (
+            <span
+              key={block.id}
+              className="context-block"
+              data-testid="context-block"
+              title={block.note ?? block.source}
+            >
+              <span className="context-block-kind">{block.kind === "terminal" ? t("context.terminal") : t("context.problems")}</span>
+              <span className="context-block-source">{block.source}</span>
+              {block.truncated && block.note ? (
+                <span className="context-block-note">{block.note}</span>
+              ) : null}
+              <button
+                type="button"
+                className="chip-remove"
+                data-testid="context-block-remove"
+                aria-label={t("context.removeAria", { source: block.source })}
+                onClick={() => removeContextBlock(block.id)}
+              >
+                <Icon name="x" className="ic-sm" />
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
       {images.length > 0 ? (
         <div className="image-chips" data-testid="image-chips">
           {images.map((img, i) => {

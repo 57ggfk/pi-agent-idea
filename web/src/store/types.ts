@@ -1611,3 +1611,94 @@ export function actionsForItem(item: ChatItem, ctx: ActionContext): MessageActio
   }
   return actions;
 }
+
+// ---------------------------------------------------------------------------
+// Context blocks (Issue #40: terminal / run-console + IDE Problems collection)
+//
+// The IDE pushes one `ide` event with kind "context" carrying a list of blocks;
+// the web side keeps them as removable chips above the composer. Blocks are
+// never auto-sent and never overwrite the draft — the user attaches them to a
+// message when ready. The wire shape mirrors Kotlin
+// `dev.pi.agent.bridge.ContextBlocks`.
+// ---------------------------------------------------------------------------
+
+export type ContextKind = "terminal" | "problems";
+
+export interface ContextBlock {
+  id: string;
+  kind: ContextKind;
+  /** Terminal name / run config / current file path / "Problems". */
+  source: string;
+  /** Already formatted + truncated text. */
+  content: string;
+  truncated: boolean;
+  /** Truncation explanation (total / kept counts). */
+  note?: string;
+  /** problems item count / terminal line count. */
+  itemCount?: number;
+}
+
+export const CONTEXT_LIMITS = {
+  terminalMaxLines: 200,
+  terminalMaxChars: 16_000,
+  problemsMaxItems: 50,
+  problemsMaxChars: 12_000,
+  problemsMaxTokens: 3_000,
+} as const;
+
+/** Conservative token estimate used only for the Problems cap guard. */
+export function contextTokenEstimate(chars: number): number {
+  return Math.ceil(chars / 4);
+}
+
+/**
+ * Normalizes an incoming `ide` context payload. Invalid kinds, empty content
+ * and oversized blocks are dropped (a malformed wire must never send runaway
+ * content into the prompt); oversized content is re-truncated and flagged.
+ */
+export function toContextBlocks(blocks: unknown): ContextBlock[] {
+  if (!Array.isArray(blocks)) return [];
+  const out: ContextBlock[] = [];
+  for (const raw of blocks) {
+    const o = (raw ?? {}) as Record<string, unknown>;
+    const kind = (o["kind"] as string) ?? "";
+    if (kind !== "terminal" && kind !== "problems") continue;
+    const content = typeof o["content"] === "string" ? o["content"] : "";
+    if (typeof content !== "string" || content.length === 0) continue;
+    const source = typeof o["source"] === "string" && o["source"].length > 0 ? o["source"] : "Problems";
+    const limit = kind === "terminal" ? CONTEXT_LIMITS.terminalMaxChars : CONTEXT_LIMITS.problemsMaxChars;
+    let text = content;
+    let truncated = Boolean(o["truncated"]);
+    let note = typeof o["note"] === "string" ? o["note"] : undefined;
+    if (text.length > limit) {
+      text = text.slice(0, limit);
+      truncated = true;
+      note = (note ? `${note}；` : "") + `字符上限 ${limit}`;
+    }
+    out.push({
+      id: typeof o["id"] === "string" && o["id"].length > 0 ? o["id"] : `ctx-${out.length + 1}`,
+      kind,
+      source,
+      content: text,
+      truncated,
+      ...(note ? { note } : {}),
+      ...(typeof o["itemCount"] === "number" ? { itemCount: o["itemCount"] } : {}),
+    });
+  }
+  return out;
+}
+
+/**
+ * Formats context blocks into the text appended to a message at send time.
+ * Each block is wrapped in a fenced section with its kind, source and any
+ * truncation note; removing a block removes it from the sent message.
+ */
+export function formatContextBlocks(blocks: ContextBlock[]): string {
+  if (blocks.length === 0) return "";
+  const sections = blocks.map((b) => {
+    const head = `### ${b.kind} — ${b.source}`;
+    const note = b.truncated && b.note ? `\n> ${b.note}` : "";
+    return `${head}\n\`\`\`\n${b.content}\n\`\`\`${note}`;
+  });
+  return `\n\n${sections.join("\n\n")}\n`;
+}
