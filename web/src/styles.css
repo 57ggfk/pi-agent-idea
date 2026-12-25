@@ -30,7 +30,7 @@
      window left ~224px of margin on each side. 1040px keeps the column below
      the readable-line-width ceiling on very wide panels while the four columns
      still shrink with 100% on narrow panels, so nothing overflows. */
-  --content-max: 1040px;
+  --content-max: 900px;
   /* The shared inline inset of that column. */
   --col-gutter: 16px;
   /* The narrow-panel inset (the container query below swaps it in). */
@@ -2486,8 +2486,10 @@ button {
      scroll state and paid for on the left, so the column stays centred on
      the panel and the composer lines up with it whether or not the
      transcript overflows. */
-  scrollbar-gutter: stable;
-  padding: 16px var(--col-gutter) 12px calc(var(--col-gutter) + var(--sb-size));
+  /* 与管理页 `.manage-content` 同口径：全宽撑满 + 统一 10px 留白，不随
+     宽度切换 gutter；滚动条出现时右侧自然多 10px（与管理页一致）。保留
+     `.message-col` 的封顶（`max-width: var(--content-max)`），宽面板不撑太宽。 */
+  padding: 10px;
 }
 
 .message-col {
@@ -2503,6 +2505,8 @@ button {
   min-height: 100%;
   flex-shrink: 0;
   min-width: 0;
+  /* 封顶：宽面板下列宽不超过 `--content-max`（1040px），左右由
+     `margin: 0 auto` 均分；窄面板下列宽≈满宽、留白≈10px。 */
   max-width: var(--content-max);
   margin: 0 auto;
   display: flex;
@@ -2902,14 +2906,9 @@ button {
   flex: 0 0 auto;
   min-width: 0;
   max-width: 100%;
-  /* 16px inline == `.message-list`'s inset, so the input box and the message
-     column share one left/right edge at any width. 顶部 0：浮框式没有分割线，
-     输入框直接贴内容区边界，呼吸留白全部住在列表末尾（见 .message-list
-     底部 36px）——内测反馈「输入框上方不要留白，留白补到内容区末尾」。 */
-  /* The composer reserves the same 10px the message list reserves for its
-     scrollbar (see .message-list), so the input box and the message column
-     are the same box at every width — not just the same centre. */
-  padding: 0 calc(var(--col-gutter) + var(--sb-size)) 12px;
+  /* 与管理页 `.manage-content` 同口径：全宽撑满 + 统一 10px 留白，输入框与
+     消息列同一边缘。 */
+  padding: 10px;
 }
 
 .composer-inner {
@@ -3638,7 +3637,8 @@ button {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 12px 20px;
+  /* 与管理页/聊天列同口径：10px 留白。 */
+  padding: 10px;
   flex: 0 0 auto;
 }
 
@@ -3673,9 +3673,14 @@ button {
   flex: 1;
   min-height: 0;
   min-width: 0;
+  width: 100%;
   overflow-y: auto;
   overflow-x: hidden;
   display: grid;
+  /* 与聊天列同口径：全宽撑满 + 10px 留白，封顶 `--content-max`（900px）
+     并居中，宽面板不撑太宽。 */
+  max-width: var(--content-max);
+  margin: 0 auto;
   /* `1fr` implies `minmax(auto, 1fr)`: a long session name/preview raised the
      column's min-content width, widened the track and pushed the action
      buttons out of the clipped area. `minmax(0, 1fr)` lets the track shrink. */
@@ -3687,8 +3692,7 @@ button {
   grid-auto-rows: min-content;
   align-content: start;
   gap: 8px;
-  padding: 0 20px 16px;
-  scrollbar-gutter: stable;
+  padding: 10px;
 }
 
 .sessions-empty {
@@ -4358,14 +4362,6 @@ button {
     padding-top: 12px;
   }
 
-  .sessions-toolbar {
-    padding: 8px 10px;
-  }
-
-  .sessions-list {
-    padding: 0 10px 12px;
-  }
-
   .approval-card {
     margin: 0 auto 6px;
   }
@@ -4848,12 +4844,8 @@ button {
    second panel (real machine: rows 1180px wide against a 780px input box,
    overhanging 200px on each side). */
 .queue-bar {
-  /* The gutter keeps the band on the content column below 780px, where the
-     column is narrower than the cap and the bar would otherwise run to the
-     panel edges. It also reserves the same 10px the message list reserves for
-     its scrollbar, so the queue column is the same box as the message column
-     and the input box — not just the same centre. */
-  padding: 0 calc(var(--col-gutter) + var(--sb-size));
+  /* 与管理页/聊天列同口径：全宽撑满 + 10px 留白，队列列与消息列、输入框同一边缘。 */
+  padding: 10px;
   display: flex;
   flex-direction: column;
 }

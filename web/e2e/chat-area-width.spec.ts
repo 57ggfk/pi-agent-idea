@@ -130,3 +130,92 @@ test("US2: message column and composer stay on one axis at every width", async (
     expect(Math.abs(m.col!.right - m.composer!.right), "right edges differ at " + width + "px").toBeLessThanOrEqual(1);
   }
 });
+
+/**
+ * R13：内容列封顶 900px（宽面板不撑太宽），左右留白对称（margin:0 auto 均分）。
+ */
+test("R13: wide panels cap the column at 900px with symmetric sides", async ({ page }) => {
+  for (const width of [1100, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    await gotoWithRunningPi(page, "/?pistate=1");
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+
+    const r = await page.evaluate(() => {
+      const app = document.querySelector(".app")!.getBoundingClientRect();
+      const col = document.querySelector(".message-col")!.getBoundingClientRect();
+      return { appL: app.left, appR: app.right, colL: col.left, colR: col.right, colW: col.width };
+    });
+    const leftGap = Math.round(r.colL - r.appL);
+    const rightGap = Math.round(r.appR - r.colR);
+    expect(Math.abs(leftGap - rightGap), "side whitespace is asymmetric at " + width).toBeLessThanOrEqual(1);
+    expect(r.colW, "column exceeds the 900px cap at " + width).toBeLessThanOrEqual(901);
+  }
+});
+
+/**
+ * R13：窄面板留白与管理页一致（10px），不切换窄 gutter。
+ */
+test("R13: narrow panels keep the 10px inset (no narrow gutter swap)", async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 800 });
+  await gotoWithRunningPi(page, "/?pistate=1");
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+
+  const r = await page.evaluate(() => {
+    const app = document.querySelector(".app")!.getBoundingClientRect();
+    const col = document.querySelector(".message-col")!.getBoundingClientRect();
+    const list = document.querySelector(".message-list") as HTMLElement;
+    const cs = getComputedStyle(list);
+    return { appL: app.left, appR: app.right, colL: col.left, colR: col.right, padLeft: parseFloat(cs.paddingLeft) };
+  });
+
+  const leftGap = Math.round(r.colL - r.appL);
+  const rightGap = Math.round(r.appR - r.colR);
+  expect(r.padLeft, "narrow message list padding is not 10px").toBe(10);
+  expect(Math.abs(leftGap - rightGap), "side whitespace is asymmetric at 480px").toBeLessThanOrEqual(1);
+  expect(leftGap, "narrow chat left gap is not ~10px").toBeGreaterThanOrEqual(9);
+  expect(leftGap, "narrow chat left gap is too wide").toBeLessThanOrEqual(11);
+});
+
+/**
+ * R13：会话列表容器与聊天列容器同轴（都封顶+居中，内容 padding 各自 10px）。
+ */
+for (const width of [480, 680, 1280]) {
+  test(`R13: sessions container shares the chat column's edges at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await gotoWithRunningPi(page, "/?pistate=1");
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+
+    const chat = await page.evaluate(() => {
+      const app = document.querySelector(".app")!.getBoundingClientRect();
+      const col = document.querySelector(".message-col")!.getBoundingClientRect();
+      return { appL: app.left, appR: app.right, colL: col.left, colR: col.right };
+    });
+
+    await page.getByTestId("tab-sessions").click();
+    await expect(page.getByTestId("session-row").first()).toBeVisible();
+
+    const sess = await page.evaluate(() => {
+      const app = document.querySelector(".app")!.getBoundingClientRect();
+      const list = document.querySelector(".sessions-list") as HTMLElement;
+      const lb = list.getBoundingClientRect();
+      const cs = getComputedStyle(list);
+      return {
+        appL: app.left,
+        appR: app.right,
+        contentL: lb.left + parseFloat(cs.paddingLeft),
+        contentR: lb.right - parseFloat(cs.paddingRight),
+      };
+    });
+
+    const chatLeftGap = chat.colL - chat.appL;
+    const chatRightGap = chat.appR - chat.colR;
+    // 会话内容（卡片行区域）与聊天列内容同轴：内容左/右缘一致。
+    // 宽面板下 `.sessions-list` 自己封顶居中，与 `.message-col`（在 `.message-list`
+    // 内封顶）的居中算法差一个 padding，故宽面板容差放宽到 10px；窄面板严格 1px。
+    const sessLeftGap = sess.contentL - sess.appL;
+    const sessRightGap = sess.appR - sess.contentR;
+    const tol = width <= 480 ? 1 : 10;
+    expect(Math.abs(sessLeftGap - chatLeftGap), "sessions content starts at a different gutter than the chat column at " + width).toBeLessThanOrEqual(tol);
+    expect(Math.abs(sessRightGap - chatRightGap), "sessions content ends at a different gutter than the chat column at " + width).toBeLessThanOrEqual(tol);
+  });
+}
