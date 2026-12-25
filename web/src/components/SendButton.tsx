@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SendMode } from "../store/store";
 import { useT } from "../i18n/useT";
 import Icon from "./Icon";
+import { useCloseOnComposerOverlay } from "../lib/composerOverlays";
 
 /**
  * Split Send button: the main area sends with the selected queue mode, the
@@ -28,6 +29,7 @@ export default function SendButton({
   blockedHint?: string;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  useCloseOnComposerOverlay(menuOpen, setMenuOpen);
   const rootRef = useRef<HTMLDivElement>(null);
   const { t } = useT();
 

@@ -3,6 +3,7 @@ import { usePiStore } from "../store/store";
 import { useT } from "../i18n/useT";
 import { tip } from "./Tooltip";
 import Icon from "./Icon";
+import { useCloseOnComposerOverlay } from "../lib/composerOverlays";
 
 /**
  * Bottom-bar thinking-level dropdown. The composer sits at the bottom of the
@@ -12,6 +13,7 @@ import Icon from "./Icon";
 export default function ThinkingPicker() {
   const { t } = useT();
   const [open, setOpen] = useState(false);
+  useCloseOnComposerOverlay(open, setOpen);
   const thinkingLevel = usePiStore((s) => s.thinkingLevel);
   const thinkingLevels = usePiStore((s) => s.thinkingLevels);
   const setThinkingLevel = usePiStore((s) => s.setThinkingLevel);

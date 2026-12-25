@@ -5,6 +5,7 @@ import { LANGUAGES } from "../i18n/languages";
 import { useT } from "../i18n/useT";
 import { tip } from "./Tooltip";
 import Icon from "./Icon";
+import { useCloseOnComposerOverlay } from "../lib/composerOverlays";
 
 const THEME_OPTIONS: Array<{ value: ThemePreference; labelKey: "theme.system" | "theme.light" | "theme.dark"; hintKey: "theme.systemHint" | "theme.lightHint" | "theme.darkHint" }> = [
   { value: "system", labelKey: "theme.system", hintKey: "theme.systemHint" },
@@ -47,6 +48,7 @@ function OptionRow({ label, testId, checked, onToggle, hint }: RowProps) {
  */
 export default function OptionsPopover() {
   const [open, setOpen] = useState(false);
+  useCloseOnComposerOverlay(open, setOpen);
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const { t } = useT();
