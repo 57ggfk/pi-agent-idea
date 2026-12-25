@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { copyText } from "../lib/clipboard";
+import { buildReadingPreviewPayload } from "../lib/readingPreview";
 import { usePiStore } from "../store/store";
 import { itemToMarkdownSource, type ChatItem, type MessageAction } from "../store/types";
 import { useT } from "../i18n/useT";
@@ -11,6 +12,7 @@ const FLASH_MS = 1200;
 const ICON: Record<MessageAction, IconName> = {
   copy: "copy",
   quote: "message",
+  zoom: "zoom-in",
   fork: "fork",
   regenerate: "refresh",
   edit: "pencil",
@@ -29,6 +31,7 @@ export default function MessageActions({ item, actions }: { item: ChatItem; acti
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { t } = useT();
   const quoteToComposer = usePiStore((s) => s.quoteToComposer);
+  const openReadingPreview = usePiStore((s) => s.openReadingPreview);
   const regenerate = usePiStore((s) => s.regenerate);
   const beginEditMessage = usePiStore((s) => s.beginEditMessage);
   const forkAtItem = usePiStore((s) => s.forkAtItem);
@@ -36,6 +39,7 @@ export default function MessageActions({ item, actions }: { item: ChatItem; acti
   const LABEL: Record<MessageAction, string> = {
     copy: t("chat.actions.copy"),
     quote: t("chat.actions.quote"),
+    zoom: t("chat.actions.zoom"),
     fork: t("chat.actions.fork"),
     regenerate: t("chat.actions.regenerate"),
     edit: t("chat.actions.edit"),
@@ -44,6 +48,7 @@ export default function MessageActions({ item, actions }: { item: ChatItem; acti
   const TITLE: Record<MessageAction, string> = {
     copy: t("chat.actions.copyTitle"),
     quote: t("chat.actions.quoteTitle"),
+    zoom: t("chat.actions.zoomTitle"),
     fork: t("chat.actions.forkTitle"),
     regenerate: t("chat.actions.regenerateTitle"),
     edit: t("chat.actions.editTitle"),
@@ -74,6 +79,13 @@ export default function MessageActions({ item, actions }: { item: ChatItem; acti
   const onClick = (action: MessageAction) => {
     if (action === "copy") return void onCopy();
     if (action === "quote") return quoteToComposer(item);
+    if (action === "zoom") {
+      const host = document.querySelector<HTMLElement>(`[data-item-id="${item.id}"]`);
+      const body = host?.querySelector<HTMLElement>(".item-body");
+      if (!body) return;
+      openReadingPreview(buildReadingPreviewPayload(body, "message", t("reading.messageLabel")));
+      return;
+    }
     if (action === "fork") return void forkAtItem(item.id);
     if (action === "regenerate") return void regenerate();
     return void beginEditMessage(item);

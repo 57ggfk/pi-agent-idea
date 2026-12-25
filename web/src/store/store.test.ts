@@ -142,6 +142,22 @@ describe("message actions: store orchestration", () => {
     expect(usePiStore.getState().pendingPrompt).toBeNull();
   });
 
+  it("quoteSelectionToComposer appends a selected snippet as a blockquote without sending", () => {
+    const before = usePiStore.getState().items.length;
+    usePiStore.getState().quoteSelectionToComposer("selected line\nnext line");
+    const pending = usePiStore.getState().pendingPrompt;
+    expect(pending?.mode).toBe("quote");
+    expect(pending?.text).toBe("> selected line\n> next line");
+    expect(usePiStore.getState().items.length).toBe(before);
+    expect(commandTypes()).not.toContain("prompt");
+  });
+
+  it("quoteSelectionToComposer ignores an empty/whitespace-only selection", () => {
+    usePiStore.setState({ pendingPrompt: null });
+    usePiStore.getState().quoteSelectionToComposer("   \n");
+    expect(usePiStore.getState().pendingPrompt).toBeNull();
+  });
+
   it.each(["notStarted", "starting"] as const)(
     "sends a prompt while pi is %s so the RPC can start pi on demand",
     async (piStatus) => {

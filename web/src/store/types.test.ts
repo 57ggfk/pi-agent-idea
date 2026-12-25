@@ -551,13 +551,14 @@ describe("itemHasText", () => {
 
 describe("actionsForItem", () => {
   it("gives a middle user message copy and quote but no edit (FR-002/FR-009)", () => {
-    expect(actionsForItem(userItem("earlier prompt"), IDLE)).toEqual(["copy", "quote"]);
+    expect(actionsForItem(userItem("earlier prompt"), IDLE)).toEqual(["copy", "quote", "zoom"]);
   });
 
   it("adds edit to the last user message while idle (FR-009)", () => {
     expect(actionsForItem(userItem("last prompt"), { ...IDLE, isLastUser: true })).toEqual([
       "copy",
       "quote",
+      "zoom",
       "edit",
     ]);
   });
@@ -567,6 +568,7 @@ describe("actionsForItem", () => {
     expect(actionsForItem(item, { ...IDLE, isLastAssistant: true })).toEqual([
       "copy",
       "quote",
+      "zoom",
       "fork",
       "regenerate",
     ]);
@@ -574,7 +576,7 @@ describe("actionsForItem", () => {
 
   it("never offers regenerate on a middle assistant message (FR-008)", () => {
     const item = assistantItem([{ kind: "text", text: "answer", done: true }]);
-    expect(actionsForItem(item, IDLE)).toEqual(["copy", "quote", "fork"]);
+    expect(actionsForItem(item, IDLE)).toEqual(["copy", "quote", "zoom", "fork"]);
   });
 
   it("hides the whole toolbar on a streaming assistant message (FR-001)", () => {
@@ -584,7 +586,7 @@ describe("actionsForItem", () => {
 
   it("keeps copy on history messages while a later run is streaming", () => {
     const item = assistantItem([{ kind: "text", text: "old answer", done: true }]);
-    expect(actionsForItem(item, { ...IDLE, sessionBusy: true })).toEqual(["copy", "quote"]);
+    expect(actionsForItem(item, { ...IDLE, sessionBusy: true })).toEqual(["copy", "quote", "zoom"]);
   });
 
   it("hides copy and quote on a pure-image message (FR-007)", () => {
@@ -612,10 +614,11 @@ describe("actionsForItem", () => {
 
   it("blocks regenerate and edit while a run is in flight (FR-010)", () => {
     const busy: ActionContext = { ...IDLE, sessionBusy: true, isLastUser: true, isLastAssistant: true };
-    expect(actionsForItem(userItem("last"), busy)).toEqual(["copy", "quote"]);
+    expect(actionsForItem(userItem("last"), busy)).toEqual(["copy", "quote", "zoom"]);
     expect(actionsForItem(assistantItem([{ kind: "text", text: "answer", done: true }]), busy)).toEqual([
       "copy",
       "quote",
+      "zoom",
     ]);
   });
 
@@ -624,6 +627,7 @@ describe("actionsForItem", () => {
     expect(actionsForItem(assistantItem([{ kind: "text", text: "answer", done: true }]), editing)).toEqual([
       "copy",
       "quote",
+      "zoom",
     ]);
   });
 
@@ -633,9 +637,18 @@ describe("actionsForItem", () => {
     expect(actionsForItem(item, { ...IDLE, isLastAssistant: true })).toEqual([
       "copy",
       "quote",
+      "zoom",
       "fork",
       "regenerate",
     ]);
+  });
+
+  it("offers zoom only for text-bearing user and assistant messages, never system notices", () => {
+    expect(actionsForItem(userItem("prompt"), IDLE)).toContain("zoom");
+    expect(actionsForItem(assistantItem([{ kind: "text", text: "answer", done: true }]), IDLE)).toContain("zoom");
+    const notice = emptyItem("system", [{ kind: "text", text: "Context compacted", done: true }]);
+    notice.done = true;
+    expect(actionsForItem(notice, IDLE)).not.toContain("zoom");
   });
 
   // -- 007 US1 / 023: Fork on pi replies, one per round ----------------------
