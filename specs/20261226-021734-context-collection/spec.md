@@ -22,7 +22,7 @@
    - 上下文块按会话保存（store），切会话/新建分支时清空，避免把上个会话的日志带进新会话。
 2. **终端与运行控制台共用一条采集路径**：右键菜单覆盖 `ConsoleView.PopupMenu`（运行/调试控制台）、
    `Terminal.OutputContextMenu` / `Terminal.ReworkedTerminalContextMenu`（新旧终端右键菜单）、
-   `TerminalToolwindowActionGroup`（终端标签页/悬浮入口）；
+   终端标签页右键沿用通用 `ToolWindowContextMenu`，为避免污染其他工具窗不额外挂载；
    优先读 `JBTerminalWidget.SELECTED_TEXT_DATA_KEY` / `CommonDataKeys.EDITOR` 选区，无选区时取最近 200 行
    （`JBTerminalWidget.getText()` 或控制台 `Document`）并明确标注已截断。
    来源名优先取终端 tab 标题 / 运行配置名，缺失时降级为 `"Terminal"` / `"Run Console"`。
