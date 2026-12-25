@@ -1576,6 +1576,24 @@ class BridgeService(private val project: Project) : Disposable {
     }
 
     /**
+     * Pushes collected context blocks (Issue #40) into the frontend as an `ide`
+     * event with kind "context". Unlike [pushIdePrompt] this never sets
+     * `pendingPrompt`: the composer draft is the user's own text and must not
+     * be overwritten, and nothing is auto-sent — the blocks become removable
+     * chips the user attaches to a message when ready.
+     */
+    fun pushIdeContext(blocks: List<ContextBlocks.Block>) {
+        if (blocks.isEmpty()) return
+        val instanceId = currentInstanceId()
+        wirePiEvents(instanceId)
+        PiProcessManager.getInstance(project).client(instanceId)
+        push(
+            Json.parseToJsonElement(ContextBlocks.ideEventJson(blocks)).jsonObject,
+            instanceId,
+        )
+    }
+
+    /**
      * Resolves dropped / pasted paths (spec 015) for the composer chips:
      * absolute paths inside the project become project-relative, and the
      * directory flag is confirmed against the real filesystem so a dropped

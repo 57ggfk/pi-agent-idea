@@ -155,8 +155,15 @@
 - **反例**：在 `window` 上 `preventDefault` 所有 `Ctrl+Z`；把 `Ctrl+Z` 重映射为 `Ctrl+Y` 或别的键；用 `execCommand("undo")` 替代受控状态恢复（会与 React 状态脱节）；发送/重置草稿后仍保留旧撤销历史。
 - **验证**：`web/e2e/composer-undo.spec.ts` 在真实浏览器中断言键入、粘贴、折叠粘贴各撤销一步，IME 提交撤销回提交前文本，焦点离开 Composer 时事件不被 `preventDefault`；`web/src/lib/composerUndo.test.ts` 覆盖快捷键判定与快照栈；真机 JCEF CDP 探针验证折叠粘贴 / IME 路径的 `Ctrl+Z` 行为。
 
+### R21 — Composer 上下文块条必须换行且不进入消息正文（2026-12-26，P1）
 
-### R21 — 输入框内联推荐语：绝不参与输入测量或抢占菜单（2026-12-26，P1）
+- **问题/反例**：把采集到的终端 / Problems 上下文渲染成 Composer 上方的 chip 条时，常见回归有三处：① chip 条 `flex-wrap` 缺失，长来源名或长截断说明在 360px 工具窗里横向溢出；② 把 `note` 直接拼进 chip 的可见文本，用户消息气泡 `textContent` 断言被截断说明污染；③ 直接把上下文内容写进 Composer 输入框（覆盖草稿）或发送时把它当成独立消息（自动发送）。
+- **规则**：①上下文条 `.context-blocks-bar` 用 `display: flex; flex-wrap: wrap; gap`，每个 chip `max-width: 100%`，来源 `.context-block-source` 用 `text-overflow: ellipsis` + 固定 `max-width`，截断说明用独立 span 且 `color: var(--text-tertiary)`；②上下文块只存在于 store 的 `contextBlocks`，绝不写 `pendingPrompt`、绝不改 Composer textarea 值；③发送时由 `formatContextBlocks()` 把每块格式化为 `### kind — source` + 围栏文本附在消息正文末尾，移除某块后发送内容不再包含它；④发送成功 / 切会话 / 新建分支清空上下文块；⑤chip 的移除按钮带 `aria-label` 与 `data-testid="context-block-remove"`。
+- **反例**：把上下文拼进草稿文本；用 `overflow: hidden` 掩盖 chip 溢出；发送时把上下文块当独立消息发出去；移除一块后仍把它留在发送正文里。
+- **验证**：`web/src/store/contextBlocks.test.ts` 断言契约解析、上限、格式化与追加/移除；`web/e2e/context-collection.spec.ts` 断言 chip 渲染、截断提示、已有草稿逐字符不变、不自动发送、发送内容含格式化上下文且发一次、发送后清空；真机 360px 下确认 chip 条换行不溢出。
+
+
+### R22 — 输入框内联推荐语：绝不参与输入测量或抢占菜单（2026-12-26，P1）
 
 - **问题**：Issue #42 的灰色内联建议与 `Tab` 徽标若直接塞进 textarea 同行文本或镜像层，会改变 `.composer-mirror` 的换行决定、撑高输入框、甚至被误当成草稿内容发送；若 `Tab` 处理早于 `@` / `/` / `+` 菜单，会抢走补全键；若徽标被压窄，中文「接受建议」会像 R7 的「全局」徽标一样竖排。 - **规则**：①内联建议只在草稿为空（含无附件）且无菜单打开时渲染，作为 `.composer-input-wrap` 内独立绝对定位层，文本 `pointer-events: none`、仅 `Tab` 徽标可点，不参与 textarea 与镜像测量；②`Tab` 优先级严格低于所有菜单分支，无建议时不 `preventDefault`，保持浏览器默认焦点切换；③徽标 `white-space: nowrap; flex-shrink: 0`，文本单行省略不溢出 `.composer-box`；④接受建议只调用 `applyText` 填入输入框，绝不调用发送路径；输入、`Esc`、发送、新运行开始时立即隐藏。 - **反例**：把建议当作 `placeholder` 动态切换（无法点击徽标、无法局部灰色）；把建议文本拼进 textarea（发送时会被当作草稿）；在 `activeMenu === "at"` 时先处理建议的 `Tab`（文件补全失效）。 - **验证**：`web/e2e/composer-suggestions.spec.ts` 断言建议灰字颜色与输入框文本色不同、徽标 `data-tip` 为「接受建议」/「Accept suggestion」、徽标高度 ≤22px 且不竖排、建议 rect 完全落在 `.composer-box` 与 `.app` 内、`scrollWidth === clientWidth`；断言 Tab / 点击后输入框等于建议文本且 transcript 未新增消息；断言草稿不覆盖、输入/Esc/发送隐藏、无建议时 Tab 切走焦点。 
 

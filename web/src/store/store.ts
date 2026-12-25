@@ -56,11 +56,13 @@ import {
   SUBAGENT_ASYNC_WIDGET_KEY,
   toClipboardMatches,
   toPickedFiles,
+  toContextBlocks,
   upsertExtensionStatus,
   type AsyncStatusSnapshot,
   type ChatItem,
   type ClipboardMatch,
   type CommandInfo,
+  type ContextBlock,
   type ConfirmRequest,
   type ExtensionStatus,
   type ModelInfo,
@@ -598,6 +600,18 @@ interface PiStore {
   resetAuthLogin(): void;
   /** Editor-initiated prompt ("ide" event) waiting for the Composer to pick up. */
   pendingPrompt: PendingPrompt | null;
+  /**
+   * Removable context blocks (Issue #40) collected from the terminal / run
+   * console and the Problems view. Never auto-sent, never overwrite the draft;
+   * the Composer attaches them to a message at send time.
+   */
+  contextBlocks: ContextBlock[];
+  /** Appends IDE-pushed context blocks (no draft overwrite, no auto-send). */
+  addContextBlocks(blocks: ContextBlock[]): void;
+  /** Removes one context block by id. */
+  removeContextBlock(id: string): void;
+  /** Clears all context blocks (session switch / send success). */
+  clearContextBlocks(): void;
   /**
    * spec 016 兜底：页面没收到 HTML5 drop 时由 IDE 主动推送引用（ide 事件带
    * fromDrop）。记下时间，Composer 在随后的一次 drop 里据此跳过 DataTransfer
@@ -1292,6 +1306,9 @@ export const usePiStore = create<PiStore>((set, get) => {
     subagentPending = undefined;
     set({
       pendingPrompt: null,
+      // Issue #40: a new conversation must not inherit the old session's
+      // collected terminal / Problems context blocks.
+      contextBlocks: [],
       editing: null,
       readingPreview: null,
       queue: { items: [], paused: false, pauseReason: null, drift: false },
@@ -1866,6 +1883,50 @@ export const usePiStore = create<PiStore>((set, get) => {
     }
   };
 
+  /**
+   * Direct prompt send: shared by idle sends and the post-abort hop of
+   * `immediate`. A cancelled/superseded request must never append an
+   * optimistic item or issue a prompt.
+   */
+  const sendPromptDirect = async (
+    activeBridge: Bridge,
+    text: string,
+    images: Array<{ data: string; mimeType: string }>,
+    activeEpoch: number,
+    seq: number | null,
+    isCurrent: (() => boolean) | null,
+  ) => {
+    const valid = () => isCurrent == null || isCurrent();
+    if (!valid() || (seq !== null && seq !== immediateSeq) || activeEpoch !== get().sessionEpoch) return;
+    const item = emptyItem("user", [
+      { kind: "text", text, done: true },
+      ...images.map((img) => ({ kind: "image" as const, data: img.data, mimeType: img.mimeType })),
+    ]);
+    item.done = true;
+    // Keep the image data on the optimistic item so sent images render back.
+    set({ items: [...get().items, item] });
+    const command: Record<string, unknown> = { type: "prompt", message: text };
+    if (images.length > 0) {
+      command["images"] = images.map((img) => ({
+        type: "image",
+        data: img.data,
+        mimeType: img.mimeType,
+      }));
+    }
+    try {
+      await rpc(activeBridge, command);
+      // Issue #40: the context blocks rode along with this message; clear
+      // them so a later message does not re-attach stale terminal/Problems.
+      if (valid()) get().clearContextBlocks();
+    } catch (e) {
+      if (valid()) {
+        const errorItem = emptyItem("system", [
+          { kind: "text", text: t("notice.send.failed", { msg: (e as Error).message }), done: true },
+        ]);
+        errorItem.done = true;
+        errorItem.isError = true;
+        set({ items: [...get().items, errorItem] });
+      }
   };
 
   return {
@@ -1898,6 +1959,7 @@ export const usePiStore = create<PiStore>((set, get) => {
     queueDiscardConfirm: null,
     authLogin: { phase: "idle", provider: null, events: [], browserOpened: false, prompt: null, done: null },
     pendingPrompt: null,
+    contextBlocks: [],
     lastIdeDropAt: 0,
     editing: null,
     confirm: null,
@@ -2183,7 +2245,13 @@ export const usePiStore = create<PiStore>((set, get) => {
         } else if (name === "ide") {
           // Editor action (e.g. "Explain with Pi"): pre-fill the composer and
           // switch to chat. The Composer consumes pendingPrompt and focuses.
-          const d = (data ?? {}) as { kind?: string; text?: string; files?: unknown; fromDrop?: boolean };
+          const d = (data ?? {}) as {
+            kind?: string;
+            text?: string;
+            files?: unknown;
+            fromDrop?: boolean;
+            blocks?: unknown;
+          };
           const dropStamp = d.fromDrop ? Date.now() : get().lastIdeDropAt;
           if (d.kind === "prompt") {
             const refs = toPendingRefs(d.files);
@@ -2217,6 +2285,12 @@ export const usePiStore = create<PiStore>((set, get) => {
                 lastIdeDropAt: dropStamp,
               });
             }
+          } else if (d.kind === "context") {
+            // Issue #40: collected terminal / Problems context. Appends as
+            // removable blocks — never touches pendingPrompt (draft preserved)
+            // and never auto-sends.
+            const blocks = toContextBlocks(d.blocks);
+            if (blocks.length > 0) set({ tab: "chat", contextBlocks: [...get().contextBlocks, ...blocks] });
           }
         } else if (name === "theme") {
           const t = (data ?? {}) as { theme?: unknown };
@@ -3568,6 +3642,21 @@ export const usePiStore = create<PiStore>((set, get) => {
 
     clearPendingPrompt() {
       set({ pendingPrompt: null });
+    },
+
+    addContextBlocks(blocks) {
+      if (blocks.length === 0) return;
+      // Collected context belongs to the composer — land on chat like the
+      // other ide pushes. Never touches pendingPrompt (draft preserved).
+      set({ tab: "chat", contextBlocks: [...get().contextBlocks, ...blocks] });
+    },
+
+    removeContextBlock(id) {
+      set({ contextBlocks: get().contextBlocks.filter((b) => b.id !== id) });
+    },
+
+    clearContextBlocks() {
+      set({ contextBlocks: [] });
     },
 
     quoteToComposer(item) {

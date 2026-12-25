@@ -3110,6 +3110,47 @@ button {
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
+/* Issue #40: collected terminal / Problems context chips above the input.
+   Wraps (never overflows) at 360px; each chip is removable. */
+.context-blocks-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.context-block {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg-subtle);
+  font-size: var(--fs-xs);
+}
+
+.context-block-kind {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.context-block-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 160px;
+}
+
+.context-block-note {
+  color: var(--text-tertiary);
+}
+
+.context-block .chip-remove {
+  margin-left: 1px;
+}
+
 .composer-input {
   display: block;
   width: 100%;

@@ -115,6 +115,23 @@
             <action id="PiAgent.AddDiffToContextMenu" class="dev.pi.agent.editor.AddDiffToPi"/>
         </group>
 
+        <!-- Issue #40: terminal / run-console + Problems context collection.
+             These push a `kind:"context"` ide event; the composer keeps the
+             draft and never auto-sends. -->
+        <group id="PiAgent.TerminalContext" popup="true" text="Pi Agent" icon="/icons/piAgent.svg">
+            <add-to-group group-id="ConsoleView.PopupMenu" anchor="last"/>
+            <add-to-group group-id="Terminal.CopyMenu" anchor="last"/>
+            <add-to-group group-id="Terminal.PopupMenu" anchor="last"/>
+            <add-to-group group-id="TerminalToolWindow.TabMenu" anchor="last"/>
+            <action id="PiAgent.AddTerminalToPi" class="dev.pi.agent.editor.AddTerminalToPi"/>
+        </group>
+
+        <group id="PiAgent.ProblemsContext" popup="true" text="Pi Agent" icon="/icons/piAgent.svg">
+            <add-to-group group-id="ProblemsView.ToolWindow.TreePopup" anchor="last"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <action id="PiAgent.AddProblemsToPi" class="dev.pi.agent.editor.AddProblemsToPi"/>
+        </group>
+
         <!-- Commit panel: generate the commit message with a headless one-shot
              pi. Vcs.MessageActionGroup renders in the commit tool window
              toolbar next to the message-history button;
