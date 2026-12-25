@@ -26,6 +26,7 @@ import {
   type SkillInfo,
 } from "../manage";
 import { FLASH_CLASS, prefersReducedMotion } from "../lib/scrollToItem";
+import { localSuggestion, type SuggestionContext } from "../lib/composerSuggestions";
 
 /**
  * Panel-side mirror of one pi OAuth login. `events` is capped: providers emit
@@ -623,6 +624,13 @@ interface PiStore {
    * on change (007 FR-013).
    */
   composerResetSeq: number;
+  /**
+   * Issue #42: one inline follow-up suggestion for the empty composer.
+   * `seq` ties an async model replacement to the trigger that produced it,
+   * so a late answer can never overwrite a newer state or a user draft.
+   */
+  composerSuggestion: { text: string; source: "local" | "model"; seq: number } | null;
+  hideSuggestion(): void;
 
   // -- session outline & search (spec 006) -----------------------------------
 
@@ -1037,6 +1045,7 @@ export const usePiStore = create<PiStore>((set, get) => {
   let capabilitiesCache: PathCapabilities | null = null;
   /** Sequence guard for sessions.search responses (US3 race rule). */
   let sessionSearchSeq = 0;
+  let suggestionSeq = 0;
 
   /** Applies a preference and, in system mode, the current IDE theme. */
   const applyThemePreference = (preference: ThemePreference, persist: boolean) => {
@@ -1585,6 +1594,7 @@ export const usePiStore = create<PiStore>((set, get) => {
       // would re-render (and re-scroll) the whole message list.
       ...(changed ? { items: updated } : {}),
     });
+    if (data.paused) maybeSuggest();
   };
 
   /**
@@ -1641,6 +1651,8 @@ export const usePiStore = create<PiStore>((set, get) => {
     const state = get();
     if (type === "agent_start") {
       set({ isStreaming: true, aborted: false });
+      suggestionSeq++;
+      if (get().composerSuggestion !== null) set({ composerSuggestion: null });
       return;
     }
     if (type === "agent_settled") {
@@ -1653,6 +1665,7 @@ export const usePiStore = create<PiStore>((set, get) => {
       // always reflects the final state.
       if (event["aborted"] === true) setTimeout(() => void get().refreshQueue(), 0);
       void get().refreshStats();
+      maybeSuggest();
       return;
     }
     if (type === "auto_retry_start") {
@@ -1716,7 +1729,10 @@ export const usePiStore = create<PiStore>((set, get) => {
         return;
       }
       const request = approvalFromEvent(event);
-      if (request) set({ approvals: [...get().approvals, request] });
+      if (request) {
+        set({ approvals: [...get().approvals, request] });
+        maybeSuggest();
+      }
       return;
     }
     if (type === "thinking_level_changed") {
@@ -1724,6 +1740,14 @@ export const usePiStore = create<PiStore>((set, get) => {
       return;
     }
     set({ items: applyEvent(state.items, event) });
+    if (
+      (type === "message_update" &&
+        (event["assistantMessageEvent"] as Record<string, unknown> | undefined)?.["type"] === "error") ||
+      (type === "message_end" &&
+        (event["message"] as Record<string, unknown> | undefined)?.["errorMessage"])
+    ) {
+      maybeSuggest();
+    }
     // FR-011 channel D, LIVE path: a sub-agent record arrives as an event
     // while the session runs — a `message_end` carrying the
     // `subagent-notify` custom message (background), or the `subagent`
@@ -1842,48 +1866,6 @@ export const usePiStore = create<PiStore>((set, get) => {
     }
   };
 
-  /**
-   * Direct prompt send: shared by idle sends and the post-abort hop of
-   * `immediate`. A cancelled/superseded request must never append an
-   * optimistic item or issue a prompt.
-   */
-  const sendPromptDirect = async (
-    activeBridge: Bridge,
-    text: string,
-    images: Array<{ data: string; mimeType: string }>,
-    activeEpoch: number,
-    seq: number | null,
-    isCurrent: (() => boolean) | null,
-  ) => {
-    const valid = () => isCurrent == null || isCurrent();
-    if (!valid() || (seq !== null && seq !== immediateSeq) || activeEpoch !== get().sessionEpoch) return;
-    const item = emptyItem("user", [
-      { kind: "text", text, done: true },
-      ...images.map((img) => ({ kind: "image" as const, data: img.data, mimeType: img.mimeType })),
-    ]);
-    item.done = true;
-    // Keep the image data on the optimistic item so sent images render back.
-    set({ items: [...get().items, item] });
-    const command: Record<string, unknown> = { type: "prompt", message: text };
-    if (images.length > 0) {
-      command["images"] = images.map((img) => ({
-        type: "image",
-        data: img.data,
-        mimeType: img.mimeType,
-      }));
-    }
-    try {
-      await rpc(activeBridge, command);
-    } catch (e) {
-      if (valid()) {
-        const errorItem = emptyItem("system", [
-          { kind: "text", text: t("notice.send.failed", { msg: (e as Error).message }), done: true },
-        ]);
-        errorItem.done = true;
-        errorItem.isError = true;
-        set({ items: [...get().items, errorItem] });
-      }
-    }
   };
 
   return {
@@ -1920,6 +1902,7 @@ export const usePiStore = create<PiStore>((set, get) => {
     editing: null,
     confirm: null,
     composerResetSeq: 0,
+    composerSuggestion: null,
 
     outlineOpen: false,
     statusPanelOpen: false,
@@ -2143,6 +2126,37 @@ export const usePiStore = create<PiStore>((set, get) => {
       writeLocalLanguagePreference(safe);
       const language = await initI18n(safe, get().envLocale);
       set({ language });
+      const current = get().composerSuggestion;
+      if (current?.source === "local") {
+  /** Snapshot of the evidence the offline rules and the one-shot prompt read. */
+  const suggestionContext = (state: PiStore, localeOverride?: string): SuggestionContext => {
+    const tail = [...state.items].reverse();
+    const lastErrorText = tail
+      .filter((i) => i.isError)
+      .flatMap((i) => i.blocks.filter((b) => b.kind === "text").map((b) => ("text" in b ? b.text : "")))
+      .join(" ")
+      .slice(0, 400);
+    const lastAssistantText = tail
+      .find((i) => i.role === "assistant")
+      ?.blocks.filter((b) => b.kind === "text")
+      .map((b) => ("text" in b ? b.text : ""))
+      .join(" ") ?? "";
+    return {
+      piStatus: state.piStatus,
+      isStreaming: state.isStreaming,
+      aborted: state.aborted,
+      paused: state.queue.paused,
+      pauseReason: state.queue.pauseReason ?? null,
+      approvalCount: state.approvals.length,
+      retryInfo: state.retryInfo,
+      lastErrorText,
+      lastAssistantText,
+      locale: localeOverride ?? state.language,
+    };
+  };
+        const next = localSuggestion(suggestionContext(get(), language));
+        set({ composerSuggestion: next ? { ...current, text: next } : null });
+      }
       if (bridge) {
         void bridge.request("config.setPrefs", { language: safe }).catch(() => undefined);
       }
@@ -2399,8 +2413,6 @@ export const usePiStore = create<PiStore>((set, get) => {
     async sendImages(text: string, images: Array<{ data: string; mimeType: string }>, mode: SendMode) {
       if (!bridge) return;
       if (!text.trim() && images.length === 0) return;
-      const activeBridge = bridge;
-      const activeEpoch = get().sessionEpoch;
       // 缺陷 2: pi 已退出（实例已删）时绝不把消息发给一个不存在的进程。
       // notStarted / starting 时允许发送：prompt RPC 会按需启动 pi；这也是懒加载
       // 契约要求的行为，不能要求用户先等 status-dot 变 running 再点击发送。
@@ -2596,6 +2608,7 @@ export const usePiStore = create<PiStore>((set, get) => {
       if (!bridge) return;
       // Approval cards belong to the run being aborted.
       set({ approvals: [] });
+      hideSuggestion();
       try {
         await rpc(bridge, { type: "abort" });
       } catch {
@@ -3809,6 +3822,8 @@ export const usePiStore = create<PiStore>((set, get) => {
         console.warn("set_auto_retry failed", e);
       }
     },
+
+    hideSuggestion,
   };
 });
 

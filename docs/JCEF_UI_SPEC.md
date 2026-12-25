@@ -156,6 +156,14 @@
 - **验证**：`web/e2e/composer-undo.spec.ts` 在真实浏览器中断言键入、粘贴、折叠粘贴各撤销一步，IME 提交撤销回提交前文本，焦点离开 Composer 时事件不被 `preventDefault`；`web/src/lib/composerUndo.test.ts` 覆盖快捷键判定与快照栈；真机 JCEF CDP 探针验证折叠粘贴 / IME 路径的 `Ctrl+Z` 行为。
 
 
+### R21 — 输入框内联推荐语：绝不参与输入测量或抢占菜单（2026-12-26，P1）
+
+- **问题**：Issue #42 的灰色内联建议与 `Tab` 徽标若直接塞进 textarea 同行文本或镜像层，会改变 `.composer-mirror` 的换行决定、撑高输入框、甚至被误当成草稿内容发送；若 `Tab` 处理早于 `@` / `/` / `+` 菜单，会抢走补全键；若徽标被压窄，中文「接受建议」会像 R7 的「全局」徽标一样竖排。 - **规则**：①内联建议只在草稿为空（含无附件）且无菜单打开时渲染，作为 `.composer-input-wrap` 内独立绝对定位层，文本 `pointer-events: none`、仅 `Tab` 徽标可点，不参与 textarea 与镜像测量；②`Tab` 优先级严格低于所有菜单分支，无建议时不 `preventDefault`，保持浏览器默认焦点切换；③徽标 `white-space: nowrap; flex-shrink: 0`，文本单行省略不溢出 `.composer-box`；④接受建议只调用 `applyText` 填入输入框，绝不调用发送路径；输入、`Esc`、发送、新运行开始时立即隐藏。 - **反例**：把建议当作 `placeholder` 动态切换（无法点击徽标、无法局部灰色）；把建议文本拼进 textarea（发送时会被当作草稿）；在 `activeMenu === "at"` 时先处理建议的 `Tab`（文件补全失效）。 - **验证**：`web/e2e/composer-suggestions.spec.ts` 断言建议灰字颜色与输入框文本色不同、徽标 `data-tip` 为「接受建议」/「Accept suggestion」、徽标高度 ≤22px 且不竖排、建议 rect 完全落在 `.composer-box` 与 `.app` 内、`scrollWidth === clientWidth`；断言 Tab / 点击后输入框等于建议文本且 transcript 未新增消息；断言草稿不覆盖、输入/Esc/发送隐藏、无建议时 Tab 切走焦点。 
+
+- **规则**：①内联建议只在草稿为空（含无附件）且无菜单打开时渲染，作为 `.composer-input-wrap` 内独立绝对定位层，文本 `pointer-events: none`、仅 `Tab` 徽标可点，不参与 textarea 与镜像测量；②`Tab` 优先级严格低于所有菜单分支，无建议时不 `preventDefault`，保持浏览器默认焦点切换；③徽标 `white-space: nowrap; flex-shrink: 0`，文本单行省略不溢出 `.composer-box`；④接受建议只调用 `applyText` 填入输入框，绝不调用发送路径；输入、`Esc`、发送、新运行开始时立即隐藏。
+- **反例**：把建议当作 `placeholder` 动态切换（无法点击徽标、无法局部灰色）；把建议文本拼进 textarea（发送时会被当作草稿）；在 `activeMenu === "at"` 时先处理建议的 `Tab`（文件补全失效）。
+- **验证**：`web/e2e/composer-suggestions.spec.ts` 断言建议灰字颜色与输入框文本色不同、徽标 `data-tip` 为「接受建议」/「Accept suggestion」、徽标高度 ≤22px 且不竖排、建议 rect 完全落在 `.composer-box` 与 `.app` 内、`scrollWidth === clientWidth`；断言 Tab / 点击后输入框等于建议文本且 transcript 未新增消息；断言草稿不覆盖、输入/Esc/发送隐藏、无建议时 Tab 切走焦点。
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；

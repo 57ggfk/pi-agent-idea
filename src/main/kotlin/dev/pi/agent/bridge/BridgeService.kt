@@ -138,6 +138,7 @@ class BridgeService(private val project: Project) : Disposable {
                 "sessions.fork" -> sessionsFork(params)
                 "sessions.exportHtml" -> sessionsExportHtml(params)
                 "title.generate" -> titleGenerate(params, instanceId)
+                "suggestion.generate" -> suggestionGenerate(params, instanceId)
                 "files.list" -> filesList(params)
                 "files.relpath" -> filesRelPath(params)
                 "files.takeDrop" -> filesTakeDrop()
@@ -681,6 +682,27 @@ class BridgeService(private val project: Project) : Disposable {
             else -> throw IllegalStateException("pi is not available")
         }
         return dev.pi.agent.title.TitleGenerator.generate(path, user, assistant, provider, modelId)
+    }
+
+    /**
+     * Issue #42: optional one-shot suggestion using the current provider/model.
+     * Best-effort — errors come back as data and the frontend keeps the local
+     * rule's suggestion, so nothing here needs to throw.
+     */
+    private fun suggestionGenerate(params: JsonObject, instanceId: Int = 1): JsonObject {
+        val user = params["user"]?.let { it as? JsonPrimitive }?.content ?: ""
+        val assistant = params["assistant"]?.let { it as? JsonPrimitive }?.content ?: ""
+        val status = params["status"]?.let { it as? JsonPrimitive }?.content ?: ""
+        val provider = params["provider"]?.let { it as? JsonPrimitive }?.content
+        val modelId = params["modelId"]?.let { it as? JsonPrimitive }?.content
+        val path = when (val state = PiProcessManager.getInstance(project).stateOf(instanceId)) {
+            is PiConnectionState.Starting -> state.installation.path
+            is PiConnectionState.Running -> state.installation.path
+            else -> return buildJsonObject { put("error", "pi is not available") }
+        }
+        return dev.pi.agent.suggestion.PiSuggestionGenerator.generate(
+            path, user, assistant, status, provider, modelId,
+        )
     }
 
     /**

@@ -271,6 +271,8 @@ export default function Composer() {
   const compact = usePiStore((s) => s.compact);
   const pendingPrompt = usePiStore((s) => s.pendingPrompt);
   const composerResetSeq = usePiStore((s) => s.composerResetSeq);
+  const composerSuggestion = usePiStore((s) => s.composerSuggestion);
+  const hideSuggestion = usePiStore((s) => s.hideSuggestion);
   const clearPendingPrompt = usePiStore((s) => s.clearPendingPrompt);
   const resolveRefs = usePiStore((s) => s.resolveRefs);
   const savePasteToTempFile = usePiStore((s) => s.savePasteToTempFile);
@@ -1180,6 +1182,7 @@ export default function Composer() {
   }, [atCandidate, loadFiles]);
 
   const doSend = async () => {
+    hideSuggestion();
     // 021: the send path is gated on the switch, not just the button (a
     // keyboard shortcut must not slip through a disabled button).
     if (pendingSwitch != null) return;
@@ -1906,6 +1909,32 @@ export default function Composer() {
           <div className="composer-mirror" data-testid="composer-mirror" aria-hidden="true" ref={mirrorRef}>
             {mirrorContent}
           </div>
+          {/* Issue #42: inline next-step suggestion, shown ONLY when the draft
+              is empty and no menu owns the screen. It is an absolute layer and
+              never enters the textarea or the mirror measurement. */}
+          {composerSuggestion && text === "" && images.length === 0 && activeMenu === "none" ? (
+            <div className="composer-suggestion" data-testid="composer-suggestion">
+              <span className="composer-suggestion-text" data-testid="composer-suggestion-text">
+                {composerSuggestion.text}
+              </span>
+              <button
+                type="button"
+                className="composer-suggestion-badge"
+                data-testid="composer-suggestion-badge"
+                {...tip(t("composer.suggestion.accept"))}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  const current = usePiStore.getState().composerSuggestion;
+                  if (!current || textRef.current !== "") return;
+                  applyText(current.text);
+                  hideSuggestion();
+                  taRef.current?.focus();
+                }}
+              >
+                Tab
+              </button>
+            </div>
+          ) : null}
           {/* 044 FR-004 + #2b: the collapse affordance — lives while the paste
               is expanded; folding captures the edited current text. */}
           {expandedPaste ? (
@@ -1975,6 +2004,7 @@ export default function Composer() {
           onScroll={syncMirrorScroll}
           onChange={(e) => {
             setText(e.target.value);
+            if (e.target.value !== "") hideSuggestion();
             setHighlightIndex(0);
             setSlashDismissed(false);
             setFileDismissed(false);
@@ -2311,6 +2341,23 @@ export default function Composer() {
               // smaller, more expected action.
               e.preventDefault();
               cancelEdit();
+            }
+            // Issue #42: suggestion Tab/Esc sit BELOW every menu branch so
+            // @ / / / + completion keeps the key. Without a suggestion, Tab
+            // is untouched and keeps the browser's focus cycle.
+            if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+              const current = usePiStore.getState().composerSuggestion;
+              if (current && textRef.current === "" && activeMenu === "none") {
+                e.preventDefault();
+                applyText(current.text);
+                hideSuggestion();
+                return;
+              }
+            }
+            if (e.key === "Escape" && usePiStore.getState().composerSuggestion) {
+              e.preventDefault();
+              hideSuggestion();
+              return;
             }
           }}
         />

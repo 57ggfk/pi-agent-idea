@@ -130,6 +130,17 @@ export const en = {
   "composer.menu.refresh": "↻ Refresh",
   "composer.menu.refreshAria": "Refresh file list",
   "composer.menu.footerHint": "Files from the project index",
+  // Issue #42: inline composer suggestions (local rules + one-shot model).
+  "composer.suggestion.accept": "Accept suggestion",
+  "composer.suggestion.done": "Continue with the next step and summarize the changes",
+  "composer.suggestion.approval": "Answer the pending request or grant permission, then continue",
+  "composer.suggestion.paused": "Resume the paused queue and process the pending messages",
+  "composer.suggestion.aborted": "Retry the interrupted step or re-queue the paused messages",
+  "composer.suggestion.network": "Retry after checking the network connection or increasing the timeout",
+  "composer.suggestion.rateLimit": "Wait for the rate limit to reset, then retry the request",
+  "composer.suggestion.auth": "Check the provider credentials or sign in again, then retry",
+  "composer.suggestion.model": "Switch to an available model or check the provider configuration",
+  "composer.suggestion.error": "Inspect the error details and ask pi to fix the cause",
   // Built-in slash commands (menu descriptions follow pi TUI's own copy).
   "slash.builtin.model": "Select a model (opens the model picker)",
   "slash.builtin.thinking": "Set the thinking level",
