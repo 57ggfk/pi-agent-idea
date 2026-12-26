@@ -1125,6 +1125,12 @@ export default function Composer() {
 
   /** The plus menu family owns the screen — the submenu counts. */
   const plusActive = activeMenu === "plus" || activeMenu === "plus-skill" || activeMenu === "plus-command";
+  /** Issue #42: whether the inline next-step suggestion owns the empty first
+   *  line. One flag drives BOTH the suggestion layer and the textarea
+   *  placeholder — the two are affordances of the same empty state and must
+   *  never be painted on top of each other. */
+  const suggestionVisible =
+    composerSuggestion !== null && text === "" && images.length === 0 && activeMenu === "none";
   const menuPopupId =
     activeMenu === "plus" ? "plus-menu" : plusActive ? "plus-submenu" : undefined;
   const menuSelectedId = (() => {
@@ -1970,7 +1976,7 @@ export default function Composer() {
           {/* Issue #42: inline next-step suggestion, shown ONLY when the draft
               is empty and no menu owns the screen. It is an absolute layer and
               never enters the textarea or the mirror measurement. */}
-          {composerSuggestion && text === "" && images.length === 0 && activeMenu === "none" ? (
+          {suggestionVisible ? (
             <div className="composer-suggestion" data-testid="composer-suggestion">
               <span className="composer-suggestion-text" data-testid="composer-suggestion-text">
                 {composerSuggestion.text}
@@ -2042,7 +2048,10 @@ export default function Composer() {
           ref={taRef}
           data-testid="composer-input"
           className="composer-input"
-          placeholder={t("composer.placeholder")}
+          // The suggestion occupies the same first line as the placeholder, and
+          // both are affordances of an EMPTY draft — showing both reads as one
+          // garbled line. The suggestion wins while it is on screen.
+          placeholder={suggestionVisible ? "" : t("composer.placeholder")}
           rows={1}
           value={text}
           // Which menu owns the screen — the single source of truth (FR-10).

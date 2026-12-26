@@ -57,6 +57,11 @@ test("suggestion appears when idle, is grey inline text with a Tab badge, and fi
   expect(s.insideBox).toBe(true);
   expect(s.insideApp).toBe(true);
   expect(s.horizontalOverflow).toBe(false);
+  // The suggestion and the native placeholder are affordances of the SAME
+  // empty first line — showing both paints one garbled row. While a suggestion
+  // is visible the placeholder must be blank, and it must come back when the
+  // suggestion leaves.
+  expect(await page.locator(INPUT).getAttribute("placeholder")).toBe("");
 });
 
 test("Tab accepts the suggestion into the composer without sending it", async ({ page }) => {

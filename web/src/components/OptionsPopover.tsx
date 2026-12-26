@@ -180,6 +180,7 @@ export default function OptionsPopover() {
             </div>
             <span className="options-hint">{t("theme.hint")}</span>
           </div>
+          <LanguageRow />
           <div className="options-row options-row-stack">
             <span className="options-label">{t("fontSize.label")}</span>
             <div className="segmented" role="radiogroup" aria-label={t("fontSize.label")}>
@@ -220,7 +221,6 @@ export default function OptionsPopover() {
             </div>
             <span className="options-hint">{t("chatWidth.hint")}</span>
           </div>
-          <LanguageRow />
           <OptionRow
             label={t("options.autoCompact")}
             testId="opt-auto-compaction"
