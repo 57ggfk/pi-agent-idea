@@ -2359,7 +2359,11 @@ export default function Composer() {
               text,
               selectionStart: e.currentTarget.selectionStart ?? text.length,
               selectionEnd: e.currentTarget.selectionEnd ?? text.length,
-              key: e.key,
+              // A real IME on Shift+= does not always report `key === "+"`;
+              // accept the `=` + Shift pairing too. Composition is still
+              // excluded here — a mid-composition keystroke must not open the
+              // menu.
+              key: e.key === "+" || (e.key === "=" && e.shiftKey) ? "+" : e.key,
               composing: composingRef.current || e.nativeEvent.isComposing,
               ctrlKey: e.ctrlKey,
               metaKey: e.metaKey,

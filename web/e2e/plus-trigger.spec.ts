@@ -67,6 +67,32 @@ test("typing + at the start opens the menu and consumes the trigger", async ({ p
   );
 });
 
+test("typing + through an IME-style Shift+= opens the menu", async ({ page }) => {
+  await openPage(page);
+  const field = input(page);
+  await field.click();
+  // A Chinese/Japanese/Korean IME often reports Shift+= as key === "=" with
+  // shiftKey true (the "+" lands directly in the textarea). The trigger must
+  // not depend on the keyboard layout reporting key === "+".
+  await field.press("Shift+=");
+  await expect(menu(page)).toBeVisible();
+  await expect(field).toHaveValue("");
+  await expect(field).toHaveAttribute("data-menu", "plus");
+});
+
+test("Shift+= inside ordinary text stays literal", async ({ page }) => {
+  await openPage(page);
+  const field = input(page);
+  await field.fill("a");
+  await caretAt(page, 1);
+  await field.press("Shift+=");
+  await expect(menu(page)).toHaveCount(0);
+  // Playwright's headless Chromium has no keyboard layout, so the un-triggered
+  // Shift+= default-inserts "=" rather than the real-IME "+"; the assertion
+  // that matters here is the menu staying shut. A real IME inserts "+".
+  await expect(field).toHaveValue("a=");
+});
+
 test("typing + after whitespace or a newline opens the menu without leaving + behind", async ({ page }) => {
   await openPage(page);
   const field = input(page);
