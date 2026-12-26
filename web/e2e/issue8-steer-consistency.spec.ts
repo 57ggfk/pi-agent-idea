@@ -96,6 +96,27 @@ test("taking a steer back never appends the old draft to immediate edits", async
   await expect(page.getByTestId("composer-input")).toHaveValue("edited version");
 });
 
+test("the late caret placement never overrides a selection the user already took", async ({ page }) => {
+  await startRun(page);
+  await sendQueued(page, "steer", "edit me");
+
+  // Deterministic version of the race: the take-back and the user's select-all
+  // happen in one turn, while the caret placement is deferred to the next
+  // animation frame. If that frame moves the caret to the end, the following
+  // keystrokes are APPENDED to the restored draft instead of replacing it —
+  // the same `edit meedited version` the issue is about.
+  await page.evaluate(() => {
+    const btn = document.querySelector('[data-testid="queue-edit-0"]') as HTMLButtonElement;
+    btn.click();
+    const ta = document.querySelector('[data-testid="composer-input"]') as HTMLTextAreaElement;
+    ta.focus();
+    ta.setSelectionRange(0, ta.value.length);
+  });
+
+  await page.getByTestId("composer-input").fill("edited version");
+  await expect(page.getByTestId("composer-input")).toHaveValue("edited version");
+});
+
 test("deleting a queued steer removes the transcript copy too", async ({ page }) => {
   await startRun(page);
   await sendQueued(page, "steer", "delete me from the queue");

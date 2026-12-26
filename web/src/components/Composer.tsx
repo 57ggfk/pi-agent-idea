@@ -934,11 +934,24 @@ export default function Composer() {
         requestAnimationFrame(settle);
         return;
       }
+      // The length the injection was supposed to commit. Null means there was
+      // no text expectation at all (an images-only push), so the box counts as
+      // untouched by definition.
+      const settledLen = expected === null || expected === -1 ? ta.value.length : expected;
       expectedLenRef.current = null;
       const app = ta.closest(".app") as HTMLElement | null;
+      // Issue #8 (R10): the deferred caret placement must not steal an edit the
+      // user has already started. A selection, or a value that is no longer the
+      // injected one, means the box is theirs now — moving the caret to the end
+      // would turn their next keystroke into an APPEND to the restored text
+      // instead of a replace (the "edit meedited version" of the issue). Focus
+      // still lands on the box; only the caret is left alone.
+      const untouched = ta.selectionStart === ta.selectionEnd && ta.value.length === settledLen;
       ta.focus();
-      const end = ta.value.length;
-      ta.setSelectionRange(end, end);
+      if (untouched) {
+        const end = ta.value.length;
+        ta.setSelectionRange(end, end);
+      }
       // 025: grow AND reveal — the caret alone never scrolls (FR-002).
       autosizeAndReveal(ta, app);
       // FR-003: did this measurement happen before the layout existed? The
