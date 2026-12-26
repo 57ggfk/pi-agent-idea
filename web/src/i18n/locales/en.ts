@@ -384,7 +384,7 @@ export const en = {
   "theme.darkHint": "Always use the dark theme",
   "theme.hint": "Follow IDE switches automatically; Light/Dark override it.",
   "fontSize.label": "Font size",
-  "fontSize.hint": "Small / medium / large; follow IDE uses the editor and UI font sizes",
+  "fontSize.hint": "Follow IDE / small / medium / large; follow IDE uses the editor and UI font sizes",
   "fontSize.small": "Small",
   "fontSize.medium": "Medium",
   "fontSize.large": "Large",

@@ -14,10 +14,10 @@ import {
 describe("font size preference", () => {
   it("exposes the required option order with medium as default", () => {
     expect(FONT_SIZE_OPTIONS.map((option) => option.value)).toEqual([
+      "ide",
       "small",
       "medium",
       "large",
-      "ide",
     ]);
     expect(DEFAULT_FONT_SIZE).toBe("medium");
   });

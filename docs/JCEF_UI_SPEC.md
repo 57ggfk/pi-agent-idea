@@ -94,9 +94,9 @@
 
 ### R10 — 恢复草稿须先于下一次键入生效（2026-12-22，P1）
 
-- **问题**：取回排队消息后，store 先删除 transcript 副本，再通过普通 effect 把恢复文本送进 Composer。若用户在 effect 生效前开始替换草稿，延后的恢复更新会把旧文本拼到新输入前（例如 `edit meedited version`），发送出错误内容。
-- **规则**：由 store 事件注入 Composer 的恢复 / 替换草稿，必须在提交后、用户可继续输入前完成应用；不得让延后的文本更新覆盖或追加到用户随后开始的编辑。
-- **验证**：`web/e2e/issue8-steer-consistency.spec.ts` 在取回后不等待恢复文本、立即替换输入，断言输入框精确等于新文且发送后 transcript 不含旧文；以 `--repeat-each=20` 重复该用例并运行完整 Playwright 套件。
+- **问题**：取回排队消息后，store 先删除 transcript 副本，再通过普通 effect 把恢复文本送进 Composer。若用户在 effect 生效前开始替换草稿，延后的恢复更新会把旧文本拼到新输入前（例如 `edit meedited version`），发送出错误内容。该竞态有两条延迟路径，都会产生同一个用户可见结果：①恢复文本本身的注入被延后；②文本已同步落位、但注入收尾时「光标移到末尾」的那一次 `requestAnimationFrame` 晚于用户到达，把用户刚建立的全选改回插入点，于是下一次输入仍然**追加**在旧草稿后面。
+- **规则**：①由 store 事件注入 Composer 的恢复 / 替换草稿，必须在提交后、用户可继续输入前完成应用（点击处理器内同步冲刷），不得让延后的文本更新覆盖或追加到用户随后开始的编辑；②注入收尾时的 `focus` / 光标落位属于延后帧，**只在输入框仍未被用户接手时**执行——存在选区、或当前值已不是本次注入提交的内容时，只把焦点放回输入框，绝不移动光标；③任何抢在用户之前移动光标的逻辑都必须先证明用户的编辑（含全选、光标位置）优先。
+- **验证**：`web/e2e/issue8-steer-consistency.spec.ts` 在取回后不等待恢复文本、立即替换输入，断言输入框精确等于新文且发送后 transcript 不含旧文；同文件另有一例在同一帧内「取回 + 全选」，让延后光标落位必然晚于用户，断言输入框仍精确等于新文。两者以 `--repeat-each=20` 重复（完整文件 160 次全绿）并运行完整 Playwright 套件；`web/e2e/composer-inject-autosize.spec.ts` / `injection-trailing.spec.ts` 守住「注入后光标仍在末尾」的反向要求。
 
 ### R11 — SVG 图形复制操作使用图形块包装器（2026-12-22，P1）
 
@@ -168,13 +168,13 @@
 - **问题**：Issue #42 的灰色内联建议与 `Tab` 徽标若直接塞进 textarea 同行文本或镜像层，会改变 `.composer-mirror` 的换行决定、撑高输入框、甚至被误当成草稿内容发送；若 `Tab` 处理早于 `@` / `/` / `+` 菜单，会抢走补全键；若徽标被压窄，中文「接受建议」会像 R7 的「全局」徽标一样竖排。 - **规则**：①内联建议只在草稿为空（含无附件）且无菜单打开时渲染，作为 `.composer-input-wrap` 内独立绝对定位层，文本 `pointer-events: none`、仅 `Tab` 徽标可点，不参与 textarea 与镜像测量；②`Tab` 优先级严格低于所有菜单分支，无建议时不 `preventDefault`，保持浏览器默认焦点切换；③徽标 `white-space: nowrap; flex-shrink: 0`，文本单行省略不溢出 `.composer-box`；④接受建议只调用 `applyText` 填入输入框，绝不调用发送路径；输入、`Esc`、发送、新运行开始时立即隐藏。 - **反例**：把建议当作 `placeholder` 动态切换（无法点击徽标、无法局部灰色）；把建议文本拼进 textarea（发送时会被当作草稿）；在 `activeMenu === "at"` 时先处理建议的 `Tab`（文件补全失效）。 - **验证**：`web/e2e/composer-suggestions.spec.ts` 断言建议灰字颜色与输入框文本色不同、徽标 `data-tip` 为「接受建议」/「Accept suggestion」、徽标高度 ≤22px 且不竖排、建议 rect 完全落在 `.composer-box` 与 `.app` 内、`scrollWidth === clientWidth`；断言 Tab / 点击后输入框等于建议文本且 transcript 未新增消息；断言草稿不覆盖、输入/Esc/发送隐藏、无建议时 Tab 切走焦点。 
 
 - **规则**：①内联建议只在草稿为空（含无附件）且无菜单打开时渲染，作为 `.composer-input-wrap` 内独立绝对定位层，文本 `pointer-events: none`、仅 `Tab` 徽标可点，不参与 textarea 与镜像测量；②`Tab` 优先级严格低于所有菜单分支，无建议时不 `preventDefault`，保持浏览器默认焦点切换；③徽标 `white-space: nowrap; flex-shrink: 0`，文本单行省略不溢出 `.composer-box`；④接受建议只调用 `applyText` 填入输入框，绝不调用发送路径；输入、`Esc`、发送、新运行开始时立即隐藏。
-- **反例**：把建议当作 `placeholder` 动态切换（无法点击徽标、无法局部灰色）；把建议文本拼进 textarea（发送时会被当作草稿）；在 `activeMenu === "at"` 时先处理建议的 `Tab`（文件补全失效）。
-- **验证**：`web/e2e/composer-suggestions.spec.ts` 断言建议灰字颜色与输入框文本色不同、徽标 `data-tip` 为「接受建议」/「Accept suggestion」、徽标高度 ≤22px 且不竖排、建议 rect 完全落在 `.composer-box` 与 `.app` 内、`scrollWidth === clientWidth`；断言 Tab / 点击后输入框等于建议文本且 transcript 未新增消息；断言草稿不覆盖、输入/Esc/发送隐藏、无建议时 Tab 切走焦点。
+- **反例**：把建议当作 `placeholder` 动态切换（无法点击徽标、无法局部灰色）；把建议文本拼进 textarea（发送时会被当作草稿）；在 `activeMenu === "at"` 时先处理建议的 `Tab`（文件补全失效）；建议可见时仍保留原生 placeholder（两行提示叠在一起，真机可见为一行乱码）。
+- **验证**：`web/e2e/composer-suggestions.spec.ts` 断言建议灰字颜色与输入框文本色不同、徽标 `data-tip` 为「接受建议」/「Accept suggestion」、徽标高度 ≤22px 且不竖排、建议 rect 完全落在 `.composer-box` 与 `.app` 内、`scrollWidth === clientWidth`；断言 Tab / 点击后输入框等于建议文本且 transcript 未新增消息；断言草稿不覆盖、输入/Esc/发送隐藏、无建议时 Tab 切走焦点；同文件另断言建议可见时输入框的 `placeholder` 为空、无建议时恢复默认提示文案。
 
 ### R23 — 字号与聊天区宽度走统一变量轴，不动字体族与工具窗宽度（2026-12-26，P1）
 
 - **问题/反例**：`styles.css` 散落上百处硬编码 px `font-size`，字号偏好无法统一调节；把「跟随 IDE」做成切换字体族（消费误命名的 `editorFontFamily`）会改变 `--font-ui` / `--font-mono`，超出 Issue #37 范围；把聊天区宽度实现成 `width` 或改工具窗宽度会打破 R13 的 10px gutter 与消息列/输入框/队列/审批卡同轴；宽档用 `width: 100%` 且不带 `min-width: 0` 会撑破包含块；用 `overflow: hidden` 掩盖溢出；字号无夹取时 IDE 的异常/超大值会把弹层与表单顶出 `.app`。
-- **规则**：① 所有字体字号由 JS 写入 `--fs-ui`（插件 UI）与 `--fs-editor`（聊天正文、输入框、代码块），`--fs-xs/sm/base/md/lg` 从 `--fs-ui` 派生，聊天正文/输入框/代码块按 `--fs-editor` 及其比例派生，**字体栈 `--font-ui` / `--font-mono` 逐字不变**；② 跟随 IDE 时聊天正文/输入框/代码块取 IDE 编辑器字号，其余 UI 取 IDE UI 字号；固定档小/中/大同时给出一对逻辑字号；③ 字号只接受有限数值并夹取到 `[9, 24]`，缺失/非法回退默认中档，事件到达即时更新；④ 聊天区宽度只改共享 `--content-max`：适中 900px、窄 720px、宽 `none`（撑满可用宽度但保留 10px gutter 与 `margin: 0 auto` 居中），工具窗自身宽度不变，四列同轴、左右对称；⑤ 选项顺序遵循需求：字体大小「小/中/大/跟随 IDE」、聊天区宽度「适中/窄/宽」，偏好持久化到 `PiUserPrefs` 并留 `localStorage` 兜底。
+- **规则**：① 所有字体字号由 JS 写入 `--fs-ui`（插件 UI）与 `--fs-editor`（聊天正文、输入框、代码块），`--fs-xs/sm/base/md/lg` 从 `--fs-ui` 派生，聊天正文/输入框/代码块按 `--fs-editor` 及其比例派生，**字体栈 `--font-ui` / `--font-mono` 逐字不变**；② 跟随 IDE 时聊天正文/输入框/代码块取 IDE 编辑器字号，其余 UI 取 IDE UI 字号；固定档小/中/大同时给出一对逻辑字号；③ 字号只接受有限数值并夹取到 `[9, 24]`，缺失/非法回退默认中档，事件到达即时更新；④ 聊天区宽度只改共享 `--content-max`：适中 900px、窄 720px、宽 `none`（撑满可用宽度但保留 10px gutter 与 `margin: 0 auto` 居中），工具窗自身宽度不变，四列同轴、左右对称；⑤ 选项顺序遵循需求：字体大小「跟随 IDE/小/中/大」（自动项在最左，与 Theme/Language 行一致）、聊天区宽度「适中/窄/宽」，偏好持久化到 `PiUserPrefs` 并留 `localStorage` 兜底。
 - **验证**：`web/src/lib/fontSizeWidth.test.ts` 覆盖档位/夹取/非法输入/变量映射；`web/e2e/font-size-width.spec.ts` 在 360 / 430 / 760 / 1280px 下断言计算后的 `font-size` 与 `--content-max`、切换前后 `font-family` 完全相等、`font` 事件即时生效、刷新后偏好保持、页面 `scrollWidth <= clientWidth`、Options 弹层四边在 `.app` 内、消息列/输入框/队列/审批卡左右边缘一致（≤1px）且左右留白对称；`web/e2e/chat-area-width.spec.ts` 与 `layout-regressions.spec.ts` 守住 R13 契约。真机 100% / 125% / 150% DPI 下用 `web/probe-wheel-scale.mjs` 读 `devicePixelRatio` 并校准 1:1 逻辑字号。
 
 

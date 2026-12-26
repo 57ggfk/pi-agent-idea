@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { usePiStore } from "../store/store";
 import type { QueueItem } from "../store/types";
 import { useT } from "../i18n/useT";
@@ -92,7 +93,14 @@ function QueueRow({ item, index }: { item: QueueItem; index: number }) {
           data-testid={`queue-edit-${index}`}
           title={t("queue.takeBack")}
           aria-label={t("queue.editAria", { n: index + 1 })}
-          onClick={() => void restore(item.id)}
+          // Issue #8 (R10): the restored draft must be in the box before the
+          // click handler returns, or a keystroke typed straight after the
+          // take-back lands BEFORE it and the two get concatenated.
+          onClick={() =>
+            flushSync(() => {
+              void restore(item.id);
+            })
+          }
         >
           ✎
         </button>

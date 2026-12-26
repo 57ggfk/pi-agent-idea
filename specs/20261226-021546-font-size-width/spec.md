@@ -42,7 +42,7 @@
 ### US1 — 字体大小选项（Priority: P1）
 
 1. **Given** 打开 Composer 的 Options 弹层，**When** 查看「字体大小」行，**Then** 顺序为
-   **小 / 中 / 大 / 跟随 IDE**，默认「中」（与当前 13px 基准一致）；
+   **跟随 IDE / 小 / 中 / 大**（自动项在最左，与 Theme/Language 行一致），默认「中」（与当前 13px 基准一致）；
 2. **Given** 选择小/中/大，**When** 量测计算后样式，**Then** `--fs-ui` 分别为 11.5 / 13 / 15px，
    `--fs-editor` 分别为 11.5 / 13 / 15px，`--fs-xs/sm/base/md/lg` 随 `--fs-ui` 派生，
    字体族 `font-family` 与变更前逐字一致；

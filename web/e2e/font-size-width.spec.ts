@@ -77,8 +77,13 @@ const snapshot = (page: Page): Promise<Snapshot> =>
 test("options rows expose the required order and defaults", async ({ page }) => {
   await open(page);
   await openOptions(page);
+  // Row order: Theme → Language → Font size → Chat width (the user's reading
+  // order; Theme and Language lead because they are the identity rows, then
+  // the two content-affecting tiers).
+  const rowLabels = (await page.locator(".options-menu .options-label").allTextContents()).slice(0, 4);
+  expect(rowLabels).toEqual(["Theme", "Language", "Font size", "Chat width"]);
   const labels = await page.locator(".options-menu [data-testid^='opt-font-size-']").allTextContents();
-  expect(labels).toEqual(["Small", "Medium", "Large", "Follow IDE"]);
+  expect(labels).toEqual(["Follow IDE", "Small", "Medium", "Large"]);
   const widths = await page.locator(".options-menu [data-testid^='opt-chat-width-']").allTextContents();
   expect(widths).toEqual(["Medium", "Narrow", "Wide"]);
   await expect(page.getByTestId("opt-font-size-medium")).toHaveAttribute("aria-checked", "true");

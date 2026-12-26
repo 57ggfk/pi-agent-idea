@@ -934,11 +934,24 @@ export default function Composer() {
         requestAnimationFrame(settle);
         return;
       }
+      // The length the injection was supposed to commit. Null means there was
+      // no text expectation at all (an images-only push), so the box counts as
+      // untouched by definition.
+      const settledLen = expected === null || expected === -1 ? ta.value.length : expected;
       expectedLenRef.current = null;
       const app = ta.closest(".app") as HTMLElement | null;
+      // Issue #8 (R10): the deferred caret placement must not steal an edit the
+      // user has already started. A selection, or a value that is no longer the
+      // injected one, means the box is theirs now — moving the caret to the end
+      // would turn their next keystroke into an APPEND to the restored text
+      // instead of a replace (the "edit meedited version" of the issue). Focus
+      // still lands on the box; only the caret is left alone.
+      const untouched = ta.selectionStart === ta.selectionEnd && ta.value.length === settledLen;
       ta.focus();
-      const end = ta.value.length;
-      ta.setSelectionRange(end, end);
+      if (untouched) {
+        const end = ta.value.length;
+        ta.setSelectionRange(end, end);
+      }
       // 025: grow AND reveal — the caret alone never scrolls (FR-002).
       autosizeAndReveal(ta, app);
       // FR-003: did this measurement happen before the layout existed? The
@@ -1112,6 +1125,12 @@ export default function Composer() {
 
   /** The plus menu family owns the screen — the submenu counts. */
   const plusActive = activeMenu === "plus" || activeMenu === "plus-skill" || activeMenu === "plus-command";
+  /** Issue #42: whether the inline next-step suggestion owns the empty first
+   *  line. One flag drives BOTH the suggestion layer and the textarea
+   *  placeholder — the two are affordances of the same empty state and must
+   *  never be painted on top of each other. */
+  const suggestionVisible =
+    composerSuggestion !== null && text === "" && images.length === 0 && activeMenu === "none";
   const menuPopupId =
     activeMenu === "plus" ? "plus-menu" : plusActive ? "plus-submenu" : undefined;
   const menuSelectedId = (() => {
@@ -1957,7 +1976,7 @@ export default function Composer() {
           {/* Issue #42: inline next-step suggestion, shown ONLY when the draft
               is empty and no menu owns the screen. It is an absolute layer and
               never enters the textarea or the mirror measurement. */}
-          {composerSuggestion && text === "" && images.length === 0 && activeMenu === "none" ? (
+          {suggestionVisible ? (
             <div className="composer-suggestion" data-testid="composer-suggestion">
               <span className="composer-suggestion-text" data-testid="composer-suggestion-text">
                 {composerSuggestion.text}
@@ -2029,7 +2048,10 @@ export default function Composer() {
           ref={taRef}
           data-testid="composer-input"
           className="composer-input"
-          placeholder={t("composer.placeholder")}
+          // The suggestion occupies the same first line as the placeholder, and
+          // both are affordances of an EMPTY draft — showing both reads as one
+          // garbled line. The suggestion wins while it is on screen.
+          placeholder={suggestionVisible ? "" : t("composer.placeholder")}
           rows={1}
           value={text}
           // Which menu owns the screen — the single source of truth (FR-10).
