@@ -22,7 +22,7 @@
 - [x] `web/src/styles.css`：`--fs-ui` / `--fs-editor` 派生变量，硬编码字号收口，聊天正文/输入框/代码块切 `--fs-editor`。
 - [x] `web/src/store/store.ts`：字号/宽度状态、`applyDocumentFont()` / `applyDocumentChatWidth()`、
       `font` 事件与 `env` / `config.getPrefs` 初始化、持久化。
-- [x] `OptionsPopover.tsx` + i18n：字体大小（小/中/大/跟随 IDE）与聊天区宽度（适中/窄/宽）两行。
+- [x] `OptionsPopover.tsx` + i18n：字体大小（跟随 IDE/小/中/大）与聊天区宽度（适中/窄/宽）两行。
 
 ## T4 — 绿断言、记账与交付
 

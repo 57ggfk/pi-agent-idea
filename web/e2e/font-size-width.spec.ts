@@ -78,7 +78,7 @@ test("options rows expose the required order and defaults", async ({ page }) => 
   await open(page);
   await openOptions(page);
   const labels = await page.locator(".options-menu [data-testid^='opt-font-size-']").allTextContents();
-  expect(labels).toEqual(["Small", "Medium", "Large", "Follow IDE"]);
+  expect(labels).toEqual(["Follow IDE", "Small", "Medium", "Large"]);
   const widths = await page.locator(".options-menu [data-testid^='opt-chat-width-']").allTextContents();
   expect(widths).toEqual(["Medium", "Narrow", "Wide"]);
   await expect(page.getByTestId("opt-font-size-medium")).toHaveAttribute("aria-checked", "true");

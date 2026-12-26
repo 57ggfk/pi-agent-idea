@@ -381,7 +381,7 @@ export const zh: Dict = {
   "theme.darkHint": "始终使用深色主题",
   "theme.hint": "跟随 IDE 时自动切换；浅色/深色为固定选择。",
   "fontSize.label": "字体大小",
-  "fontSize.hint": "小 / 中 / 大；跟随 IDE 时分别取编辑器与 UI 字号",
+  "fontSize.hint": "跟随 IDE / 小 / 中 / 大；跟随 IDE 时分别取编辑器与 UI 字号",
   "fontSize.small": "小",
   "fontSize.medium": "中",
   "fontSize.large": "大",

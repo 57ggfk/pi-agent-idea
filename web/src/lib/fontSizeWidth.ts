@@ -3,12 +3,16 @@
 export type FontSizePreference = "small" | "medium" | "large" | "ide";
 export type ChatWidthPreference = "medium" | "narrow" | "wide";
 
-/** Fixed tiers use one logical editor/UI pair. */
+/**
+ * "跟随 IDE" stays leftmost, matching the Theme / Language rows so the
+ * automatic option is always first; fixed tiers follow. Fixed tiers use one
+ * logical editor/UI pair.
+ */
 export const FONT_SIZE_OPTIONS: ReadonlyArray<{ value: FontSizePreference }> = [
+  { value: "ide" },
   { value: "small" },
   { value: "medium" },
   { value: "large" },
-  { value: "ide" },
 ];
 
 /** Chat width order follows the issue: medium, narrow, wide. */
