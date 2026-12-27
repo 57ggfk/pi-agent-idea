@@ -47,8 +47,8 @@ export default function ReadingPreview() {
     const content = contentRef.current;
     const canvas = canvasRef.current;
     if (!content || !canvas) return;
-    const baseWidth = Math.max(content.offsetWidth, content.scrollWidth);
-    const baseHeight = Math.max(content.offsetHeight, content.scrollHeight);
+    const baseWidth = Math.max(content.offsetWidth, content.scrollWidth, 1);
+    const baseHeight = Math.max(content.offsetHeight, content.scrollHeight, 1);
     content.style.transform = `scale(${scale})`;
     canvas.style.width = `${baseWidth * scale}px`;
     canvas.style.height = `${baseHeight * scale}px`;
@@ -62,12 +62,13 @@ export default function ReadingPreview() {
     const content = contentRef.current;
     const viewport = viewportRef.current;
     if (!content || !viewport) return;
-    const vw = viewport.clientWidth;
-    const vh = viewport.clientHeight;
-    const baseWidth = Math.max(content.offsetWidth, content.scrollWidth);
-    const baseHeight = Math.max(content.offsetHeight, content.scrollHeight);
+    const style = getComputedStyle(viewport);
+    const vw = viewport.clientWidth - parseFloat(style.borderLeftWidth || "0") - parseFloat(style.borderRightWidth || "0") - 6;
+    const vh = viewport.clientHeight - parseFloat(style.borderTopWidth || "0") - parseFloat(style.borderBottomWidth || "0") - 6;
+    const baseWidth = Math.max(content.offsetWidth, content.scrollWidth, 1);
+    const baseHeight = Math.max(content.offsetHeight, content.scrollHeight, 1);
     if (baseWidth <= 0 || baseHeight <= 0) return;
-    setScale(clampScale(Math.min(vw / baseWidth, vh / baseHeight, 1)));
+    setScale(clampScale(Math.min(vw / baseWidth, vh / baseHeight)));
   }, []);
 
   useEffect(() => {

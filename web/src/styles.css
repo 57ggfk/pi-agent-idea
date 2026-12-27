@@ -627,12 +627,12 @@ button {
   transition: opacity 0.12s ease-in-out, visibility 0s linear 0.12s;
 }
 
-/* 2026-12-27: the Zoom button in a code-block header also carries its label
-   through `data-label` (the header bar was built after the `::before` rule
-   only targeted `.md-block-actions`). Apply the label rendering to every
-   block action button so a label-less pill never appears. */
-.md-block-actions .block-action-btn::before,
-.block-header .block-action-btn::before {
+/* 2026-12-27: any block action button may carry its label through
+   `data-label` (R27). Render it regardless of which bar hosts the button —
+   `.md-block-actions`, `.block-header`, `.copyable-frame > .block-actions`
+   or `.inline-math-wrap > .inline-math-actions` — so a label-less pill never
+   appears. Buttons with visible textContent do not set `data-label`. */
+.block-action-btn[data-label]::before {
   content: attr(data-label);
   font-size: var(--fs-xs);
 }
@@ -2234,6 +2234,15 @@ button {
   user-select: text;
   -webkit-user-select: text;
   cursor: text;
+}
+
+/* 2026-12-27 (R28): a rendered-block preview shrinks to its actual content
+   instead of sitting at the left edge of a 760px reading column; the canvas's
+   `margin: auto` then centers it both horizontally and vertically. Message
+   previews keep the wide reading column above. */
+.reading-preview-dialog[data-preview-kind="block"] .reading-preview-content {
+  width: max-content;
+  max-width: calc(100vw - 72px);
 }
 
 .selection-toolbar {

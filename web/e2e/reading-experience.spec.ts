@@ -279,6 +279,56 @@ test("message toolbar labels copy as Copy Markdown and has no duplicate copy but
   }
 });
 
+test("inline rendered zoom buttons render their data-label visibly (R27)", async ({ page }) => {
+  await sendRich(page);
+  for (const role of ["user", "assistant"] as const) {
+    const root = richItem(page, role);
+    const dollar = root.locator(".md-block").filter({ has: page.locator(".copyable-frame .katex-display") }).first();
+    await clickBlockAction(dollar, ".block-zoom-btn");
+    const zoom = dollar.locator(".block-zoom-btn").first();
+    const copySource = dollar.locator(".copy-source-btn").first();
+    await expect(zoom).toHaveAttribute("data-label", "Zoom");
+    expect(await zoom.evaluate((el) => getComputedStyle(el, "::before").content)).toContain("Zoom");
+    expect((await zoom.textContent())?.trim()).toBe("");
+    const zoomBox = await zoom.boundingBox();
+    const copyBox = await copySource.boundingBox();
+    expect(zoomBox!.width).toBeGreaterThan(24);
+    expect(zoomBox!.height).toBeGreaterThan(16);
+    expect(Math.abs(zoomBox!.height - copyBox!.height)).toBeLessThanOrEqual(1);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("reading-preview")).toHaveCount(0);
+  }
+});
+
+test("block preview centers the actual content and fit-to-window fills the viewport (R28)", async ({ page }) => {
+  await sendRich(page);
+  const dollar = page.locator(".item-user .md-block").filter({ has: page.locator(".copyable-frame .katex-display") }).first();
+  await clickBlockAction(dollar, ".block-zoom-btn");
+
+  const dialog = page.getByTestId("reading-preview-dialog");
+  await expect(dialog).toHaveAttribute("data-preview-kind", "block");
+  const viewport = await rect(page, ".reading-preview-viewport");
+  const content = page.getByTestId("reading-preview-content");
+  const initial = await content.boundingBox();
+  expect(initial!.width).toBeLessThan(viewport.width - 40);
+  expect(Math.abs((initial!.x - viewport.left) - (viewport.right - (initial!.x + initial!.width)))).toBeLessThanOrEqual(2);
+  expect(Math.abs((initial!.y - viewport.top) - (viewport.bottom - (initial!.y + initial!.height)))).toBeLessThanOrEqual(2);
+
+  await page.getByTestId("reading-fit").click();
+  const fitScale = await page.getByTestId("reading-preview-scale").textContent();
+  const fitPercent = Number.parseInt(fitScale ?? "0", 10);
+  expect(fitPercent).toBeGreaterThan(100);
+  const fitted = await content.boundingBox();
+  expect(Math.max(fitted!.width / viewport.width, fitted!.height / viewport.height)).toBeGreaterThanOrEqual(0.85);
+  expect(Math.abs((fitted!.x - viewport.left) - (viewport.right - (fitted!.x + fitted!.width)))).toBeLessThanOrEqual(2);
+  expect(Math.abs((fitted!.y - viewport.top) - (viewport.bottom - (fitted!.y + fitted!.height)))).toBeLessThanOrEqual(3);
+
+  await page.getByTestId("reading-fit").click();
+  await expect(page.getByTestId("reading-preview-scale")).toHaveText(fitScale ?? "");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("reading-preview")).toHaveCount(0);
+});
+
 // ---------------------------------------------------------------------------
 // Zoom / fullscreen preview
 // ---------------------------------------------------------------------------
