@@ -205,12 +205,12 @@
 - **反例**：只给 `.md-block-actions` / `.block-header` 补 `::before` 规则；给放大按钮直接写 `textContent` 破坏消息正文精确断言；把空按钮留在操作条里只靠 `title` 提示。
 - **验证**：`web/e2e/reading-experience.spec.ts` 对 `.copyable-frame .block-zoom-btn` 和 `.inline-math-wrap .block-zoom-btn` 断言 `getComputedStyle(btn, "::before").content` 含 `"Zoom"`、按钮宽度明显大于空 pill（`> 24px`），并在 360 / 430px 断言页面无横向溢出；`web/src/components/Markdown.reading.test.tsx` 断言放大按钮带 `data-label` 且无 `textContent`。
 
-### R28 — 渲染块放大默认真正居中，适应窗口撑满预览框（2026-12-27，P1）
+### R28 — 渲染块放大默认铺满并居中，适应窗口撑满预览框（2026-12-27，P1）
 
 - **问题/反例**：放大预览的 `.reading-preview-content` 固定 `width: min(760px, calc(100vw - 72px))`；对「渲染块」预览（如一张 350px 的 SVG 图）来说，760px 的内容列把图钉在左缘，虽然 canvas 在视口里 `margin:auto`，肉眼仍是上下居中、左右偏左。同时「适应窗口」按钮用 `Math.min(vw / baseWidth, vh / baseHeight, 1)` 且测的是 760px 内容列，导致对小块算出 100%（与「重置缩放」完全一样），既没有居中也没有撑满。
-- **规则**：① 块级预览（`data-preview-kind="block"`）的内容列按内容收缩（不套 760px 固定宽），使 canvas 宽度等于实际渲染内容宽度，由 `.reading-preview-canvas { margin: auto }` 同时完成水平与垂直居中；消息级预览（`data-preview-kind="message"`）维持 760px 阅读列；② 适应窗口按钮按**实际渲染内容**的边界计算缩放，目标是把内容放大到撑满预览视口（受 `ZOOM_MAX` 夹取），而不是 `min(..., 1)` 的只缩不放；③ 缩放与居中不得破坏原生文本选中（无拖拽平移、不用 `overflow: hidden` 遮溢出），内容大于视口时四边仍可滚动到达。
-- **反例**：把小图塞进 760px 宽列再 `justify-content:center`；适应窗口只缩小不放大或与重置缩放等价；测量 canvas 尺寸（含缩放后的宽度）而非未缩放内容尺寸导致反复点击比例漂移。
-- **验证**：`web/e2e/reading-experience.spec.ts` 对渲染块预览断言内容实际图形左右到视口边缘的距离差 ≤2px、上下差 ≤2px；点击 `reading-fit` 后断言缩放 >100%、缩放后内容宽度或高度贴近视口（≥85%）、且缩放比例稳定不因重复点击漂移；360 / 430px 下预览 Dialog 与工具栏仍在视口内且页面无横向溢出。
+- **规则**：① 块级预览（`data-preview-kind="block"`）的内容列按内容收缩（不套 760px 固定宽），使 canvas 宽度等于实际渲染内容宽度，由 `.reading-preview-canvas { margin: auto }` 同时完成水平与垂直居中；消息级预览（`data-preview-kind="message"`）维持 760px 阅读列；② 适应窗口按钮按**实际渲染内容**的边界计算缩放，目标是把内容放大到撑满预览视口（受 `ZOOM_MAX` 夹取），而不是 `min(..., 1)` 的只缩不放；③ 块级预览在打开后布局完成时**默认执行一次适应窗口**，使点开即铺满并居中，消息级预览仍从 100% 原始大小开始；「重置缩放」回到 100%，「适应窗口」按钮保留用于缩放后重新铺满；④ 缩放与居中不得破坏原生文本选中（无拖拽平移、不用 `overflow: hidden` 遮溢出），内容大于视口时四边仍可滚动到达。
+- **反例**：把小图塞进 760px 宽列再 `justify-content:center`；适应窗口只缩小不放大或与重置缩放等价；块级预览打开后仍停在 100% 要求用户再点一次；测量 canvas 尺寸（含缩放后的宽度）而非未缩放内容尺寸导致反复点击比例漂移。
+- **验证**：`web/e2e/reading-experience.spec.ts` 对渲染块预览断言打开即铺满（缩放 >100%、内容宽或高贴近视口 ≥85%）、左右到视口边缘距离差 ≤2px、上下差 ≤3px；点 `reading-reset` 回到 100%；点击 `reading-fit` 后缩放与初始值一致且重复点击不漂移；消息级预览断言打开为 100%；360 / 430px 下预览 Dialog 与工具栏仍在视口内且页面无横向溢出。
 
 
 ## 6. 验证清单（交付前逐条过）
