@@ -181,6 +181,14 @@ test("IME composition and non-keyboard insertion never trigger the menu", async 
   await page.keyboard.insertText("+");
   await expect(menu(page)).toHaveCount(0);
   await expect(field).toHaveValue("+");
+
+  await field.fill("");
+  await field.focus();
+  await field.evaluate((el) => {
+    document.execCommand("insertText", false, "+");
+  });
+  await expect(menu(page)).toHaveCount(0);
+  await expect(field).toHaveValue("+");
 });
 
 test("pasted + is ordinary text even at a trigger boundary", async ({ page }) => {
