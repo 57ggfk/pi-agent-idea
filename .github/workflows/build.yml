@@ -128,7 +128,7 @@ jobs:
   # attempts) instead of failing the whole workflow on a queue starvation.
   macos-retry:
     needs: [build]
-    if: always() && contains(needs.build.result, 'cancelled')
+    if: always() && needs.build.result == 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -139,6 +139,14 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          # A cancelled macOS leg makes the whole matrix job report
+          # "cancelled"; rerun only that leg, and stop after 2 extra
+          # attempts so a persistent outage cannot loop forever.
+          attempt=${{ github.run_attempt }}
+          if [ "$attempt" -ge 3 ]; then
+            echo "Already on attempt $attempt; stop retrying"
+            exit 0
+          fi
           jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
             --jq '.jobs[] | select(.name == "build (macos-latest)" and .conclusion == "cancelled") | .id')
           if [ -z "$jobs" ]; then
