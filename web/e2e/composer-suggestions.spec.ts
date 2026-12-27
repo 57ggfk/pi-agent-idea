@@ -95,6 +95,20 @@ test("typing or Esc hides the suggestion; a draft prevents it from appearing", a
   await expect(page.locator("[data-testid=item-user]")).toHaveCount(1);
 });
 
+test("typing + hides the suggestion and restores the placeholder", async ({ page }) => {
+  await settleTurn(page);
+  await expect(page.locator(SUGGESTION)).toBeVisible();
+  await expect(page.locator(INPUT)).toHaveAttribute("placeholder", "");
+  await page.locator(INPUT).press("+");
+  await expect(page.getByTestId("plus-menu")).toBeVisible();
+  await expect(page.locator(SUGGESTION)).toHaveCount(0);
+  expect(await page.locator(INPUT).getAttribute("placeholder")).toContain("+");
+  await page.locator(INPUT).press("Escape");
+  await expect(page.getByTestId("plus-menu")).toHaveCount(0);
+  await expect(page.locator(SUGGESTION)).toHaveCount(0);
+  expect(await page.locator(INPUT).getAttribute("placeholder")).toContain("+");
+});
+
 test("with no suggestion, Tab keeps the normal focus cycle", async ({ page }) => {
   await page.locator(INPUT).focus();
   await page.locator(INPUT).press("Tab");

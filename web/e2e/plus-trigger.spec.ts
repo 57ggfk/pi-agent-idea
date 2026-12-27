@@ -2,8 +2,9 @@ import { expect, test, type Page } from "@playwright/test";
 
 /**
  * Issue #17 supplement — typing "+" at a line start / after whitespace opens
- * the existing plus menu and consumes the trigger. The trigger is deliberately
- * narrower than a general "+" shortcut: ordinary prose keeps its plus.
+ * the existing plus menu and keeps the "+" visible in the draft until an item
+ * is executed. The trigger is deliberately narrower than a general "+"
+ * shortcut: ordinary prose keeps its plus.
  */
 
 async function openPage(page: Page) {
@@ -55,16 +56,19 @@ async function pasteText(page: Page, text: string): Promise<boolean> {
   }, text);
 }
 
-test("typing + at the start opens the menu and consumes the trigger", async ({ page }) => {
+test("typing + at the start opens the menu and keeps + visible until dismissed", async ({ page }) => {
   await openPage(page);
   await input(page).click();
   await input(page).press("+");
   await expect(menu(page)).toBeVisible();
-  await expect(input(page)).toHaveValue("");
+  await expect(input(page)).toHaveValue("+");
   await expect(input(page)).toHaveAttribute("data-menu", "plus");
   expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe(
     "composer-input",
   );
+  await input(page).press("Escape");
+  await expect(menu(page)).toHaveCount(0);
+  await expect(input(page)).toHaveValue("+");
 });
 
 test("typing + through an IME-style Shift+= opens the menu", async ({ page }) => {
@@ -76,7 +80,7 @@ test("typing + through an IME-style Shift+= opens the menu", async ({ page }) =>
   // not depend on the keyboard layout reporting key === "+".
   await field.press("Shift+=");
   await expect(menu(page)).toBeVisible();
-  await expect(field).toHaveValue("");
+  await expect(field).toHaveValue("+");
   await expect(field).toHaveAttribute("data-menu", "plus");
 });
 
@@ -93,22 +97,23 @@ test("Shift+= inside ordinary text stays literal", async ({ page }) => {
   await expect(field).toHaveValue("a=");
 });
 
-test("typing + after whitespace or a newline opens the menu without leaving + behind", async ({ page }) => {
+test("typing + after whitespace or a newline opens the menu and keeps + visible", async ({ page }) => {
   await openPage(page);
   const field = input(page);
   await field.fill("hello ");
   await caretAt(page, "hello ".length);
   await field.press("+");
   await expect(menu(page)).toBeVisible();
-  await expect(field).toHaveValue("hello ");
+  await expect(field).toHaveValue("hello +");
   await field.press("Escape");
   await expect(menu(page)).toHaveCount(0);
+  await expect(field).toHaveValue("hello +");
 
   await field.fill("line 1\n");
   await caretAt(page, "line 1\n".length);
   await field.press("+");
   await expect(menu(page)).toBeVisible();
-  await expect(field).toHaveValue("line 1\n");
+  await expect(field).toHaveValue("line 1\n+");
 });
 
 test("a + inside ordinary text or after punctuation stays literal", async ({ page }) => {
@@ -129,7 +134,7 @@ test("a + inside ordinary text or after punctuation stays literal", async ({ pag
   await expect(field).toHaveValue("foo(+");
 });
 
-test("the trigger follows the caret and consumes a selection at a valid boundary", async ({ page }) => {
+test("the trigger follows the caret and keeps + visible at a valid boundary", async ({ page }) => {
   await openPage(page);
   const field = input(page);
 
@@ -137,16 +142,17 @@ test("the trigger follows the caret and consumes a selection at a valid boundary
   await caretAt(page, 6);
   await field.press("+");
   await expect(menu(page)).toBeVisible();
-  await expect(field).toHaveValue("hello world");
-  expect(await field.evaluate((el) => (el as HTMLTextAreaElement).selectionStart)).toBe(6);
-  expect(await field.evaluate((el) => (el as HTMLTextAreaElement).selectionEnd)).toBe(6);
+  await expect(field).toHaveValue("hello +world");
+  expect(await field.evaluate((el) => (el as HTMLTextAreaElement).selectionStart)).toBe(7);
+  expect(await field.evaluate((el) => (el as HTMLTextAreaElement).selectionEnd)).toBe(7);
   await field.press("Escape");
 
+  await field.fill("hello world");
   await caretAt(page, 6, 11);
   await field.press("+");
   await expect(menu(page)).toBeVisible();
-  await expect(field).toHaveValue("hello ");
-  expect(await field.evaluate((el) => (el as HTMLTextAreaElement).selectionStart)).toBe(6);
+  await expect(field).toHaveValue("hello +");
+  expect(await field.evaluate((el) => (el as HTMLTextAreaElement).selectionStart)).toBe(7);
   await field.press("Escape");
 
   await field.fill("hello");
@@ -193,7 +199,7 @@ test("pasted + is ordinary text even at a trigger boundary", async ({ page }) =>
   await expect(field).toHaveValue("hello +");
 });
 
-test("a + typed while the menu is already open closes it and stays literal", async ({ page }) => {
+test("a + typed while the menu is already open closes it and appends a literal +", async ({ page }) => {
   await openPage(page);
   const field = input(page);
   await field.click();
@@ -202,7 +208,7 @@ test("a + typed while the menu is already open closes it and stays literal", asy
   await expect(menu(page)).toBeVisible();
   await field.press("+");
   await expect(menu(page)).toHaveCount(0);
-  await expect(field).toHaveValue("+");
+  await expect(field).toHaveValue("++");
 });
 
 test("typing + closes Options and layers Escape with @ and /", async ({ page }) => {
@@ -217,6 +223,7 @@ test("typing + closes Options and layers Escape with @ and /", async ({ page }) 
   await expect(page.getByTestId("options-menu")).toHaveCount(0);
   await field.press("Escape");
   await expect(menu(page)).toHaveCount(0);
+  await expect(field).toHaveValue("+");
 
   await field.fill("/");
   await caretAt(page, 0);
@@ -226,9 +233,9 @@ test("typing + closes Options and layers Escape with @ and /", async ({ page }) 
   await expect(page.getByTestId("slash-menu")).toHaveCount(0);
   await field.press("Escape");
   await expect(menu(page)).toHaveCount(0);
-  await expect(page.getByTestId("slash-menu")).toBeVisible();
+  await expect(field).toHaveValue("+/");
   await field.press("Escape");
-  await expect(page.getByTestId("slash-menu")).toHaveCount(0);
+  await expect(field).toHaveValue("+/");
 
   await field.fill("@");
   await caretAt(page, 0);
@@ -238,9 +245,9 @@ test("typing + closes Options and layers Escape with @ and /", async ({ page }) 
   await expect(page.getByTestId("file-menu")).toHaveCount(0);
   await field.press("Escape");
   await expect(menu(page)).toHaveCount(0);
-  await expect(page.getByTestId("file-menu")).toBeVisible();
+  await expect(field).toHaveValue("+@");
   await field.press("Escape");
-  await expect(page.getByTestId("file-menu")).toHaveCount(0);
+  await expect(field).toHaveValue("+@");
 });
 
 test("typing + closes the model and thinking pickers", async ({ page }) => {
@@ -255,9 +262,11 @@ test("typing + closes the model and thinking pickers", async ({ page }) => {
   await expect(page.getByTestId("model-popover")).toHaveCount(0);
   await field.press("Escape");
   await expect(menu(page)).toHaveCount(0);
+  await expect(field).toHaveValue("+");
 
   await page.getByTestId("thinking-select").click();
   await expect(page.getByTestId("thinking-menu")).toBeVisible();
+  await field.fill("");
   await field.focus();
   await field.press("+");
   await expect(menu(page)).toBeVisible();

@@ -312,6 +312,15 @@ export default function Composer() {
   // browser mutates the textarea freely; measuring in between makes the box
   // bounce under the candidate window. Resizing resumes on compositionend.
   const composingRef = useRef(false);
+  /** The `+` that opened the menu stays visible in the draft until an item is
+   *  executed (Escape / outside click keep it). JCEF can deliver the same
+   *  `+` twice — once as the keydown we act on, once as a trailing
+   *  `beforeinput`/`input` — so the character layer drops only that exact
+   *  duplicate insertion at the trigger's caret. */
+  const plusCharGuardRef = useRef<{ caret: number; expectedText: string } | null>(null);
+  /** Position of the `+` that opened the current menu, so a menu item can
+   *  remove it before inserting its own content. */
+  const plusTriggerPosRef = useRef<number | null>(null);
   /** Issue #34: undo entries for React-controlled writes (folded pastes,
    *  IME commits, injected drafts) that bypass Chromium's native undo stack. */
   const undoStackRef = useRef(new ComposerUndoStack());
@@ -1286,12 +1295,22 @@ export default function Composer() {
     // A typed `+` opens the menu without a mousedown, so the other composer
     // popovers would otherwise stay open behind it.
     closeComposerOverlays();
+    hideSuggestion();
     setPlusOpen(true);
     setPlusHighlight(0);
     setPlusSubmenu("none");
     setPlusSearch("");
     setPlusSubmenuHighlight(-1);
     void loadSkills();
+  };
+
+  /** Returns the draft with the trigger `+` removed, without committing yet. */
+  const withoutPlusTrigger = (): string => {
+    const pos = plusTriggerPosRef.current;
+    plusTriggerPosRef.current = null;
+    const current = textRef.current;
+    if (pos === null || current[pos] !== "+") return current;
+    return current.slice(0, pos) + current.slice(pos + 1);
   };
 
   /**
@@ -1306,6 +1325,7 @@ export default function Composer() {
   const runPlusItem = (item: PlusMenuItem) => {
     setPlusOpen(false);
     setPlusHighlight(0);
+    const base = withoutPlusTrigger();
     if (item.kind === "attach") {
       // The IDE's own file chooser — see attachFromIde. The browser's file
       // input cannot serve this entry: Chromium hides the path of every
@@ -1317,23 +1337,23 @@ export default function Composer() {
       // The "@" completion menu is the only way to pick a project file in
       // this version — there is no IDE file chooser (that would need a new
       // bridge method, and the feature adds none).
-      insertAtQuery("@");
+      insertAtQuery("@", base);
       return;
     }
     if (item.kind === "skill") {
-      insertSkill(item.label);
+      insertSkill(item.label, base);
       return;
     }
     // A command: pi's built-ins run on the plugin's own surfaces, the rest
     // are inserted as text — the same split the slash menu makes.
     const builtin = BUILTIN_COMMANDS.find((c) => c.name === item.id);
     if (builtin) {
-      applyText("");
+      applyText(base);
       setSlashDismissed(false);
       runBuiltinCommand(builtin.action);
       return;
     }
-    applyText(`/${item.id} `);
+    applyText(base + `/${item.id} `);
     taRef.current?.focus();
   };
 
@@ -1366,18 +1386,19 @@ export default function Composer() {
     setPlusSubmenu("none");
     setPlusSearch("");
     setPlusSubmenuHighlight(-1);
+    const base = withoutPlusTrigger();
     if (item.kind === "skill") {
-      insertSkill(item.label);
+      insertSkill(item.label, base);
       return;
     }
     const builtin = BUILTIN_COMMANDS.find((c) => c.name === item.id);
     if (builtin) {
-      applyText("");
+      applyText(base);
       setSlashDismissed(false);
       runBuiltinCommand(builtin.action);
       return;
     }
-    applyText(`/${item.id} `);
+    applyText(base + `/${item.id} `);
     taRef.current?.focus();
   };
 
@@ -1423,17 +1444,16 @@ export default function Composer() {
    * BEFORE it, never after: a trailing space would put the caret outside the
    * query and the menu would not open at all.
    */
-  const insertAtQuery = (query: string) => {
+  const insertAtQuery = (query: string, base: string = text) => {
     // A draft that already ends in an @-query keeps it: the user asked for
     // the file menu, and their query is the filter they want it filtered by.
     // Appending a second "@" would leave the old query behind as stray text
     // in the message.
-    const existing = AT_QUERY_RE.exec(text);
+    const existing = AT_QUERY_RE.exec(base);
     let next: string;
     if (existing) {
-      next = text;
+      next = base;
     } else {
-      const base = text;
       const needsSeparator = base.length > 0 && !/\s$/.test(base);
       next = base + (needsSeparator ? " " : "") + query;
       applyText(next);
@@ -1462,10 +1482,10 @@ export default function Composer() {
    * those switch pi off the mid-prompt form. So the token goes to the end
    * normally, and to the front when the draft starts with one of those.
    */
-  const insertSkill = (name: string) => {
+  const insertSkill = (name: string, base: string = text) => {
     const token = `/skill:${name} `;
-    const startsWithCommand = /^(\/|!|\$)/.test(text.trimStart());
-    const next = startsWithCommand ? token + text : text + token;
+    const startsWithCommand = /^(\/|!|\$)/.test(base.trimStart());
+    const next = startsWithCommand ? token + base : base + token;
     applyText(next);
     const caret = next.length;
     requestAnimationFrame(() => {
@@ -2069,7 +2089,25 @@ export default function Composer() {
           aria-expanded={plusActive}
           aria-activedescendant={plusActive ? menuSelectedId : undefined}
           onScroll={syncMirrorScroll}
+          onBeforeInput={(e) => {
+            const guard = plusCharGuardRef.current;
+            if (
+              guard &&
+              e.nativeEvent.inputType === "insertText" &&
+              e.nativeEvent.data === "+" &&
+              e.currentTarget.selectionStart === guard.caret
+            ) {
+              e.preventDefault();
+              plusCharGuardRef.current = null;
+            }
+          }}
           onChange={(e) => {
+            const guard = plusCharGuardRef.current;
+            if (guard && e.target.value === guard.expectedText) {
+              plusCharGuardRef.current = null;
+              return;
+            }
+            plusCharGuardRef.current = null;
             setText(e.target.value);
             if (e.target.value !== "") hideSuggestion();
             setHighlightIndex(0);
@@ -2167,6 +2205,7 @@ export default function Composer() {
             }
           }}
           onKeyDown={(e) => {
+            plusTriggerPosRef.current = null;
             // Issue #34: the Composer owns Ctrl+Z only while its textarea has
             // focus. Native typing/paste undo stays with Chromium; controlled
             // writes (folded paste, IME commit, injected drafts) are restored
@@ -2371,12 +2410,22 @@ export default function Composer() {
               repeat: e.repeat,
               plusActive,
             });
-            if (plusTrigger) {
+            if (plusTrigger && !plusActive) {
               e.preventDefault();
-              if (plusTrigger.textChanged) {
-                pendingCaretRef.current = plusTrigger.caret;
-                applyText(plusTrigger.text);
+              // The `+` stays visible in the draft until a menu item runs;
+              // cancel / outside click leaves it for the user to edit.
+              const base = plusTrigger.text;
+              const caret = plusTrigger.caret;
+              const withPlus = base.slice(0, caret) + "+" + base.slice(caret);
+              plusTriggerPosRef.current = caret;
+              if (withPlus !== textRef.current) {
+                pendingCaretRef.current = caret + 1;
+                applyText(withPlus);
               }
+              plusCharGuardRef.current = {
+                caret: caret + 1,
+                expectedText: withPlus,
+              };
               openPlusMenu();
               return;
             }
