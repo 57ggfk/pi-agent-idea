@@ -198,6 +198,20 @@
 - **反例**：只依赖 `e.preventDefault()` 拦截 JCEF 的 `beforeinput`；用全局 `beforeinput` 拦截吞掉所有 `+`；触发时立即删掉 `+` 导致 Esc 后无迹可寻；执行菜单项时把 `+` 留在 `/cmd` 前面；打开 `+` 菜单时保留内联建议使 `placeholder` 保持空。
 - **验证**：`web/e2e/plus-trigger-jcef.spec.ts`（keydown 已 consume 后补发 `beforeinput`/`input("+")` 仍保持菜单打开且只留一个 `+`）、`web/e2e/plus-trigger-lifecycle.spec.ts`（Esc / 点外面保留 `+`，子菜单执行后替换为 `/fix-tests `）、`web/e2e/plus-trigger.spec.ts`（11 项含 IME、菜单已开、粘贴、选区）、`web/e2e/plus-menu.spec.ts`、`web/e2e/composer-suggestions.spec.ts`（有建议时按 `+` 隐藏建议并恢复占位）。
 
+### R27 — 所有 `data-label` 块操作按钮必须显示可见文字（2026-12-27，P1）
+
+- **问题/反例**：放大按钮通过 `btn.dataset.label = i18n.t("markdown.zoom")` 提供文案，但 CSS 的 `::before { content: attr(data-label) }` 只覆盖 `.md-block-actions` 与 `.block-header`。当用户按反馈把放大入口收拢到内联/围栏渲染块原有的操作条（`.copyable-frame > .block-actions`、`.inline-math-wrap > .inline-math-actions`）后，旁边「复制源码 / 复制为图片」有 `textContent`，放大按钮却只剩一个没有文字的空 pill（真机截图可见）。
+- **规则**：① 所有 `.block-action-btn[data-label]` 一律用 `::before { content: attr(data-label); font-size: var(--fs-xs) }` 渲染文案，不依赖按钮所在操作条的容器类名；② 有 `textContent` 的按钮不得同时设置 `data-label`，避免重复文字；③ 可见文字不得写进消息正文 `textContent`（沿用 R17），窄屏下按钮条允许换行或按既有 `data-lane/data-align` 调整，不得用 `overflow: hidden` 掩盖溢出。
+- **反例**：只给 `.md-block-actions` / `.block-header` 补 `::before` 规则；给放大按钮直接写 `textContent` 破坏消息正文精确断言；把空按钮留在操作条里只靠 `title` 提示。
+- **验证**：`web/e2e/reading-experience.spec.ts` 对 `.copyable-frame .block-zoom-btn` 和 `.inline-math-wrap .block-zoom-btn` 断言 `getComputedStyle(btn, "::before").content` 含 `"Zoom"`、按钮宽度明显大于空 pill（`> 24px`），并在 360 / 430px 断言页面无横向溢出；`web/src/components/Markdown.reading.test.tsx` 断言放大按钮带 `data-label` 且无 `textContent`。
+
+### R28 — 渲染块放大默认真正居中，适应窗口撑满预览框（2026-12-27，P1）
+
+- **问题/反例**：放大预览的 `.reading-preview-content` 固定 `width: min(760px, calc(100vw - 72px))`；对「渲染块」预览（如一张 350px 的 SVG 图）来说，760px 的内容列把图钉在左缘，虽然 canvas 在视口里 `margin:auto`，肉眼仍是上下居中、左右偏左。同时「适应窗口」按钮用 `Math.min(vw / baseWidth, vh / baseHeight, 1)` 且测的是 760px 内容列，导致对小块算出 100%（与「重置缩放」完全一样），既没有居中也没有撑满。
+- **规则**：① 块级预览（`data-preview-kind="block"`）的内容列按内容收缩（不套 760px 固定宽），使 canvas 宽度等于实际渲染内容宽度，由 `.reading-preview-canvas { margin: auto }` 同时完成水平与垂直居中；消息级预览（`data-preview-kind="message"`）维持 760px 阅读列；② 适应窗口按钮按**实际渲染内容**的边界计算缩放，目标是把内容放大到撑满预览视口（受 `ZOOM_MAX` 夹取），而不是 `min(..., 1)` 的只缩不放；③ 缩放与居中不得破坏原生文本选中（无拖拽平移、不用 `overflow: hidden` 遮溢出），内容大于视口时四边仍可滚动到达。
+- **反例**：把小图塞进 760px 宽列再 `justify-content:center`；适应窗口只缩小不放大或与重置缩放等价；测量 canvas 尺寸（含缩放后的宽度）而非未缩放内容尺寸导致反复点击比例漂移。
+- **验证**：`web/e2e/reading-experience.spec.ts` 对渲染块预览断言内容实际图形左右到视口边缘的距离差 ≤2px、上下差 ≤2px；点击 `reading-fit` 后断言缩放 >100%、缩放后内容宽度或高度贴近视口（≥85%）、且缩放比例稳定不因重复点击漂移；360 / 430px 下预览 Dialog 与工具栏仍在视口内且页面无横向溢出。
+
 
 ## 6. 验证清单（交付前逐条过）
 
