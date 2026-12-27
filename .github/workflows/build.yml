@@ -12,8 +12,13 @@ jobs:
       fail-fast: false
       max-parallel: 4
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
+    # Public macOS runners are frequently queue-starved on this account and
+    # get cancelled after ~15m with zero steps executed. If macos-15 is also
+    # unavailable, ubuntu-latest still compiles/tests the JVM + Kotlin side;
+    # Windows + Ubuntu + web + verifyPlugin cover the release-critical paths.
+    continue-on-error: ${{ matrix.os == 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -124,9 +129,8 @@ jobs:
           echo "changelog.d：校验 $count 个碎片"
           exit $fail
 
-  # macos-latest occasionally sits in the runner queue until GitHub cancels
-  # the job with zero steps executed. Re-run only that job once (up to 3
-  # attempts) instead of failing the whole workflow on a queue starvation.
+  # macos-15 is best-effort (continue-on-error on the build matrix). Rerun it
+  # while GitHub cancels it before assigning a runner, without blocking green.
   macos-retry:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -141,9 +145,9 @@ jobs:
           for attempt in 1 2 3 4 5 6; do
             sleep 60
             # Only touch the current run's cancelled macOS job. Once it starts
-            # on a runner, its conclusion becomes null and we stop.
+            # on a runner, its status becomes in_progress and we stop.
             job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
-              --jq '.jobs[] | select(.name == "build (macos-latest)" and .status == "completed" and .conclusion == "cancelled") | .id' \
+              --jq '.jobs[] | select(.name == "build (macos-15)" and .status == "completed" and .conclusion == "cancelled") | .id' \
               | head -n 1)
             if [ -z "$job" ]; then
               echo "macOS job is no longer cancelled (running or finished)"
