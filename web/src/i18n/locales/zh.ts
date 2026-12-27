@@ -114,7 +114,7 @@ export const zh: Dict = {
   "composer.menu.files": "文件",
   "composer.retry": "重试",
   "composer.retrying": "正在重试…",
-  "composer.placeholder": "给 pi 发消息…（/ 命令，@ 文件）",
+  "composer.placeholder": "给 pi 发消息…（/ 命令，@ 文件，+ 菜单）",
   "composer.attach": "添加图片",
   "composer.stop": "停止当前运行",
   "composer.compact": "压缩会话上下文",
@@ -604,6 +604,7 @@ export const zh: Dict = {
   "reading.zoomIn": "放大",
   "reading.zoomOut": "缩小",
   "reading.reset": "重置缩放",
+  "reading.fit": "适应窗口",
   "reading.close": "关闭",
 
   // -- provider credentials（012 US5/US6）--------------------------------------

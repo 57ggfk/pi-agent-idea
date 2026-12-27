@@ -627,7 +627,12 @@ button {
   transition: opacity 0.12s ease-in-out, visibility 0s linear 0.12s;
 }
 
-.md-block-actions .block-action-btn::before {
+/* 2026-12-27: the Zoom button in a code-block header also carries its label
+   through `data-label` (the header bar was built after the `::before` rule
+   only targeted `.md-block-actions`). Apply the label rendering to every
+   block action button so a label-less pill never appears. */
+.md-block-actions .block-action-btn::before,
+.block-header .block-action-btn::before {
   content: attr(data-label);
   font-size: var(--fs-xs);
 }
@@ -2203,6 +2208,11 @@ button {
   min-height: 0;
   min-width: 0;
   overflow: auto;
+  /* 2026-12-27: center the zoomed column. `display:flex` + a child with
+     `margin:auto` centers WITHOUT clipping the start edge when the content is
+     larger than the viewport (unlike `justify-content:center`, which strands
+     the top-left of oversized content out of scroll reach). */
+  display: flex;
   overscroll-behavior: contain;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -2212,6 +2222,7 @@ button {
 .reading-preview-canvas {
   position: relative;
   min-width: 0;
+  margin: auto;
 }
 
 .reading-preview-content {

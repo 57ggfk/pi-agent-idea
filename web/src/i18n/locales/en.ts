@@ -113,7 +113,7 @@ export const en = {
   "composer.menu.files": "files",
   "composer.retry": "Retry",
   "composer.retrying": "Retrying…",
-  "composer.placeholder": "Message pi… (/ for commands, @ for files)",
+  "composer.placeholder": "Message pi… (/ for commands, @ for files, + for menu)",
   "composer.attach": "Attach images",
   "composer.stop": "Stop the current run",
   "composer.compact": "Compact the conversation context",
@@ -616,6 +616,7 @@ export const en = {
   "reading.zoomIn": "Zoom in",
   "reading.zoomOut": "Zoom out",
   "reading.reset": "Reset zoom",
+  "reading.fit": "Fit to window",
   "reading.close": "Close",
 
   // -- provider credentials (012 US5/US6; /login-style form rework) ------------

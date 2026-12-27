@@ -110,7 +110,7 @@ test("edit tool call renders a foldable diff preview", async ({ page }) => {
   await expect(diff.locator(".diff-show-all")).toHaveCount(0);
 });
 
-test("write tool call shows its content unfolded and folds from the head", async ({ page }) => {
+test("write tool call starts folded and unfolds from the head", async ({ page }) => {
   // ?panel=1 的 scripted run 里有一条权威形状的 write（src/feature.ts）。
   await gotoWithRunningPi(page, "/?panel=1&pistate=1");
   await page.getByTestId("composer-input").fill("write a file");
@@ -120,7 +120,11 @@ test("write tool call shows its content unfolded and folds from the head", async
 
   const diff = writeCard.locator(".tool-diff");
   const head = writeCard.locator(".tool-card-head");
-  // write 默认展开：新文件的内容就是要看的东西。
+  // write 默认折叠：和 edit 一样，避免一次写文件就把会话铺长。
+  await expect(head).toHaveAttribute("aria-expanded", "false");
+  await expect(diff.locator(".diff-line")).toHaveCount(0);
+
+  await writeCard.locator(".tool-name").click();
   await expect(head).toHaveAttribute("aria-expanded", "true");
   await expect(diff.locator(".diff-line.diff-add").first()).toContainText("export const feature = true;");
   await expect(writeCard.locator(".tool-output")).toHaveCount(0);

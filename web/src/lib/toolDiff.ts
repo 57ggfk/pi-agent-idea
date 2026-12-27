@@ -91,11 +91,11 @@ export function toolDiffFor(toolName: string, argsJson: string): ToolDiff | null
 }
 
 /**
- * 默认折叠与否：edit 默认折叠（小改动不该把会话挤开），
- * write 默认展开（新文件的内容就是要看的东西）。
+ * 默认折叠与否：edit / write 都默认折叠，
+ * 避免一次写文件就把整段 diff 铺开会话。
  */
 export function defaultDiffFolded(toolName: string): boolean {
-  return toolName.toLowerCase() === "edit";
+  return toolName.toLowerCase() === "edit" || toolName.toLowerCase() === "write";
 }
 
 /** 成功时输出块只是「Successfully wrote to …」这类零信息文案，不渲染。 */

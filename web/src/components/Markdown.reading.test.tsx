@@ -29,7 +29,6 @@ const RICH = [
   "$$",
 ].join("\n");
 
-let copied: string[] = [];
 const roots: Array<{ root: Root; container: HTMLElement }> = [];
 
 async function waitFor(fn: () => void | Promise<void>, timeoutMs = 4000): Promise<void> {
@@ -77,33 +76,11 @@ function blockBySelector(container: HTMLElement, selector: string): HTMLElement 
   return block!;
 }
 
-async function clickCopy(button: HTMLButtonElement): Promise<string> {
-  copied = [];
-  button.click();
-  await waitFor(() => {
-    const flash = button.classList.contains("copy-markdown-btn")
-      ? button.getAttribute("data-label")
-      : button.textContent;
-    expect(flash).toBe("✓");
-  });
-  expect(copied).toHaveLength(1);
-  return copied[0];
-}
-
 beforeAll(async () => {
   await initI18n("en", "en");
-  Object.defineProperty(navigator, "clipboard", {
-    value: {
-      writeText: async (text: string) => {
-        copied.push(text);
-      },
-    },
-    configurable: true,
-  });
 });
 
 beforeEach(() => {
-  copied = [];
   usePiStore.setState({ readingPreview: null });
 });
 
@@ -114,57 +91,35 @@ afterEach(() => {
   }
 });
 
-describe("block-level Copy Markdown", () => {
-  it("copies the exact original source for paragraph, table, code fence, SVG, LaTeX and $$ blocks", async () => {
+describe("block-level Copy Markdown is retired", () => {
+  it("offers no block-level Copy Markdown button on any block", async () => {
     const container = mount(RICH);
     await ready(container);
+    expect(container.querySelector(".copy-markdown-btn")).toBeNull();
+  });
 
-    const paragraph = blockByText(container, "Intro paragraph");
-    expect(await clickCopy(paragraph.querySelector<HTMLButtonElement>(".copy-markdown-btn")!)).toBe(
-      "Intro paragraph with **bold**.",
-    );
-
-    const table = blockBySelector(container, ".md-block:has(table)");
-    expect(await clickCopy(table.querySelector<HTMLButtonElement>(".copy-markdown-btn")!)).toBe(
-      "| Column A | Column B |\n| --- | --- |\n| one | two |",
-    );
-
-    const tsShell = container.querySelector<HTMLElement>(".block-shell:has(code.language-ts)")!;
-    expect(await clickCopy(tsShell.querySelector<HTMLButtonElement>(".copy-markdown-btn")!)).toBe(
-      "```ts\nconst x = 1;\n```",
-    );
-
+  it("fenced render blocks keep Copy as Image only; inline $$ keeps Copy Source", async () => {
+    const container = mount(RICH);
+    await ready(container);
     const svgShell = container.querySelector<HTMLElement>(".block-shell:has(.svg-figure)")!;
-    const svgMarkdown = await clickCopy(svgShell.querySelector<HTMLButtonElement>(".copy-markdown-btn")!);
-    expect(svgMarkdown).toContain("```svg\n<svg");
-    expect(svgMarkdown.endsWith("</svg>\n```")).toBe(true);
-    const svgSource = await clickCopy(svgShell.querySelector<HTMLButtonElement>(".copy-source-btn")!);
-    expect(svgSource).toContain("<svg");
-    expect(svgSource).not.toContain("```svg");
-    expect(svgSource).not.toBe(svgMarkdown);
+    expect(svgShell.querySelector(".copy-image-btn")).toBeTruthy();
+    expect(svgShell.querySelector(".copy-source-btn")).toBeNull();
 
     const latexShell = container.querySelector<HTMLElement>(".block-shell:has(.latex-figure)")!;
-    const latexMarkdown = await clickCopy(latexShell.querySelector<HTMLButtonElement>(".copy-markdown-btn")!);
-    expect(latexMarkdown).toBe("```latex\nE = mc^2\n```");
-    const latexSource = await clickCopy(latexShell.querySelector<HTMLButtonElement>(".copy-source-btn")!);
-    expect(latexSource).toBe("E = mc^2");
-    expect(latexSource).not.toBe(latexMarkdown);
+    expect(latexShell.querySelector(".copy-image-btn")).toBeTruthy();
+    expect(latexShell.querySelector(".copy-source-btn")).toBeNull();
 
     const dollarBlock = blockBySelector(container, ".md-block:has(.copyable-frame .katex-display)");
-    const dollarMarkdown = await clickCopy(dollarBlock.querySelector<HTMLButtonElement>(".copy-markdown-btn")!);
-    expect(dollarMarkdown).toBe("$$\n\\sum_{i=1}^n i\n$$");
-    const dollarSource = await clickCopy(dollarBlock.querySelector<HTMLButtonElement>(".copy-source-btn")!);
-    expect(dollarSource).toBe("\\sum_{i=1}^n i");
-    expect(dollarSource).not.toContain("$$");
+    expect(dollarBlock.querySelector(".copy-source-btn")).toBeTruthy();
   });
 });
 
 describe("zoom entries", () => {
-  it("offers zoom on renderable Markdown blocks and whole rendered graphic blocks", async () => {
+  it("offers zoom on rendered graphic blocks and inline $$, not on plain paragraph/table", async () => {
     const container = mount(RICH);
     await ready(container);
-    expect(blockByText(container, "Intro paragraph").querySelector(".block-zoom-btn")).toBeTruthy();
-    expect(blockBySelector(container, ".md-block:has(table)").querySelector(".block-zoom-btn")).toBeTruthy();
+    expect(blockByText(container, "Intro paragraph").querySelector(".block-zoom-btn")).toBeNull();
+    expect(blockBySelector(container, ".md-block:has(table)").querySelector(".block-zoom-btn")).toBeNull();
     expect(container.querySelector(".block-shell:has(.svg-figure) .block-zoom-btn")).toBeTruthy();
     expect(container.querySelector(".block-shell:has(.latex-figure) .block-zoom-btn")).toBeTruthy();
     expect(
@@ -183,22 +138,11 @@ describe("zoom entries", () => {
     shell.querySelector<HTMLButtonElement>(".code-source-btn")!.click();
     await waitFor(() => expect(shell.querySelector(".latex-figure")).toBeNull());
     expect(shell.querySelector(".block-zoom-btn")).toBeNull();
-    expect(shell.querySelector(".copy-markdown-btn")).toBeTruthy();
+    expect(shell.querySelector(".copy-markdown-btn")).toBeNull();
 
     shell.querySelector<HTMLButtonElement>(".code-source-btn")!.click();
     await waitFor(() => expect(shell.querySelector(".latex-figure")).toBeTruthy());
     expect(shell.querySelector(".block-zoom-btn")).toBeTruthy();
-  });
-
-  it("clicking a block zoom button opens a clean block preview", async () => {
-    const container = mount(RICH);
-    await ready(container);
-    blockByText(container, "Intro paragraph").querySelector<HTMLButtonElement>(".block-zoom-btn")!.click();
-    const preview = usePiStore.getState().readingPreview;
-    expect(preview).not.toBeNull();
-    expect(preview?.kind).toBe("block");
-    expect(preview?.html).toContain("Intro paragraph with <strong>bold</strong>.");
-    expect(preview?.html).not.toContain("block-actions");
   });
 });
 

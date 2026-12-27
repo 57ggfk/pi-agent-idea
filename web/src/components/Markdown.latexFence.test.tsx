@@ -151,28 +151,27 @@ describe("复制为图片（047 复用）", () => {
   });
 });
 
-describe("复制源码（052）", () => {
-  it("fenced LaTeX block offers a copy-source entry alongside copy-as-image", async () => {
+describe("复制源码（052 修订）", () => {
+  it("fenced LaTeX block offers no separate copy-source; the plain Copy is the source", async () => {
     const { container } = mount(`\`\`\`latex\n${MATH_SRC}\n\`\`\``);
     await rendered(container);
     const actions = container.querySelector(".block-actions");
-    expect(actions?.querySelector(".copy-source-btn")).toBeTruthy();
+    // 2026-12-27：围栏块的「复制」本身就复制源码，不再单挂「复制源码」。
+    expect(actions?.querySelector(".copy-source-btn")).toBeNull();
     expect(actions?.querySelector(".copy-image-btn")).toBeTruthy();
-    // 源码按钮在图片按钮**左边**（文本 → 渲染结果，顺序同消息）。
-    const children = Array.from(actions!.querySelectorAll(".copy-source-btn, .copy-image-btn"));
-    expect(children[0]?.classList.contains("copy-source-btn")).toBe(true);
+    expect(actions?.querySelector(".code-copy-btn")).toBeTruthy();
   });
 
-  it("clicking copy-source puts the original LaTeX into the clipboard", async () => {
+  it("clicking the fenced plain Copy flashes the source-copy feedback", async () => {
     const { container } = mount(`\`\`\`latex\nE = mc^2\n\`\`\``);
     await rendered(container);
-    const btn = container.querySelector<HTMLButtonElement>(".copy-source-btn");
+    const btn = container.querySelector<HTMLButtonElement>(".code-copy-btn");
     expect(btn).toBeTruthy();
     btn!.click();
     await waitFor(() => expect(btn!.textContent).toBe("✓"));
   });
 
-  it("bare inline $$…$$ display block also gets the copy-source entry", async () => {
+  it("bare inline $$…$$ display block still gets the copy-source entry", async () => {
     const { container } = mount(`$$\nE = mc^2\n$$`);
     await waitFor(() => expect(container.querySelector(".katex-display")).toBeTruthy());
     const frame = container.querySelector(".copyable-frame");
@@ -181,12 +180,16 @@ describe("复制源码（052）", () => {
     expect(frame?.querySelector(".copy-image-btn")).toBeTruthy();
   });
 
-  it("copy-source disappears when the figure is removed (source mode)", async () => {
+  it("source mode removes zoom and copy-image but keeps the plain Copy", async () => {
     const { container } = mount(`\`\`\`latex\n${MATH_SRC}\n\`\`\``);
     await rendered(container);
-    expect(container.querySelector(".copy-source-btn")).toBeTruthy();
+    const shell = container.querySelector(".block-shell");
+    expect(shell?.querySelector(".block-zoom-btn")).toBeTruthy();
+    expect(shell?.querySelector(".copy-image-btn")).toBeTruthy();
     container.querySelector<HTMLButtonElement>(".code-source-btn")!.click();
     await waitFor(() => expect(container.querySelector(".latex-figure")).toBeNull());
-    expect(container.querySelector(".copy-source-btn")).toBeNull();
+    expect(shell?.querySelector(".block-zoom-btn")).toBeNull();
+    expect(shell?.querySelector(".copy-image-btn")).toBeNull();
+    expect(shell?.querySelector(".code-copy-btn")).toBeTruthy();
   });
 });

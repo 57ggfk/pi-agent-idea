@@ -78,9 +78,23 @@ async function clickBlockAction(block: Locator, selector: string) {
   // Rendered formulas live inside a hover-only `.copyable-frame`; hovering
   // the outer `.md-block` can land beside the formula and never reveal it.
   const frame = block.locator(".copyable-frame").first();
-  if ((await frame.count()) > 0) await frame.hover();
+  const inlineWrap = block.locator(".inline-math-wrap").first();
+  const revealRoot = (await frame.count()) > 0 ? frame : inlineWrap;
+  if ((await revealRoot.count()) > 0) {
+    await revealRoot.hover();
+    // The bar reveals after a short dwell (wireBlockActions) so an in-flight
+    // click on a link never gets stolen; clicking before it is interactive
+    // makes Playwright wait on pointer-events and time out. Wait for the
+    // reveal class before clicking — and re-hover after any scroll, because
+    // scrollIntoViewIfNeeded can move the frame out from under the pointer.
+    await expect(revealRoot).toHaveClass(/is-actions-visible/, { timeout: 5_000 });
+  }
   const button = block.locator(selector).first();
   await button.scrollIntoViewIfNeeded();
+  if ((await revealRoot.count()) > 0) {
+    await revealRoot.hover();
+    await expect(revealRoot).toHaveClass(/is-actions-visible/, { timeout: 5_000 });
+  }
   await expect(button).toBeVisible();
   await button.click();
   return button;
@@ -200,57 +214,49 @@ test.beforeEach(async ({ page }) => {
 // Markdown copy
 // ---------------------------------------------------------------------------
 
-test("block-level Copy Markdown is exact for every block type in user and agent messages", async ({ page }) => {
+test("block-level Copy Markdown is retired; fenced Copy is the source and inline $$ keeps Copy Source", async ({
+  page,
+}) => {
   await sendRich(page);
 
   for (const role of ["user", "assistant"] as const) {
     const root = richItem(page, role);
 
     const paragraph = root.locator(".md-block").filter({ has: page.locator("p", { hasText: "Reading sample" }) }).first();
-    await expect(paragraph.locator(".copy-markdown-btn")).toHaveAttribute("data-label", "Copy Markdown");
-    await clickCopyAction(paragraph, ".copy-markdown-btn");
-    await expect.poll(() => readClipboard(page)).toBe("Reading sample SELECT_ME.");
+    await expect(paragraph.locator(".copy-markdown-btn")).toHaveCount(0);
 
     const table = root.locator(".md-block").filter({ has: page.locator("table") }).first();
-    await clickCopyAction(table, ".copy-markdown-btn");
-    await expect.poll(() => readClipboard(page)).toBe("| A | B |\n| --- | --- |\n| 1 | 2 |");
+    await expect(table.locator(".copy-markdown-btn")).toHaveCount(0);
 
     const ts = root.locator(".block-shell").filter({ has: page.locator("code.language-ts") }).first();
-    await clickCopyAction(ts, ".copy-markdown-btn");
-    await expect.poll(() => readClipboard(page)).toBe("```ts\nconst answer = 42;\n```");
+    await expect(ts.locator(".copy-markdown-btn")).toHaveCount(0);
     await expect(ts.locator(".block-zoom-btn")).toHaveCount(0);
 
     const mermaid = root.locator(".block-shell").filter({ has: page.locator(".mermaid-figure") }).first();
     await expect(mermaid.locator(".mermaid-figure svg")).toHaveCount(1);
-    await clickCopyAction(mermaid, ".copy-markdown-btn");
-    await expect.poll(() => readClipboard(page)).toBe("```mermaid\ngraph TD;\n  A --> B;\n```");
-    await clickCopyAction(mermaid, ".copy-source-btn");
-    const mermaidSource = await readClipboard(page);
-    expect(mermaidSource).toContain("graph TD;");
-    expect(mermaidSource).not.toContain("```mermaid");
+    // Fenced blocks: the plain Copy button already copies the fenced source.
+    await expect(mermaid.locator(".copy-markdown-btn")).toHaveCount(0);
+    await expect(mermaid.locator(".copy-source-btn")).toHaveCount(0);
+    await clickCopyAction(mermaid, ".code-copy-btn");
+    await expect.poll(() => readClipboard(page)).toBe("graph TD;\n  A --> B;");
 
     const svg = root.locator(".block-shell").filter({ has: page.locator(".svg-figure") }).first();
     await expect(svg.locator(".svg-figure svg")).toHaveCount(1);
-    await clickCopyAction(svg, ".copy-markdown-btn");
-    const svgMarkdown = await readClipboard(page);
-    expect(svgMarkdown).toContain("```svg\n<svg");
-    expect(svgMarkdown.endsWith("</svg>\n```")).toBe(true);
-    await clickCopyAction(svg, ".copy-source-btn");
+    await expect(svg.locator(".copy-markdown-btn")).toHaveCount(0);
+    await expect(svg.locator(".copy-source-btn")).toHaveCount(0);
+    await clickCopyAction(svg, ".code-copy-btn");
     const svgSource = await readClipboard(page);
     expect(svgSource).toContain("<svg");
-    expect(svgSource).not.toContain("```svg");
-    expect(svgSource).not.toBe(svgMarkdown);
 
     const latex = root.locator(".block-shell").filter({ has: page.locator(".latex-figure") }).first();
     await expect(latex.locator(".latex-figure .katex")).toHaveCount(1);
-    await clickCopyAction(latex, ".copy-markdown-btn");
-    await expect.poll(() => readClipboard(page)).toBe("```latex\nE = mc^2\n```");
-    await clickCopyAction(latex, ".copy-source-btn");
+    await expect(latex.locator(".copy-markdown-btn")).toHaveCount(0);
+    await expect(latex.locator(".copy-source-btn")).toHaveCount(0);
+    await clickCopyAction(latex, ".code-copy-btn");
     await expect.poll(() => readClipboard(page)).toBe("E = mc^2");
 
     const dollar = root.locator(".md-block").filter({ has: page.locator(".copyable-frame .katex-display") }).first();
-    await clickCopyAction(dollar, ".copy-markdown-btn");
-    await expect.poll(() => readClipboard(page)).toBe("$$\n\\sum_{i=1}^{2} i\n$$");
+    await expect(dollar.locator(".copy-markdown-btn")).toHaveCount(0);
     await clickCopyAction(dollar, ".copy-source-btn");
     await expect.poll(() => readClipboard(page)).toBe("\\sum_{i=1}^{2} i");
   }
@@ -292,8 +298,8 @@ test("all renderable blocks and whole messages open zoom; controls, mask, ESC an
     const dollar = root.locator(".md-block").filter({ has: page.locator(".copyable-frame .katex-display") }).first();
     const ts = root.locator(".block-shell").filter({ has: page.locator("code.language-ts") }).first();
 
-    await expect(paragraph.locator(".block-zoom-btn")).toHaveCount(1);
-    await expect(table.locator(".block-zoom-btn")).toHaveCount(1);
+    await expect(paragraph.locator(".block-zoom-btn")).toHaveCount(0);
+    await expect(table.locator(".block-zoom-btn")).toHaveCount(0);
     await expect(mermaid.locator(".block-zoom-btn")).toHaveCount(1);
     await expect(svg.locator(".block-zoom-btn")).toHaveCount(1);
     await expect(latex.locator(".block-zoom-btn")).toHaveCount(1);
@@ -301,8 +307,6 @@ test("all renderable blocks and whole messages open zoom; controls, mask, ESC an
     await expect(ts.locator(".block-zoom-btn")).toHaveCount(0);
 
     for (const [block, selector, marker] of [
-      [paragraph, ".block-zoom-btn", "Reading sample"],
-      [table, ".block-zoom-btn", "table"],
       [mermaid, ".block-zoom-btn", ".mermaid-figure svg"],
       [svg, ".block-zoom-btn", ".svg-figure svg"],
       [latex, ".block-zoom-btn", ".latex-figure .katex"],
@@ -312,8 +316,7 @@ test("all renderable blocks and whole messages open zoom; controls, mask, ESC an
       const dialog = page.getByTestId("reading-preview-dialog");
       await expect(dialog).toBeVisible();
       await expect(dialog).toHaveAttribute("data-preview-kind", "block");
-      if (marker === "table") await expect(dialog.locator("table")).toHaveCount(1);
-      else if (marker.startsWith(".")) await expect(dialog.locator(marker)).toHaveCount(1);
+      if (marker.startsWith(".")) await expect(dialog.locator(marker)).toHaveCount(1);
       else await expect(dialog).toContainText(marker);
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("reading-preview")).toHaveCount(0);
@@ -334,14 +337,14 @@ test("all renderable blocks and whole messages open zoom; controls, mask, ESC an
   await latex.locator(".code-source-btn").click();
   await expect(latex.locator(".latex-figure")).toHaveCount(0);
   await expect(latex.locator(".block-zoom-btn")).toHaveCount(0);
-  await expect(latex.locator(".copy-markdown-btn")).toHaveCount(1);
+  await expect(latex.locator(".copy-markdown-btn")).toHaveCount(0);
   await latex.locator(".code-source-btn").click();
   await expect(latex.locator(".latex-figure")).toHaveCount(1);
   await expect(latex.locator(".block-zoom-btn")).toHaveCount(1);
 
   // Zoom controls, reset, content-click, mask-close and text copy at 150%.
-  const table = page.locator(".item-user .md-block").filter({ has: page.locator("table") }).first();
-  await clickBlockAction(table, ".block-zoom-btn");
+  const latexBlock = page.locator(".item-user .block-shell").filter({ has: page.locator(".latex-figure") }).first();
+  await clickBlockAction(latexBlock, ".block-zoom-btn");
   const dialog = page.getByTestId("reading-preview-dialog");
   await expect(page.getByTestId("reading-preview-scale")).toHaveText("100%");
   const content = page.getByTestId("reading-preview-content");
@@ -461,8 +464,10 @@ test("selection toolbar copies exactly and quotes into the composer without over
   await ts.scrollIntoViewIfNeeded();
   await selectSubstring(page, assistantRoot, "const answer = 42;");
   await expect(toolbar).toBeVisible();
-  await clickCopyAction(ts, ".copy-markdown-btn");
-  await expect.poll(() => readClipboard(page)).toBe("```ts\nconst answer = 42;\n```");
+  // 2026-12-27: 块级「复制 Markdown」已退役；围栏块的「复制」就是复制源码。
+  await clickCopyAction(ts, ".code-copy-btn");
+  // 围栏「复制」复制的是代码源码（marked 补的结尾换行已去掉）。
+  await expect.poll(() => readClipboard(page)).toBe("const answer = 42;");
   await expect(toolbar).toHaveCount(0);
 
   // Composer text selection never opens the message selection toolbar.
@@ -484,8 +489,8 @@ test("360px and 430px: preview, selection toolbar and page stay inside the windo
       .poll(async () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth))
       .toBeLessThanOrEqual(0);
 
-    const table = page.locator(".item-user .md-block").filter({ has: page.locator("table") }).first();
-    await clickBlockAction(table, ".block-zoom-btn");
+    const latexBlock = page.locator(".item-user .block-shell").filter({ has: page.locator(".latex-figure") }).first();
+    await clickBlockAction(latexBlock, ".block-zoom-btn");
     const dialog = page.getByTestId("reading-preview-dialog");
     await expect(dialog).toBeVisible();
     const box = await rect(page, '[data-testid="reading-preview-dialog"]');
