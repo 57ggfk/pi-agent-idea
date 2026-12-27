@@ -7,6 +7,7 @@ on:
 
 jobs:
   build:
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -30,17 +31,17 @@ jobs:
       # IntelliJ IDEA Community artifact (see build.gradle.kts).
       - name: Build and test
         if: runner.os != 'Windows'
-        run: ./gradlew build --console=plain
+        run: ./gradlew build --console=plain --no-daemon --max-workers=2
 
       - name: Build and test
         if: runner.os == 'Windows'
-        run: .\gradlew.bat build --console=plain
+        run: .\gradlew.bat build --console=plain --no-daemon --max-workers=2
 
       # Marketplace rejection-criteria check (compatibility + internal API
       # usage) — once on the fastest leg is enough.
       - name: Verify plugin
         if: runner.os == 'Linux'
-        run: ./gradlew verifyPlugin --console=plain
+        run: ./gradlew verifyPlugin --console=plain --no-daemon --max-workers=2
 
       - name: Upload test reports
         if: always()
@@ -52,6 +53,7 @@ jobs:
 
   web:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -80,6 +82,7 @@ jobs:
   # fragment would only bite on release day, so validate it on every push.
   changelog:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 

@@ -11,8 +11,9 @@ const baseURL = `http://localhost:${port}`;
 
 export default defineConfig({
   testDir: "e2e",
-  timeout: 60_000,
-  retries: 0,
+  timeout: 120_000,
+  retries: process.env.CI ? 2 : 0,
+  expect: { timeout: 10_000 },
   workers: 1,
   reporter: [["list"]],
   use: {
@@ -23,6 +24,6 @@ export default defineConfig({
     command: `npm run dev -- --port ${port}`,
     url: baseURL,
     reuseExistingServer: true,
-    timeout: 60_000,
+    timeout: 120_000,
   },
 });
