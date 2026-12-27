@@ -27,11 +27,24 @@ export default function ReadingPreview() {
   const contentRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const autoFitRef = useRef(false);
+
+  const computeFitScale = useCallback(() => {
+    const content = contentRef.current;
+    const viewport = viewportRef.current;
+    if (!content || !viewport) return null;
+    const style = getComputedStyle(viewport);
+    const vw = viewport.clientWidth - parseFloat(style.borderLeftWidth || "0") - parseFloat(style.borderRightWidth || "0") - 6;
+    const vh = viewport.clientHeight - parseFloat(style.borderTopWidth || "0") - parseFloat(style.borderBottomWidth || "0") - 6;
+    const baseWidth = Math.max(content.offsetWidth, content.scrollWidth, 1);
+    const baseHeight = Math.max(content.offsetHeight, content.scrollHeight, 1);
+    if (vw <= 0 || vh <= 0 || baseWidth <= 0 || baseHeight <= 0) return null;
+    return clampScale(Math.min(vw / baseWidth, vh / baseHeight));
+  }, []);
 
   useEffect(() => {
     if (!payload) return;
     previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setScale(1);
     return () => {
       previousFocusRef.current?.focus?.();
       previousFocusRef.current = null;
@@ -42,6 +55,14 @@ export default function ReadingPreview() {
     if (!payload) return;
     dialogRef.current?.focus();
   }, [payload]);
+
+  // R28: rendered-block previews open fit-to-window (centered by the canvas
+  // margin:auto), while whole-message previews stay at 100% for reading.
+  useLayoutEffect(() => {
+    if (!payload) return;
+    autoFitRef.current = payload.kind === "block";
+    setScale(autoFitRef.current ? computeFitScale() ?? 1 : 1);
+  }, [payload, computeFitScale]);
 
   const syncCanvas = useCallback(() => {
     const content = contentRef.current;
@@ -59,26 +80,25 @@ export default function ReadingPreview() {
   }, [payload, scale, syncCanvas]);
 
   const fitToWindow = useCallback(() => {
-    const content = contentRef.current;
-    const viewport = viewportRef.current;
-    if (!content || !viewport) return;
-    const style = getComputedStyle(viewport);
-    const vw = viewport.clientWidth - parseFloat(style.borderLeftWidth || "0") - parseFloat(style.borderRightWidth || "0") - 6;
-    const vh = viewport.clientHeight - parseFloat(style.borderTopWidth || "0") - parseFloat(style.borderBottomWidth || "0") - 6;
-    const baseWidth = Math.max(content.offsetWidth, content.scrollWidth, 1);
-    const baseHeight = Math.max(content.offsetHeight, content.scrollHeight, 1);
-    if (baseWidth <= 0 || baseHeight <= 0) return;
-    setScale(clampScale(Math.min(vw / baseWidth, vh / baseHeight)));
-  }, []);
+    autoFitRef.current = true;
+    const fit = computeFitScale();
+    if (fit !== null) setScale(fit);
+  }, [computeFitScale]);
 
   useEffect(() => {
     if (!payload) return;
     const content = contentRef.current;
     if (!content || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => syncCanvas());
+    const observer = new ResizeObserver(() => {
+      if (autoFitRef.current) {
+        const fit = computeFitScale();
+        if (fit !== null) setScale(fit);
+      }
+      syncCanvas();
+    });
     observer.observe(content);
     return () => observer.disconnect();
-  }, [payload, syncCanvas]);
+  }, [payload, syncCanvas, computeFitScale]);
 
   useEffect(() => {
     if (!payload) return;
@@ -125,6 +145,7 @@ export default function ReadingPreview() {
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) {
         event.preventDefault();
+        autoFitRef.current = false;
         setScale((current) => scaleByWheel(current, event.deltaY));
         return;
       }
@@ -140,7 +161,10 @@ export default function ReadingPreview() {
 
   if (!payload) return null;
 
-  const zoomStep = (delta: number) => setScale((current) => clampScale(current + delta));
+  const zoomStep = (delta: number) => {
+    autoFitRef.current = false;
+    setScale((current) => clampScale(current + delta));
+  };
 
   return createPortal(
     <div
@@ -206,7 +230,10 @@ export default function ReadingPreview() {
             data-testid="reading-reset"
             aria-label={t("reading.reset")}
             title={t("reading.reset")}
-            onClick={() => setScale(1)}
+            onClick={() => {
+              autoFitRef.current = false;
+              setScale(1);
+            }}
           >
             <Icon name="refresh" className="ic-sm" />
           </button>

@@ -310,21 +310,29 @@ test("block preview centers the actual content and fit-to-window fills the viewp
   const viewport = await rect(page, ".reading-preview-viewport");
   const content = page.getByTestId("reading-preview-content");
   const initial = await content.boundingBox();
-  expect(initial!.width).toBeLessThan(viewport.width - 40);
+  const initialScale = await page.getByTestId("reading-preview-scale").textContent();
+  const initialPercent = Number.parseInt(initialScale ?? "0", 10);
+  expect(initialPercent).toBeGreaterThan(100);
+  expect(Math.max(initial!.width / viewport.width, initial!.height / viewport.height)).toBeGreaterThanOrEqual(0.85);
   expect(Math.abs((initial!.x - viewport.left) - (viewport.right - (initial!.x + initial!.width)))).toBeLessThanOrEqual(2);
-  expect(Math.abs((initial!.y - viewport.top) - (viewport.bottom - (initial!.y + initial!.height)))).toBeLessThanOrEqual(2);
+  expect(Math.abs((initial!.y - viewport.top) - (viewport.bottom - (initial!.y + initial!.height)))).toBeLessThanOrEqual(3);
 
+  await page.getByTestId("reading-reset").click();
+  await expect(page.getByTestId("reading-preview-scale")).toHaveText("100%");
   await page.getByTestId("reading-fit").click();
-  const fitScale = await page.getByTestId("reading-preview-scale").textContent();
-  const fitPercent = Number.parseInt(fitScale ?? "0", 10);
-  expect(fitPercent).toBeGreaterThan(100);
+  await expect(page.getByTestId("reading-preview-scale")).toHaveText(initialScale ?? "");
   const fitted = await content.boundingBox();
   expect(Math.max(fitted!.width / viewport.width, fitted!.height / viewport.height)).toBeGreaterThanOrEqual(0.85);
   expect(Math.abs((fitted!.x - viewport.left) - (viewport.right - (fitted!.x + fitted!.width)))).toBeLessThanOrEqual(2);
   expect(Math.abs((fitted!.y - viewport.top) - (viewport.bottom - (fitted!.y + fitted!.height)))).toBeLessThanOrEqual(3);
 
   await page.getByTestId("reading-fit").click();
-  await expect(page.getByTestId("reading-preview-scale")).toHaveText(fitScale ?? "");
+  await expect(page.getByTestId("reading-preview-scale")).toHaveText(initialScale ?? "");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("reading-preview")).toHaveCount(0);
+
+  await itemHoverZoom(page, "user");
+  await expect(page.getByTestId("reading-preview-scale")).toHaveText("100%");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("reading-preview")).toHaveCount(0);
 });
@@ -396,6 +404,9 @@ test("all renderable blocks and whole messages open zoom; controls, mask, ESC an
   const latexBlock = page.locator(".item-user .block-shell").filter({ has: page.locator(".latex-figure") }).first();
   await clickBlockAction(latexBlock, ".block-zoom-btn");
   const dialog = page.getByTestId("reading-preview-dialog");
+  // R28: a block preview opens fit-to-window; reset establishes 100% before
+  // exercising the +/- steps below.
+  await page.getByTestId("reading-reset").click();
   await expect(page.getByTestId("reading-preview-scale")).toHaveText("100%");
   const content = page.getByTestId("reading-preview-content");
   const before = await content.boundingBox();
