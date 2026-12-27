@@ -184,7 +184,7 @@ test("IME composition and non-keyboard insertion never trigger the menu", async 
 
   await field.fill("");
   await field.focus();
-  await field.evaluate((el) => {
+  await field.evaluate(() => {
     document.execCommand("insertText", false, "+");
   });
   await expect(menu(page)).toHaveCount(0);
