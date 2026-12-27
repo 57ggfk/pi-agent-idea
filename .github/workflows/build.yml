@@ -123,3 +123,30 @@ jobs:
           echo "changelog.d：校验 $count 个碎片"
           exit $fail
 
+  # macos-latest occasionally sits in the runner queue until GitHub cancels
+  # the job with zero steps executed. Re-run only that job once (up to 3
+  # attempts) instead of failing the whole workflow on a queue starvation.
+  macos-retry:
+    needs: [build]
+    if: always() && contains(needs.build.result, 'cancelled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Rerun cancelled build jobs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "build (macos-latest)" and .conclusion == "cancelled") | .id')
+          if [ -z "$jobs" ]; then
+            echo "No cancelled macOS job to retry"
+            exit 0
+          fi
+          for job_id in $jobs; do
+            echo "Retrying cancelled macOS job $job_id"
+            gh api -X POST "repos/$REPO/actions/jobs/$job_id/rerun" >/dev/null
+          done
+
