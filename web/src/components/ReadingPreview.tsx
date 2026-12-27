@@ -58,6 +58,18 @@ export default function ReadingPreview() {
     syncCanvas();
   }, [payload, scale, syncCanvas]);
 
+  const fitToWindow = useCallback(() => {
+    const content = contentRef.current;
+    const viewport = viewportRef.current;
+    if (!content || !viewport) return;
+    const vw = viewport.clientWidth;
+    const vh = viewport.clientHeight;
+    const baseWidth = Math.max(content.offsetWidth, content.scrollWidth);
+    const baseHeight = Math.max(content.offsetHeight, content.scrollHeight);
+    if (baseWidth <= 0 || baseHeight <= 0) return;
+    setScale(clampScale(Math.min(vw / baseWidth, vh / baseHeight, 1)));
+  }, []);
+
   useEffect(() => {
     if (!payload) return;
     const content = contentRef.current;
@@ -176,6 +188,16 @@ export default function ReadingPreview() {
             onClick={() => zoomStep(0.25)}
           >
             <Icon name="zoom-in" className="ic-sm" />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            data-testid="reading-fit"
+            aria-label={t("reading.fit")}
+            title={t("reading.fit")}
+            onClick={fitToWindow}
+          >
+            <Icon name="fit" className="ic-sm" />
           </button>
           <button
             type="button"

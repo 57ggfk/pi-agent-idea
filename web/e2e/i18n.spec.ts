@@ -25,6 +25,13 @@ test("a Chinese IDE renders Chinese tabs with the default 'system' preference", 
   await expect(page.getByTestId("tab-chat")).toHaveText("聊天");
   await expect(page.getByTestId("tab-sessions")).toHaveText("会话");
   await expect(page.getByTestId("tab-manage")).toHaveText("管理");
+  // The placeholder advertises all three composer entrances: / commands,
+  // @ files, and the + menu (2026-12-27 feedback).
+  const placeholder = await page.getByTestId("composer-input").getAttribute("placeholder");
+  expect(placeholder).toBe("给 pi 发消息…（/ 命令，@ 文件，+ 菜单）");
+  // A brand-new session has no transcript to continue from, so the inline
+  // suggestion must stay hidden (2026-12-27 feedback).
+  await expect(page.getByTestId("composer-suggestion")).toHaveCount(0);
 });
 
 test("an English IDE renders English tabs and no CJK residue", async ({ page }) => {

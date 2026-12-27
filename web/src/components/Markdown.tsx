@@ -943,42 +943,6 @@ function wrapMarkdownBlocks(root: HTMLElement, entries: BlockSourceEntry[]) {
   }
 }
 
-function isZoomableBlock(block: HTMLElement): boolean {
-  const elements = Array.from(block.children).filter((child) => !child.classList.contains("md-block-actions"));
-  return elements.length > 0 && !elements.every((child) => child.tagName === "HR");
-}
-
-/** Block-level 「复制 Markdown」 button; flashes ✓/✗ like the other copy actions. */
-function makeCopyMarkdownButton(getSource: () => string) {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "copy-markdown-btn block-action-btn";
-  btn.dataset.testid = "copy-markdown-btn";
-  const label = () => i18n.t("markdown.copyMarkdown");
-  btn.setAttribute("aria-label", label());
-  btn.title = label();
-  btn.dataset.label = label();
-  const recover = () => {
-    setTimeout(() => {
-      btn.dataset.label = label();
-    }, COPY_FLASH_MS);
-  };
-  btn.addEventListener("click", (event) => {
-    event.stopPropagation();
-    void copyText(getSource()).then(
-      (ok) => {
-        btn.dataset.label = ok ? "✓" : "✗";
-        recover();
-      },
-      () => {
-        btn.dataset.label = "✗";
-        recover();
-      },
-    );
-  });
-  return btn;
-}
-
 function makeBlockZoomButton(
   getTarget: () => Element | null,
   kind: "block" | "message",
@@ -1009,29 +973,24 @@ function addBlockZoomEntry(
   actions.appendChild(makeBlockZoomButton(getTarget, "block", label));
 }
 
-/** Adds the hover bar for ordinary rendered blocks (code blocks use their header). */
-function addMarkdownBlockActions(root: HTMLElement) {
+/** 2026-12-27: inline-rendered blocks (a $...$ display formula, an inline SVG,
+ *  etc.) keep their Zoom affordance ON THE SAME action bar as Copy Image /
+ *  Copy Source — never a separate hover bar. Ordinary paragraphs/tables get
+ *  no block action bar at all. */
+function addInlineRenderedZoom(root: HTMLElement) {
   root.querySelectorAll<HTMLElement>(":scope > .md-block").forEach((block) => {
     if (block.dataset.mdKind === "code") return;
-    if (block.querySelector(":scope > .md-block-actions")) return;
-    const source = blockSources.get(block) ?? null;
-    const zoomable = isZoomableBlock(block);
-    if (!source && !zoomable) return;
-    const actions = document.createElement("div");
-    actions.className = "block-actions md-block-actions";
-    actions.setAttribute("role", "group");
-    actions.setAttribute("aria-label", i18n.t("markdown.blockActions"));
-    if (source) {
-      actions.appendChild(
-        makeCopyMarkdownButton(() => blockSources.get(block) ?? ""),
-      );
-    }
-    if (zoomable) {
-      actions.appendChild(makeBlockZoomButton(() => block, "block", i18n.t("reading.blockLabel")));
-    }
-    block.appendChild(actions);
-    block.classList.add("has-block-actions");
-    wireBlockActions(block, actions);
+    const frame = block.querySelector<HTMLElement>(".copyable-frame");
+    const inlineMath = block.querySelector<HTMLElement>(".inline-math-wrap");
+    if (!frame && !inlineMath) return;
+    // The inline render block carries its own action bar (Copy Image / Copy
+    // Source) inside `.copyable-frame`; add Zoom to that SAME bar so the user
+    // sees one row of buttons, not a stray pill bar (2026-12-27 feedback).
+    const actions =
+      frame?.querySelector<HTMLElement>(".block-actions") ??
+      inlineMath?.querySelector<HTMLElement>(".inline-math-actions");
+    if (!actions) return;
+    addBlockZoomEntry(actions, () => block, i18n.t("reading.blockLabel"));
   });
 }
 
@@ -1069,8 +1028,6 @@ function addCopyButtons(
     const host = pre.parentElement;
     // Already wrapped (this effect ran twice on the same DOM).
     if (host?.classList.contains("block-shell") && host.querySelector(".code-copy-btn")) return;
-    const mdBlock = pre.closest(".md-block");
-    const markdownSource = mdBlock ? blockSources.get(mdBlock) ?? null : null;
     const shell = document.createElement("div");
     shell.className = "block-shell";
     host?.insertBefore(shell, pre);
@@ -1109,7 +1066,9 @@ function addCopyButtons(
       ev.stopPropagation();
       copiedUntil.set(idx, Date.now() + COPY_FLASH_MS);
       // Read at click time: the block may still be streaming.
-      const code = pre.querySelector("code")?.textContent ?? "";
+      // marked 给围栏内容补了一个结尾换行（同 blockStateKey 的说明），「复制」
+      // 语义是「复制源码」，必须把那个假换行去掉，否则剪贴板多一个 \n。
+      const code = (pre.querySelector("code")?.textContent ?? "").replace(/\n$/, "");
       void copyText(code).then((ok) => {
         btn.textContent = ok ? "✓" : "✗";
         setTimeout(() => {
@@ -1134,14 +1093,6 @@ function addCopyButtons(
         }, COPY_FLASH_MS);
       });
     });
-    if (markdownSource !== null) {
-      actions.appendChild(
-        makeCopyMarkdownButton(() => {
-          const owner = pre.closest(".md-block");
-          return (owner && blockSources.get(owner)) || markdownSource;
-        }),
-      );
-    }
     actions.appendChild(btn);
     actions.appendChild(ideBtn);
 
@@ -1257,7 +1208,7 @@ function renderSvgFence(code: HTMLElement): boolean {
   code.style.display = "none";
   syncGutter(pre);
   const actions = pre.closest(".block-shell")?.querySelector(".block-actions");
-  addImageCopyEntry(actions, () => fig?.querySelector("svg") ?? null, () => source);
+  addImageCopyEntry(actions, () => fig?.querySelector("svg") ?? null);
   addBlockZoomEntry(actions, () => fig, languageLabel(code));
   return true;
 }
@@ -1301,19 +1252,7 @@ function renderLatexFence(code: HTMLElement): boolean {
   code.style.display = "none";
   syncGutter(pre);
   const actions = pre.closest(".block-shell")?.querySelector(".block-actions");
-  addImageCopyEntry(
-    actions,
-    () => fig?.querySelector(".katex-display") ?? fig,
-    // 052：复制 LaTeX 原始公式串。优先 KaTeX 根元素上的 `data-latex-source`
-    // （marked-katex 渲染时挂上），兜底 MathML annotation（渲染成功时存在）。
-    () => {
-      const katexEl = fig?.querySelector(".katex-display") ?? fig;
-      if (!katexEl) return "";
-      const attr = katexEl.getAttribute(LATEX_SOURCE_ATTR);
-      if (attr) return attr;
-      return katexEl.querySelector("annotation")?.textContent ?? "";
-    },
-  );
+  addImageCopyEntry(actions, () => fig?.querySelector(".katex-display") ?? fig);
   addBlockZoomEntry(actions, () => fig, languageLabel(code));
   return true;
 }
@@ -1444,7 +1383,7 @@ function showSourceBlock(pre: HTMLElement, code: HTMLElement) {
   pre.closest(".block-shell")?.querySelector(".copy-image-btn")?.remove();
   // 052: 「复制源码」与「复制为图片」同生共死（都是渲染成功才挂、切回源码都撤）。
   pre.closest(".block-shell")?.querySelector(".copy-source-btn")?.remove();
-  // Issue #38: 放大入口也只属于渲染态；源码模式不提供放大。
+  // 2026-12-27: 放大入口同样只属于渲染态，切回源码必须一起撤掉。
   pre.closest(".block-shell")?.querySelector(".block-zoom-btn")?.remove();
   syncGutter(pre);
 }
@@ -1530,7 +1469,7 @@ async function renderMermaidBlock(code: HTMLElement, theme: MermaidTheme): Promi
   // 047: the figure landed after the effect ran — ride its pre's shared
   // action bar (degraded blocks never get a figure, hence no entry).
   const actions = pre.closest(".block-shell")?.querySelector(".block-actions");
-  addImageCopyEntry(actions, () => fig!.querySelector("svg"), () => source);
+  addImageCopyEntry(actions, () => fig!.querySelector("svg"));
   addBlockZoomEntry(actions, () => fig, languageLabel(code));
   return true;
 }
@@ -1649,10 +1588,10 @@ export default function Markdown({ text }: { text: string }) {
       if (!code) return;
       carryForwardState(blockStateKey(langOf(code), idx, code.textContent ?? ""));
     });
-    // Issue #38: pair every top-level rendered block with its original
-    // Markdown source, then mount the hover Copy Markdown / Zoom bar.
+    // Issue #38 (2026-12-27 feedback): block-level Copy Markdown and Zoom
+    // are retired — the user found the extra hover bar noise. Message-level
+    // Copy / Zoom stay in the message toolbar.
     wrapMarkdownBlocks(root, entries);
-    addMarkdownBlockActions(root);
     addCopyButtons(root, copiedUntil.current, openSnippet, theme);
     // Inline code tokens (`path.ts:12`) become clickable file links.
     // 20261204-221808 T12c：反引号 token 已由 `INLINE_FILE_RE` 严格锚定，不再叠加
@@ -1700,6 +1639,10 @@ export default function Markdown({ text }: { text: string }) {
     });
     // 047: 「复制为图片」 on the graphic render blocks.
     addImageCopyButtons(root);
+    // 2026-12-27: inline-rendered blocks (display/inline formulas, inline SVG)
+    // get their Zoom on the SAME action bar as Copy Image / Copy Source, after
+    // that bar exists. Ordinary paragraphs/tables get no block bar.
+    addInlineRenderedZoom(root);
     // 049: 默认渲染成图的块（```svg / ```mermaid）按当前模式呈现：
     // 渲染模式 → 出图、源码隐藏；源码模式 → 出源码、图形收起。
     // 渲染不出来（语法错的 mermaid / 画不出的 svg）落到源码，但不改写意图 ——

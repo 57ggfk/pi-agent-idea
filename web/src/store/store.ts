@@ -2047,6 +2047,10 @@ export const usePiStore = create<PiStore>((set, get) => {
     s.piStatus === "running" &&
     s.pendingSwitch == null &&
     s.editing == null &&
+    // 2026-12-27 user feedback: a brand-new session has nothing to continue
+    // from, so an inline suggestion is noise. Only an existing transcript
+    // (or a live approval / paused / error state with content) earns one.
+    s.items.length > 0 &&
     (!s.isStreaming || s.approvals.length > 0);
 
   /**

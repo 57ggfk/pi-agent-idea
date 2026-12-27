@@ -216,10 +216,9 @@ test("write/edit card heads are exactly as compact as the bash head", async ({ p
   // FR-2 整卡等高（折叠态）：edit 卡与 bash 卡同高 —— 锁住那条空 border-top 1px。
   expect(Math.abs(g.edit!.cardH - g.bash!.cardH), "edit 整卡 " + g.edit!.cardH + "px vs bash 整卡 " + g.bash!.cardH + "px").toBeLessThanOrEqual(1);
 
-  // FR-3 write 卡整卡更高只允许来自**默认展开的 diff 正文**（既有设计：新文件的
-  // 内容就是要看的东西），扣掉正文后与 bash 卡等高。
-  expect(g.write!.diffLines, "write 卡没有默认展开的 diff 正文").toBeGreaterThan(0);
-  expect(Math.abs(g.write!.cardH - (g.write!.diffH ?? 0) - g.bash!.cardH), "write 卡扣除正文后仍与 bash 不等").toBeLessThanOrEqual(2);
+  // FR-3 write 也默认折叠：整卡与 bash 卡等高，不渲染 diff 正文。
+  expect(g.write!.diffLines, "write 卡默认折叠时不应渲染 diff 正文").toBe(0);
+  expect(Math.abs(g.write!.cardH - g.bash!.cardH), "write 卡 " + g.write!.cardH + "px vs bash 卡 " + g.bash!.cardH + "px").toBeLessThanOrEqual(2);
 
   // FR-4 ±计数仍是 meta 末位、贴头部最右（紧凑头部下不回归）。
   const headGeom = await editHeadGeom(page);
@@ -228,16 +227,16 @@ test("write/edit card heads are exactly as compact as the bash head", async ({ p
   expect(Math.abs(headGeom!.rightGap), "±计数未贴右内边距").toBeLessThanOrEqual(2);
   expect(headGeom!.beyond, "有元素排在计数右侧").toBe(false);
 
-  // FR-5 点 ±计数不折叠：edit 折叠态保持折叠，write 展开态保持展开。
+  // FR-5 点 ±计数不折叠：edit / write 折叠态都保持折叠。
   const editHead = editCard.locator(".tool-card-head");
   await expect(editHead).toHaveAttribute("aria-expanded", "false");
   await editCard.locator(".tool-diff-stat").click();
   await expect(editHead).toHaveAttribute("aria-expanded", "false");
 
   const writeHead = writeCard.locator(".tool-card-head");
-  await expect(writeHead).toHaveAttribute("aria-expanded", "true");
+  await expect(writeHead).toHaveAttribute("aria-expanded", "false");
   await writeCard.locator(".tool-diff-stat").click();
-  await expect(writeHead).toHaveAttribute("aria-expanded", "true");
+  await expect(writeHead).toHaveAttribute("aria-expanded", "false");
   // 两次点击都没把文件打开（度量区语义不变）。
   expect(await page.evaluate(() => sessionStorage.getItem("pi-mock-open-file"))).toBeNull();
 });

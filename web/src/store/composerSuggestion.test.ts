@@ -42,7 +42,10 @@ async function boot() {
     aborted: false,
     approvals: [],
     composerSuggestion: null,
-    items: [],
+    // A normal, non-empty session: a suggestion is meaningful only after
+    // there is something to continue from. An empty new session must not
+    // show one (user feedback 2026-12-27).
+    items: [emptyItem("user", [{ kind: "text", text: "hello from the previous turn", done: true }])],
   });
   h.state.calls.length = 0;
   await setLanguage("en");
@@ -67,6 +70,13 @@ describe("composer suggestions: trigger, fallback, hide", () => {
     await vi.waitFor(() => {
       expect(h.state.calls.some((c) => c.method === "suggestion.generate")).toBe(true);
     });
+  });
+
+  it("does not suggest in an empty new session", () => {
+    usePiStore.setState({ items: [] });
+    emit("pi", { type: "agent_settled", aborted: false });
+    expect(usePiStore.getState().composerSuggestion).toBeNull();
+    expect(h.state.calls.some((c) => c.method === "suggestion.generate")).toBe(false);
   });
 
   it("replaces the local suggestion with a model suggestion when available", async () => {

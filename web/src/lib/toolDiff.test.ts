@@ -147,8 +147,8 @@ describe("defaultDiffFolded", () => {
     expect(defaultDiffFolded("edit")).toBe(true);
   });
 
-  it("write 默认展开——新文件的内容就是要看的东西", () => {
-    expect(defaultDiffFolded("write")).toBe(false);
+  it("write 默认折叠——避免一次写文件就把 diff 铺开", () => {
+    expect(defaultDiffFolded("write")).toBe(true);
   });
 
   it("其它工具没有 diff，谈不上折叠", () => {
