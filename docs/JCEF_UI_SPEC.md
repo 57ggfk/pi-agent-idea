@@ -198,6 +198,13 @@
 - **反例**：只依赖 `e.preventDefault()` 拦截 JCEF 的 `beforeinput`；用全局 `beforeinput` 拦截吞掉所有 `+`；触发时立即删掉 `+` 导致 Esc 后无迹可寻；执行菜单项时把 `+` 留在 `/cmd` 前面；打开 `+` 菜单时保留内联建议使 `placeholder` 保持空。
 - **验证**：`web/e2e/plus-trigger-jcef.spec.ts`（keydown 已 consume 后补发 `beforeinput`/`input("+")` 仍保持菜单打开且只留一个 `+`）、`web/e2e/plus-trigger-lifecycle.spec.ts`（Esc / 点外面保留 `+`，子菜单执行后替换为 `/fix-tests `）、`web/e2e/plus-trigger.spec.ts`（11 项含 IME、菜单已开、粘贴、选区）、`web/e2e/plus-menu.spec.ts`、`web/e2e/composer-suggestions.spec.ts`（有建议时按 `+` 隐藏建议并恢复占位）。
 
+### R29 — 触发 `+` 必须由所有加号菜单项统一消费（2026-12-27，P0）
+
+- **问题/反例**：R26 只覆盖了「选择 skill / 命令会替换加号」，`runPlusItem` 虽算了 `base = withoutPlusTrigger()`，但 `attach` 分支直接调 `attachFromIde()`（异步文件选择器，不使用 `base`），`insertRefTokens` 又在光标处（即 `+` 之后）插入 `@path  `，于是用户键 `+` →「添加文件/图片」后草稿变成 `+@demo.ts  `，前面残留触发 `+`；图片附件同样残留 `+` 与图片 chip 并存。R26 的文字只提「替换成指令」，让人误以为只需在写文本分支处理。
+- **规则**：① 触发 `+` 的消费点在 `runPlusItem` / `runPlusSubmenuItem` 入口统一完成（先 `withoutPlusTrigger()`，有变化立即 `applyText(base)` 并清 `plusCharGuardRef`），所有后续分支（attach 文件选择器、file-ref `@` 查询、skill、builtin 命令、slash 命令）都只面对已无 `+` 的草稿；② 各分支不得再传旧 `base` 覆盖草稿或拼接旧 `base`，统一读当前 `text` / `textRef.current`；③ 取消（Esc / 点外面）仍保留 `+`，仅执行菜单项或子菜单项时消费；④ 异步结果（文件选择器返回的图片 chip / `@path  ` 引用）只能插入到已消费 `+` 的草稿中。
+- **反例**：只在 `insertSkill` 或 `applyText(base + ...)` 分支删 `+`；`attachFromIde` 不计入 `+` 的生命周期；把 `base` 作为可选默认参数传给下游并在异步回调里再次写回旧文本。
+- **验证**：`web/e2e/plus-trigger-lifecycle.spec.ts` 断言键 `+` →「添加文件/图片」选普通文件后草稿精确为 `@demo.ts  `（无前导 `+`）、选图片后草稿为 `""` 且出现一张图片 chip；同文件保留 skill / 命令子菜单、Esc / 点外面的旧断言；`web/e2e/plus-menu.spec.ts` 与 `web/e2e/plus-trigger.spec.ts` 守住点击打开、键盘导航与菜单几何。
+
 ### R27 — 所有 `data-label` 块操作按钮必须显示可见文字（2026-12-27，P1）
 
 - **问题/反例**：放大按钮通过 `btn.dataset.label = i18n.t("markdown.zoom")` 提供文案，但 CSS 的 `::before { content: attr(data-label) }` 只覆盖 `.md-block-actions` 与 `.block-header`。当用户按反馈把放大入口收拢到内联/围栏渲染块原有的操作条（`.copyable-frame > .block-actions`、`.inline-math-wrap > .inline-math-actions`）后，旁边「复制源码 / 复制为图片」有 `textContent`，放大按钮却只剩一个没有文字的空 pill（真机截图可见）。
