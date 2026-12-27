@@ -1326,6 +1326,10 @@ export default function Composer() {
     setPlusOpen(false);
     setPlusHighlight(0);
     const base = withoutPlusTrigger();
+    // Whatever the entry does next (command, skill, @ query, IDE file
+    // chooser), the + that opened the menu must not survive in the draft.
+    if (base !== textRef.current) applyText(base);
+    plusCharGuardRef.current = null;
     if (item.kind === "attach") {
       // The IDE's own file chooser — see attachFromIde. The browser's file
       // input cannot serve this entry: Chromium hides the path of every
@@ -1353,7 +1357,7 @@ export default function Composer() {
       runBuiltinCommand(builtin.action);
       return;
     }
-    applyText(base + `/${item.id} `);
+    applyText(`${base}/${item.id} `);
     taRef.current?.focus();
   };
 
@@ -1387,6 +1391,8 @@ export default function Composer() {
     setPlusSearch("");
     setPlusSubmenuHighlight(-1);
     const base = withoutPlusTrigger();
+    applyText(base);
+    plusCharGuardRef.current = null;
     if (item.kind === "skill") {
       insertSkill(item.label, base);
       return;
@@ -1398,7 +1404,7 @@ export default function Composer() {
       runBuiltinCommand(builtin.action);
       return;
     }
-    applyText(base + `/${item.id} `);
+    applyText(`${base}/${item.id} `);
     taRef.current?.focus();
   };
 
