@@ -177,6 +177,20 @@
 - **规则**：① 所有字体字号由 JS 写入 `--fs-ui`（插件 UI）与 `--fs-editor`（聊天正文、输入框、代码块），`--fs-xs/sm/base/md/lg` 从 `--fs-ui` 派生，聊天正文/输入框/代码块按 `--fs-editor` 及其比例派生，**字体栈 `--font-ui` / `--font-mono` 逐字不变**；② 跟随 IDE 时聊天正文/输入框/代码块取 IDE 编辑器字号，其余 UI 取 IDE UI 字号；固定档小/中/大同时给出一对逻辑字号；③ 字号只接受有限数值并夹取到 `[9, 24]`，缺失/非法回退默认中档，事件到达即时更新；④ 聊天区宽度只改共享 `--content-max`：适中 900px、窄 720px、宽 `none`（撑满可用宽度但保留 10px gutter 与 `margin: 0 auto` 居中），工具窗自身宽度不变，四列同轴、左右对称；⑤ 选项顺序遵循需求：字体大小「跟随 IDE/小/中/大」（自动项在最左，与 Theme/Language 行一致）、聊天区宽度「适中/窄/宽」，偏好持久化到 `PiUserPrefs` 并留 `localStorage` 兜底。
 - **验证**：`web/src/lib/fontSizeWidth.test.ts` 覆盖档位/夹取/非法输入/变量映射；`web/e2e/font-size-width.spec.ts` 在 360 / 430 / 760 / 1280px 下断言计算后的 `font-size` 与 `--content-max`、切换前后 `font-family` 完全相等、`font` 事件即时生效、刷新后偏好保持、页面 `scrollWidth <= clientWidth`、Options 弹层四边在 `.app` 内、消息列/输入框/队列/审批卡左右边缘一致（≤1px）且左右留白对称；`web/e2e/chat-area-width.spec.ts` 与 `layout-regressions.spec.ts` 守住 R13 契约。真机 100% / 125% / 150% DPI 下用 `web/probe-wheel-scale.mjs` 读 `devicePixelRatio` 并校准 1:1 逻辑字号。
 
+### R24 — write / edit 工具卡默认折叠，点标题或卡片空白展开（2026-12-27，P1）
+
+- **问题**：一次 `write` 会铺出整段新文件 diff，把会话撑得很长；用户反馈“write 怎么还是默认展开，我明明已经优化了”——优化（`beff9df`，2026-12-25）曾落在 Orca 检查点但没有合并回 `main`，真机仍按旧行为显示。`defaultDiffFolded` 必须让 write 与 edit 一致默认折叠。
+- **规则**：① `defaultDiffFolded("write") === true` 与 `defaultDiffFolded("edit") === true`；② 默认折叠时 `.tool-card-head` 的 `aria-expanded="false"`，且不渲染 `.tool-diff-lines`；③ 点 `.tool-name` 或卡片空白展开；④ 点 `.tool-diff-stat`（±计数）不折叠、不打开文件；⑤ 失败输出、会话搜索命中（`forceOpen`）仍按既有规则放行。
+- **反例**：只折叠 `edit` 不折叠 `write`（用户 12-27 反馈）；把 `write` 的折叠做成永久不可展开；用 `overflow: hidden` 掩盖 diff。
+- **验证**：`web/e2e/features.spec.ts`（write 卡默认折叠 → 点标题展开出 diff 行）、`web/e2e/tool-card-head-order.spec.ts`（write/edit 折叠态与 bash 卡等高、±计数不折叠）、`web/src/lib/toolDiff.test.ts`（`defaultDiffFolded` 对 write/edit 为 true）。
+
+### R25 — 空会话不生成内联建议；占位文字说明全部入口（2026-12-27，P1）
+
+- **问题**：用户反馈新会话仍显示“Retry the run after checking logs for the abort cause.”——一个全新、无任何消息的会话没有可“继续”的内容，建议是噪音；同时输入框占位文字只写了 `/ 命令` 与 `@ 文件`，用户不知道 `+` 也能唤出菜单。
+- **规则**：① `canSuggest` 要求 `items.length > 0`（至少有一条消息），空会话/新建会话不生成建议，也不调用 `suggestion.generate`；② 占位文字同时列出 `/ 命令`、`@ 文件`、`+ 菜单`（中文 `给 pi 发消息…（/ 命令，@ 文件，+ 菜单）`、英文 `Message pi… (/ for commands, @ for files, + for menu)`）；③ 建议可见时 `placeholder=""`（R22），建议隐藏后占位恢复，且占位必须含 `+ 菜单` 描述。
+- **反例**：空会话仍显示建议；建议可见时占位仍显示；占位漏掉 `+` 入口。
+- **验证**：`web/src/store/composerSuggestion.test.ts`（空会话 settle 后 `composerSuggestion === null` 且不调用 model bridge）、`web/e2e/composer-suggestions.spec.ts`（建议可见时 placeholder 为空）、`web/e2e/i18n.spec.ts`（中文占位等于完整文案、新会话无建议）。
+
 
 ## 6. 验证清单（交付前逐条过）
 
