@@ -191,6 +191,13 @@
 - **反例**：空会话仍显示建议；建议可见时占位仍显示；占位漏掉 `+` 入口。
 - **验证**：`web/src/store/composerSuggestion.test.ts`（空会话 settle 后 `composerSuggestion === null` 且不调用 model bridge）、`web/e2e/composer-suggestions.spec.ts`（建议可见时 placeholder 为空）、`web/e2e/i18n.spec.ts`（中文占位等于完整文案、新会话无建议）。
 
+### R26 — `+` 触发：字符层抗重复输入，`+` 保留至执行菜单项才消费（2026-12-27，P0）
+
+- **问题**：真机按 `Shift+=` 偶发只插入字面 `+`、不弹加号菜单；原因是 `onKeyDown` 虽已 `preventDefault()` 并打开菜单，JCEF/Chromium 仍可能把同一按键的 `beforeinput`/`input("+")` 补发出来，`onChange` 随即 `setPlusOpen(false)` 关掉菜单。同时 `openPlusMenu` 没有清掉内联建议，建议可见时 `placeholder=""`，菜单关闭后建议可能重新露出来，看起来像「占位文字没消除」。用户进一步明确：`+` 触发菜单后应先留在输入框，Esc / 点外面关闭菜单仍能看到 `+`，只有执行菜单项或子菜单项时才把 `+` 消费掉（替换为空或替换为该指令）。
+- **规则**：① 监控对象是**输入字符**而非按键：`resolvePlusTrigger` 命中时（非菜单已打开、非 IME 组合态）把 `+` 写入触发位置并在字符层登记一次性槽位 `{ caret, expectedText }`，只吞掉紧随其后、同一光标位置、`inputType === "insertText"` 且 `data === "+"` 的 JCEF 重复 `beforeinput`（以及 `value === expectedText` 的 `onChange`）；任何其它输入或下一次 `onKeyDown` 立即清槽；② `plusTriggerPosRef` 记住该 `+` 的位置，Esc / 点外面 / 其它菜单接管时 `+` 原样保留；`runPlusItem` / `runPlusSubmenuItem` 执行时先 `withoutPlusTrigger()` 去掉该 `+`，再以去掉后的草稿写入指令（`/cmd `、`/skill:name `、`@` 查询或空串）；③ 菜单已打开时再按 `+` 按字面追加并关闭菜单；④ `openPlusMenu()` 调用 `hideSuggestion()`，让 `+` 菜单与内联建议互斥，占位恢复 `+ 菜单` 文案；⑤ 普通文本中的 `+`、粘贴、IME 组合输入仍按字面处理。
+- **反例**：只依赖 `e.preventDefault()` 拦截 JCEF 的 `beforeinput`；用全局 `beforeinput` 拦截吞掉所有 `+`；触发时立即删掉 `+` 导致 Esc 后无迹可寻；执行菜单项时把 `+` 留在 `/cmd` 前面；打开 `+` 菜单时保留内联建议使 `placeholder` 保持空。
+- **验证**：`web/e2e/plus-trigger-jcef.spec.ts`（keydown 已 consume 后补发 `beforeinput`/`input("+")` 仍保持菜单打开且只留一个 `+`）、`web/e2e/plus-trigger-lifecycle.spec.ts`（Esc / 点外面保留 `+`，子菜单执行后替换为 `/fix-tests `）、`web/e2e/plus-trigger.spec.ts`（11 项含 IME、菜单已开、粘贴、选区）、`web/e2e/plus-menu.spec.ts`、`web/e2e/composer-suggestions.spec.ts`（有建议时按 `+` 隐藏建议并恢复占位）。
+
 
 ## 6. 验证清单（交付前逐条过）
 
