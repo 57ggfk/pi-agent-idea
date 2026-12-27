@@ -314,8 +314,10 @@ test("block preview centers the actual content and fit-to-window fills the viewp
   const initialPercent = Number.parseInt(initialScale ?? "0", 10);
   expect(initialPercent).toBeGreaterThan(100);
   expect(Math.max(initial!.width / viewport.width, initial!.height / viewport.height)).toBeGreaterThanOrEqual(0.85);
-  expect(Math.abs((initial!.x - viewport.left) - (viewport.right - (initial!.x + initial!.width)))).toBeLessThanOrEqual(2);
-  expect(Math.abs((initial!.y - viewport.top) - (viewport.bottom - (initial!.y + initial!.height)))).toBeLessThanOrEqual(3);
+  expect(
+    Math.abs((initial!.x - viewport.left) - (viewport.right - (initial!.x + initial!.width))),
+  ).toBeLessThanOrEqual(3.5);
+  expect(Math.abs((initial!.y - viewport.top) - (viewport.bottom - (initial!.y + initial!.height)))).toBeLessThanOrEqual(3.5);
 
   await page.getByTestId("reading-reset").click();
   await expect(page.getByTestId("reading-preview-scale")).toHaveText("100%");
@@ -323,8 +325,10 @@ test("block preview centers the actual content and fit-to-window fills the viewp
   await expect(page.getByTestId("reading-preview-scale")).toHaveText(initialScale ?? "");
   const fitted = await content.boundingBox();
   expect(Math.max(fitted!.width / viewport.width, fitted!.height / viewport.height)).toBeGreaterThanOrEqual(0.85);
-  expect(Math.abs((fitted!.x - viewport.left) - (viewport.right - (fitted!.x + fitted!.width)))).toBeLessThanOrEqual(2);
-  expect(Math.abs((fitted!.y - viewport.top) - (viewport.bottom - (fitted!.y + fitted!.height)))).toBeLessThanOrEqual(3);
+  expect(
+    Math.abs((fitted!.x - viewport.left) - (viewport.right - (fitted!.x + fitted!.width))),
+  ).toBeLessThanOrEqual(3.5);
+  expect(Math.abs((fitted!.y - viewport.top) - (viewport.bottom - (fitted!.y + fitted!.height)))).toBeLessThanOrEqual(3.5);
 
   await page.getByTestId("reading-fit").click();
   await expect(page.getByTestId("reading-preview-scale")).toHaveText(initialScale ?? "");

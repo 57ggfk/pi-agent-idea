@@ -306,7 +306,6 @@ test("the card follows the keyboard highlight, and leaves on Escape", async ({ p
 
 test("a file that is not an image becomes a reference — from the picker and from the paste", async ({ page }) => {
   const input = page.getByTestId("composer-input");
-  await input.click();
   await attachFiles(page, [
     {
       name: "notes.txt",
@@ -320,6 +319,7 @@ test("a file that is not an image becomes a reference — from the picker and fr
   await expect(page.getByTestId("plus-unsupported-type")).toHaveCount(0);
 
   await input.fill("");
+  await expect(input).toHaveValue("");
   await setClipboardFiles(page, [
     { name: "pasted.txt", path: "/tmp/mock-project/docs/pasted.txt" },
   ]);
