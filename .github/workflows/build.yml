@@ -10,6 +10,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -127,34 +128,28 @@ jobs:
   # the job with zero steps executed. Re-run only that job once (up to 3
   # attempts) instead of failing the whole workflow on a queue starvation.
   macos-retry:
-    needs: [build]
-    if: always() && needs.build.result == 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Rerun cancelled build jobs
+      - name: Rerun cancelled macOS build jobs in this run
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # A cancelled macOS leg makes the whole matrix job report
-          # "cancelled"; rerun only that leg, and stop after 2 extra
-          # attempts so a persistent outage cannot loop forever.
-          attempt=${{ github.run_attempt }}
-          if [ "$attempt" -ge 3 ]; then
-            echo "Already on attempt $attempt; stop retrying"
-            exit 0
-          fi
-          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
-            --jq '.jobs[] | select(.name == "build (macos-latest)" and .conclusion == "cancelled") | .id')
-          if [ -z "$jobs" ]; then
-            echo "No cancelled macOS job to retry"
-            exit 0
-          fi
-          for job_id in $jobs; do
-            echo "Retrying cancelled macOS job $job_id"
-            gh api -X POST "repos/$REPO/actions/jobs/$job_id/rerun" >/dev/null
+          for attempt in 1 2 3 4 5 6; do
+            sleep 60
+            # Only touch the current run's cancelled macOS job. Once it starts
+            # on a runner, its conclusion becomes null and we stop.
+            job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "build (macos-latest)" and .status == "completed" and .conclusion == "cancelled") | .id' \
+              | head -n 1)
+            if [ -z "$job" ]; then
+              echo "macOS job is no longer cancelled (running or finished)"
+              exit 0
+            fi
+            echo "Attempt $attempt: rerunning cancelled macOS job $job"
+            gh api -X POST "repos/$REPO/actions/jobs/$job/rerun" >/dev/null
           done
 
