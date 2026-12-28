@@ -30,11 +30,14 @@ test("typed + persists through Escape and outside click, but is consumed when a 
   await field.press("+");
   await expect(page.locator(MENU)).toBeVisible();
   await page.locator('[data-submenu="command-submenu"]').click();
-  await expect(page.locator(SUBMENU)).toBeVisible();
+  await expect(page.getByTestId("plus-submenu-item").filter({ hasText: "fix-tests" })).toBeVisible();
+  await expect(page.locator(MENU)).toBeVisible();
+  await expect(page.getByTestId("plus-menu-btn")).toHaveAttribute("aria-expanded", "true");
   await expect(field).toHaveValue("+");
   await page.getByTestId("plus-submenu-item").filter({ hasText: "fix-tests" }).click();
   await expect(field).toHaveValue("/fix-tests ");
   await expect(page.locator(MENU)).toHaveCount(0);
+  await expect(page.locator(SUBMENU)).toHaveCount(0);
 });
 
 test("typed + is consumed by Add file/image, leaving only the reference or image chip", async ({ page }) => {

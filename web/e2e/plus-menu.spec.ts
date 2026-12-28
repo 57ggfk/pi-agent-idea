@@ -172,13 +172,13 @@ test("the keyboard walks the skill submenu: arrows, Enter, Escape", async ({ pag
   // The search field owns the caret.
   expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid"))).toBe("plus-submenu-search");
   // The highlight starts at the first entry; one ArrowDown lands on the
-  // second; Enter inserts it and closes the whole menu (one action, one
-  // Enter — the same contract as the top level, FR-8).
+  // second; Enter inserts it and closes the submenu and its parent.
   await page.keyboard.press("ArrowDown");
   const first = page.locator('[data-testid="plus-submenu-item"][data-highlighted="true"]');
   await expect(first).toHaveCount(1);
   await page.keyboard.press("Enter");
   expect(await input.inputValue()).toBe("/skill:manual-skill ");
+  await expect(page.getByTestId(SUBMENU)).toHaveCount(0);
   await expect(page.getByTestId(MENU)).toHaveCount(0);
 });
 
