@@ -1846,11 +1846,6 @@ button {
   min-width: 22px;
 }
 
-.split-caret-disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .send-mode-menu {
   position: absolute;
   bottom: calc(100% + 6px);
@@ -2226,23 +2221,14 @@ button {
 }
 
 .reading-preview-content {
-  width: min(760px, calc(100vw - 72px));
-  max-width: none;
+  width: max-content;
+  max-width: calc(100vw - 72px);
   margin: 0;
   padding: 12px;
   transform-origin: top left;
   user-select: text;
   -webkit-user-select: text;
   cursor: text;
-}
-
-/* 2026-12-27 (R28): a rendered-block preview shrinks to its actual content
-   instead of sitting at the left edge of a 760px reading column; the canvas's
-   `margin: auto` then centers it both horizontally and vertically. Message
-   previews keep the wide reading column above. */
-.reading-preview-dialog[data-preview-kind="block"] .reading-preview-content {
-  width: max-content;
-  max-width: calc(100vw - 72px);
 }
 
 .selection-toolbar {
@@ -3721,11 +3707,6 @@ button {
   border-left: 1px solid rgba(255, 255, 255, 0.25);
   padding: 0 4px;
   width: 20px;
-}
-
-.split-caret-disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 /* Chips/pickers */
@@ -7122,11 +7103,6 @@ button {
    stay on one line now and the bar scrolls sideways instead. */
 .manage-tabs {
   overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.manage-tabs::-webkit-scrollbar {
-  display: none;
 }
 
 .manage-tabs .tab {

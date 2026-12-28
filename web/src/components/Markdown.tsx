@@ -945,7 +945,6 @@ function wrapMarkdownBlocks(root: HTMLElement, entries: BlockSourceEntry[]) {
 
 function makeBlockZoomButton(
   getTarget: () => Element | null,
-  kind: "block" | "message",
   label: string,
 ) {
   const btn = document.createElement("button");
@@ -959,7 +958,7 @@ function makeBlockZoomButton(
     event.stopPropagation();
     const target = getTarget();
     if (!target) return;
-    usePiStore.getState().openReadingPreview(buildReadingPreviewPayload(target, kind, label));
+    usePiStore.getState().openReadingPreview(buildReadingPreviewPayload(target, label));
   });
   return btn;
 }
@@ -970,7 +969,7 @@ function addBlockZoomEntry(
   label: string,
 ) {
   if (!actions || actions.querySelector(".block-zoom-btn")) return;
-  actions.appendChild(makeBlockZoomButton(getTarget, "block", label));
+  actions.appendChild(makeBlockZoomButton(getTarget, label));
 }
 
 /** 2026-12-27: inline-rendered blocks (a $...$ display formula, an inline SVG,
@@ -1588,9 +1587,6 @@ export default function Markdown({ text }: { text: string }) {
       if (!code) return;
       carryForwardState(blockStateKey(langOf(code), idx, code.textContent ?? ""));
     });
-    // Issue #38 (2026-12-27 feedback): block-level Copy Markdown and Zoom
-    // are retired — the user found the extra hover bar noise. Message-level
-    // Copy / Zoom stay in the message toolbar.
     wrapMarkdownBlocks(root, entries);
     addCopyButtons(root, copiedUntil.current, openSnippet, theme);
     // Inline code tokens (`path.ts:12`) become clickable file links.

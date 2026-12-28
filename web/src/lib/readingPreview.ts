@@ -1,7 +1,4 @@
-export type ReadingPreviewKind = "block" | "message";
-
 export interface ReadingPreviewPayload {
-  kind: ReadingPreviewKind;
   label: string;
   html: string;
 }
@@ -47,10 +44,9 @@ export function stripPreviewControls(root: Element): Element {
 
 export function buildReadingPreviewPayload(
   source: Element,
-  kind: ReadingPreviewKind,
   label: string,
 ): ReadingPreviewPayload {
   const clone = source.cloneNode(true) as Element;
   stripPreviewControls(clone);
-  return { kind, label, html: clone.outerHTML };
+  return { label, html: clone.outerHTML };
 }

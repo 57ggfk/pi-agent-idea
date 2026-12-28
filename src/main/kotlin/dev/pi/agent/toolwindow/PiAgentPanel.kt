@@ -71,6 +71,7 @@ class PiAgentPanel(private val project: Project, private val instanceId: Int = 1
     private val log = Logger.getInstance(PiAgentPanel::class.java)
 
     private var browser: JBCefBrowser? = null
+    private var detachComposerUndo: (() -> Unit)? = null
     private var disposed = false
 
     /** When the current document was loaded; the silence check counts from here. */
@@ -519,9 +520,18 @@ class PiAgentPanel(private val project: Project, private val instanceId: Int = 1
             created.jbCefClient.addLoadHandler(loadHandler, created.cefBrowser)
             created.jbCefClient.addDisplayHandler(consoleHandler, created.cefBrowser)
             created.jbCefClient.addDragHandler(dragHandler, created.cefBrowser)
+            val focus = ComposerFocus()
+            val views = BridgeService.getInstance(project).composerFocus
+            val undo = ComposerUndoAction(created.component, focus, created.isOffScreenRendering, created.cefBrowser::sendKeyEvent)
+            undo.install()
+            views[instanceId] = focus
+            detachComposerUndo = {
+                views.remove(instanceId, focus)
+                undo.unregisterCustomShortcutSet(created.component)
+            }
             installAwtDropListener(created.component)
             add(created.component, BorderLayout.CENTER)
-            created.loadURL(url)
+            created.loadURL("$url&view=${focus.viewId}")
         } catch (t: Throwable) {
             log.warn("JCEF browser could not be created", t)
             showFailure(
@@ -671,6 +681,8 @@ class PiAgentPanel(private val project: Project, private val instanceId: Int = 1
     private fun disposeBrowser() {
         val current = browser ?: return
         browser = null
+        detachComposerUndo?.invoke()
+        detachComposerUndo = null
         runCatching { current.jbCefClient.removeRequestHandler(linkHandler, current.cefBrowser) }
         runCatching { current.jbCefClient.removeLifeSpanHandler(popupHandler, current.cefBrowser) }
         runCatching { current.jbCefClient.removeContextMenuHandler(contextMenuHandler, current.cefBrowser) }

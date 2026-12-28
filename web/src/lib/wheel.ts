@@ -31,9 +31,8 @@
  * is held (AWT's horizontal-wheel bridge), whereas a normal Chromium tilt has
  * `shiftKey=false`. A plain Shift+wheel that normal Chromium still reports as
  * `deltaY` is routed sideways without ever being negated. An explicit
- * `[data-wheel-axis="x"]` strip also maps a plain
- * vertical notch sideways — arbitrary `overflow-x: auto` boxes do not,
- * otherwise code blocks and wide tables would steal the transcript's wheel.
+ * `[data-wheel-axis="x"]` strip maps ordinary vertical input sideways,
+ * including deltas below the threshold for taking over vertical scrolling.
  *
  * Opt-outs, in order of precedence:
  *  - ctrl/meta (pinch-zoom);
@@ -276,11 +275,8 @@ export function installWheelGain(gain: number = WHEEL_GAIN): () => void {
       return;
     }
 
-    if (!isNotch(event, intent.delta)) return;
-
-    // A plain vertical notch over an explicit horizontal strip scrolls it
-    // sideways. Only opted-in strips do this; code blocks and wide tables
-    // keep the transcript's vertical wheel.
+    // Explicit horizontal strips map vertical wheel input even below the
+    // threshold for taking over native vertical scrolling.
     const strip = findHorizontalStrip(target);
     if (strip) {
       const deltaPx = wheelPixels(intent.delta, event.deltaMode, strip.clientWidth) * gain;
@@ -295,6 +291,8 @@ export function installWheelGain(gain: number = WHEEL_GAIN): () => void {
       // At the strip's edge, fall through to the vertical scroller so the
       // gesture chains instead of being swallowed.
     }
+
+    if (!isNotch(event, intent.delta)) return;
 
     const el = findScroller(target, intent.delta, "y");
     if (!el) return;

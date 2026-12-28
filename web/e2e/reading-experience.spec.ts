@@ -3,7 +3,7 @@ import { gotoWithRunningPi } from "./helpers/piRunning";
 
 /**
  * Issue #38 — reading experience:
- *   1. rendered-block and whole-message zoom;
+ *   1. rendered-block zoom;
  *   2. selection toolbar (Copy / Quote only);
  *   3. exact Markdown copy at message and block level.
  *
@@ -262,20 +262,23 @@ test("block-level Copy Markdown is retired; fenced Copy is the source and inline
   }
 });
 
-test("message toolbar labels copy as Copy Markdown and has no duplicate copy button", async ({ page }) => {
+test("user and assistant hover toolbars keep their actions without whole-message zoom (R33)", async ({ page }) => {
   await sendRich(page);
   for (const role of ["user", "assistant"] as const) {
     const item = richItem(page, role);
     await item.scrollIntoViewIfNeeded();
     await item.hover();
-    const copy = item.getByTestId("act-copy");
+    const toolbar = item.getByTestId("msg-actions");
+    await expect(toolbar.getByTestId("act-zoom")).toHaveCount(0);
+    const copy = toolbar.getByTestId("act-copy");
     await expect(copy).toHaveAttribute("aria-label", "Copy Markdown");
     await expect(copy).toHaveAttribute("title", "Copy Markdown");
-    // The rich fixture is the first assistant reply (a mid-round text item),
-    // so it has copy / quote / zoom. Fork and regenerate belong to the final
-    // reply of the round; this test only pins the single copy entry.
-    await expect(item.getByTestId("msg-actions").locator("button")).toHaveCount(role === "user" ? 4 : 3);
-    await expect(item.getByTestId("act-copy")).toHaveCount(1);
+    // The rich assistant message is mid-round, so fork and regenerate belong
+    // to a later reply. The latest user message also offers edit.
+    const expected = role === "user" ? ["act-copy", "act-quote", "act-edit"] : ["act-copy", "act-quote"];
+    expect(await toolbar.getByRole("button").evaluateAll((buttons) =>
+      buttons.map((button) => button.getAttribute("data-testid")),
+    )).toEqual(expected);
   }
 });
 
@@ -305,8 +308,6 @@ test("block preview centers the actual content and fit-to-window fills the viewp
   const dollar = page.locator(".item-user .md-block").filter({ has: page.locator(".copyable-frame .katex-display") }).first();
   await clickBlockAction(dollar, ".block-zoom-btn");
 
-  const dialog = page.getByTestId("reading-preview-dialog");
-  await expect(dialog).toHaveAttribute("data-preview-kind", "block");
   const viewport = await rect(page, ".reading-preview-viewport");
   const content = page.getByTestId("reading-preview-content");
   const initial = await content.boundingBox();
@@ -334,18 +335,13 @@ test("block preview centers the actual content and fit-to-window fills the viewp
   await expect(page.getByTestId("reading-preview-scale")).toHaveText(initialScale ?? "");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("reading-preview")).toHaveCount(0);
-
-  await itemHoverZoom(page, "user");
-  await expect(page.getByTestId("reading-preview-scale")).toHaveText("100%");
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("reading-preview")).toHaveCount(0);
 });
 
 // ---------------------------------------------------------------------------
 // Zoom / fullscreen preview
 // ---------------------------------------------------------------------------
 
-test("all renderable blocks and whole messages open zoom; controls, mask, ESC and source-mode rules work", async ({
+test("rendered blocks open zoom; controls, mask, ESC and source-mode rules work", async ({
   page,
 }) => {
   await sendRich(page);
@@ -377,19 +373,10 @@ test("all renderable blocks and whole messages open zoom; controls, mask, ESC an
       await clickBlockAction(block, selector);
       const dialog = page.getByTestId("reading-preview-dialog");
       await expect(dialog).toBeVisible();
-      await expect(dialog).toHaveAttribute("data-preview-kind", "block");
-      if (marker.startsWith(".")) await expect(dialog.locator(marker)).toHaveCount(1);
-      else await expect(dialog).toContainText(marker);
+      await expect(dialog.locator(marker)).toHaveCount(1);
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("reading-preview")).toHaveCount(0);
     }
-
-    await itemHoverZoom(page, role);
-    const messageDialog = page.getByTestId("reading-preview-dialog");
-    await expect(messageDialog).toHaveAttribute("data-preview-kind", "message");
-    await expect(messageDialog).toContainText("Reading sample");
-    await page.keyboard.press("Escape");
-    await expect(page.getByTestId("reading-preview")).toHaveCount(0);
   }
 
   // Source mode has no zoom entry; returning to render restores it.
@@ -423,32 +410,20 @@ test("all renderable blocks and whole messages open zoom; controls, mask, ESC an
   await page.getByTestId("reading-zoom-in").click();
   await page.getByTestId("reading-zoom-in").click();
   await expect(page.getByTestId("reading-preview-scale")).toHaveText("150%");
+  const selected = await selectSubstring(page, ".reading-preview-content .katex-html", "E");
+  expect(selected).toBe("E");
+  await expect(page.getByTestId("selection-toolbar")).toBeVisible();
+  await page.getByTestId("selection-copy").click();
+  await expect(page.getByTestId("selection-copy")).toHaveAttribute("data-state", "ok");
+  await expect.poll(() => readClipboard(page)).toBe("E");
+  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("E");
   await page.getByTestId("reading-reset").click();
   await expect(page.getByTestId("reading-preview-scale")).toHaveText("100%");
   await content.click();
   await expect(dialog).toBeVisible();
   await page.locator(".reading-preview-scrim").click({ position: { x: 8, y: 8 } });
   await expect(page.getByTestId("reading-preview")).toHaveCount(0);
-
-  await itemHoverZoom(page, "user");
-  await page.getByTestId("reading-zoom-in").click();
-  await page.getByTestId("reading-zoom-in").click();
-  await expect(page.getByTestId("reading-preview-scale")).toHaveText("150%");
-  const selected = await selectSubstring(page, ".reading-preview-content", "Reading sample");
-  await expect(page.getByTestId("selection-toolbar")).toBeVisible();
-  await page.getByTestId("selection-copy").click();
-  await expect(page.getByTestId("selection-copy")).toHaveAttribute("data-state", "ok");
-  await expect.poll(() => readClipboard(page)).toBe(selected);
-  expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("Reading sample");
-  await page.keyboard.press("Escape");
 });
-
-async function itemHoverZoom(page: Page, role: "user" | "assistant") {
-  const item = richItem(page, role);
-  await item.scrollIntoViewIfNeeded();
-  await item.hover();
-  await item.getByTestId("act-zoom").click();
-}
 
 // ---------------------------------------------------------------------------
 // Selection toolbar

@@ -27,6 +27,7 @@ import dev.pi.agent.process.PiLocator
 import dev.pi.agent.process.PiModelReload
 import dev.pi.agent.process.PiProcessManager
 import dev.pi.agent.rpc.PiRpcClient
+import dev.pi.agent.toolwindow.ComposerFocus
 import dev.pi.agent.toolwindow.PiStatusSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -77,6 +79,8 @@ class BridgeService(private val project: Project) : Disposable {
      * receives the HTML5 drop.
      */
     val ideFileDrop = IdeFileDrop()
+
+    internal val composerFocus = ConcurrentHashMap<Int, ComposerFocus>()
 
     /** Mirror of pi's message queue (spec 005); per-project by construction.
      *  019 D5: one mirror **per instance** — queue state must not bleed
@@ -158,6 +162,16 @@ class BridgeService(private val project: Project) : Disposable {
                 // 044 FR-014: existence check for temp paste references.
                 "files.exist" -> filesExist(params)
                 "ide.repaint" -> repaintBrowser()
+                "ide.composerFocus" -> {
+                    val view = composerFocus[instanceId]
+                    val stamp = params["stamp"]?.jsonPrimitive?.longOrNull
+                    val focused = params["focused"]?.jsonPrimitive?.booleanOrNull
+                    if (view != null && view.viewId == params["view"]?.jsonPrimitive?.contentOrNull &&
+                        stamp != null && focused != null) {
+                        view.update(stamp, focused)
+                    }
+                    ok(true)
+                }
                 "ui.reload" -> uiReloaded(params)
                 "ide.openFile" -> openFileInEditor(params)
                 // 20261204-221808: 文件/目录链接右键菜单。

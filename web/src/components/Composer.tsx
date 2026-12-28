@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePiStore, type SendMode } from "../store/store";
+import { getBridge } from "../bridge";
 import { needsRefresh } from "../store/sources";
 import { autosize, autosizeAndReveal, clampComposerHeight, resetComposerHeight } from "../lib/autosize";
 import { collectPathRefs, parseUriList, pathLikeTextRef, type PathRef } from "../lib/clipboardRefs";
@@ -52,6 +53,32 @@ import HoverInfoCard from "./HoverInfoCard";
 import { tip } from "./Tooltip";
 import Icon from "./Icon";
 import { piPathHref } from "../lib/linkPaths";
+
+// Retain ordering across remounts and page reloads, even when focus and blur
+// happen within the same browser clock tick.
+let lastFocusStamp = 0;
+
+function trackComposerFocus(input: HTMLTextAreaElement) {
+  const view = new URLSearchParams(location.search).get("view");
+  if (!view) return;
+  const publish = (focused: boolean) => {
+    const stamp = Math.max(lastFocusStamp + 1, Math.trunc((performance.timeOrigin + performance.now()) * 1000));
+    lastFocusStamp = stamp;
+    void getBridge()
+      .then((bridge) => bridge.request("ide.composerFocus", { view, stamp, focused }))
+      .catch(() => undefined);
+  };
+  const focus = () => publish(true);
+  const blur = () => publish(false);
+  input.addEventListener("focus", focus);
+  input.addEventListener("blur", blur);
+  publish(document.activeElement === input && document.hasFocus());
+  return () => {
+    input.removeEventListener("focus", focus);
+    input.removeEventListener("blur", blur);
+    blur();
+  };
+}
 
 /**
  * Which of the composer's menus owns the screen.
@@ -288,6 +315,9 @@ export default function Composer() {
   const cancelEditMessage = usePiStore((s) => s.cancelEditMessage);
   const sendEdited = usePiStore((s) => s.sendEdited);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (taRef.current) return trackComposerFocus(taRef.current);
+  }, []);
   /** Caret to restore after a typed `+` consumed a selection. Restored in a
    *  layout effect so the controlled textarea has already committed the new
    *  value and cannot jump the caret to the end. */

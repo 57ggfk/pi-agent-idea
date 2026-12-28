@@ -13,7 +13,7 @@ const FOCUSABLE =
  *
  * Unlike ImagePreview this deliberately has no drag-pan: the content is real
  * DOM text, so pointer dragging must stay native text selection. Zoom is a
- * CSS transform on a fixed-width column; the canvas dimensions are scaled in
+ * CSS transform on the rendered block; the canvas dimensions are scaled in
  * lockstep so the viewport's native scrollbars reach the enlarged content.
  */
 export default function ReadingPreview() {
@@ -56,12 +56,11 @@ export default function ReadingPreview() {
     dialogRef.current?.focus();
   }, [payload]);
 
-  // R28: rendered-block previews open fit-to-window (centered by the canvas
-  // margin:auto), while whole-message previews stay at 100% for reading.
+  // R28: open fit-to-window. The canvas margin centers the rendered block.
   useLayoutEffect(() => {
     if (!payload) return;
-    autoFitRef.current = payload.kind === "block";
-    setScale(autoFitRef.current ? computeFitScale() ?? 1 : 1);
+    autoFitRef.current = true;
+    setScale(computeFitScale() ?? 1);
   }, [payload, computeFitScale]);
 
   const syncCanvas = useCallback(() => {
@@ -179,7 +178,6 @@ export default function ReadingPreview() {
       <div
         className="reading-preview-dialog"
         data-testid="reading-preview-dialog"
-        data-preview-kind={payload.kind}
         role="dialog"
         aria-modal="true"
         aria-label={t("reading.aria", { label: payload.label })}

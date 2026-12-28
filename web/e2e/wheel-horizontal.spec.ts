@@ -1,6 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { gotoWithRunningPi } from "./helpers/piRunning";
 
+test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
+
 /**
  * Issue #33 — horizontal wheel direction and the manage tab strip.
  *
@@ -86,6 +88,44 @@ test("manage tabs map a plain wheel notch to horizontal scrolling", async ({ pag
   await expect.poll(() => tabsLeft(page)).toBe(200);
   await page.mouse.wheel(0, -100);
   await expect.poll(() => tabsLeft(page)).toBe(100);
+});
+
+test("manage tabs map small plain wheel deltas to horizontal scrolling (R35)", async ({ page }) => {
+  await openManageTabs(page);
+  await parkTabs(page, 100);
+  await page.mouse.wheel(0, 25);
+  await expect.poll(() => tabsLeft(page), { timeout: 2_000 }).toBe(125);
+  await page.mouse.wheel(0, -25);
+  await expect.poll(() => tabsLeft(page), { timeout: 2_000 }).toBe(100);
+});
+
+test("the manage tab scrollbar can be dragged in both directions (R35)", async ({ page }) => {
+  await openManageTabs(page);
+  const strip = page.locator(".manage-tabs");
+  const track = await strip.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const bottom = box.bottom - parseFloat(getComputedStyle(el).borderBottomWidth);
+    const top = box.top + el.clientTop + el.clientHeight;
+    return { left: box.left, right: box.right, top, bottom, thumbWidth: el.clientWidth ** 2 / el.scrollWidth };
+  });
+  expect(track.bottom - track.top).toBeGreaterThan(0);
+  const x = track.left + track.thumbWidth / 2;
+  const y = (track.top + track.bottom) / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(track.right - 2, y, { steps: 10 });
+  await page.mouse.up();
+
+  const end = await strip.evaluate((el) => el.scrollWidth - el.clientWidth);
+  await expect.poll(() => tabsLeft(page)).toBe(end);
+  const lastTab = await strip.locator(".tab").last().boundingBox();
+  expect(lastTab!.x + lastTab!.width).toBeLessThanOrEqual(track.right);
+
+  await page.mouse.move(track.right - track.thumbWidth / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(track.left + 2, y, { steps: 10 });
+  await page.mouse.up();
+  await expect.poll(() => tabsLeft(page)).toBe(0);
 });
 
 test("manage tabs correct the JCEF horizontal sign on Windows, including small deltas", async ({ page }) => {

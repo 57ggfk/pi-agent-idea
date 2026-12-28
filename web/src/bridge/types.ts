@@ -41,6 +41,7 @@ export type BridgeMethod =
   | "files.relpath"
   | "files.takeClipboard"
   | "ide.repaint"
+  | "ide.composerFocus"
   | "ide.pickFiles"
   | "ide.openFile"
   // 20261204-221808: 文件/目录链接右键菜单。

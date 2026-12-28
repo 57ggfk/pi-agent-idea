@@ -19,9 +19,8 @@ describe("buildReadingPreviewPayload", () => {
         </div>
         <button class="tool-btn">Tool action</button>
       </div>`;
-    const payload = buildReadingPreviewPayload(host.firstElementChild!, "message", "Message");
-    expect(payload.kind).toBe("message");
-    expect(payload.label).toBe("Message");
+    const payload = buildReadingPreviewPayload(host.firstElementChild!, "Mermaid");
+    expect(payload.label).toBe("Mermaid");
     expect(payload.html).toContain("Readable paragraph");
     expect(payload.html).toContain("mermaid-figure");
     expect(payload.html).not.toContain("block-actions");
@@ -35,16 +34,16 @@ describe("buildReadingPreviewPayload", () => {
     const source = document.createElement("div");
     source.innerHTML = `<div class="block-actions"><button>Copy</button></div><p>Live text</p>`;
     stripPreviewControls(source.cloneNode(true) as Element);
-    buildReadingPreviewPayload(source, "block", "Block");
+    buildReadingPreviewPayload(source, "Block");
     expect(source.querySelector("button")).not.toBeNull();
     expect(source.querySelector(".block-actions")).not.toBeNull();
     expect(source.textContent).toContain("Copy");
   });
 
-  it("returns block payloads with the kind and label intact", () => {
+  it("returns rendered HTML with the label intact", () => {
     const source = document.createElement("p");
     source.textContent = "Block text";
-    const payload = buildReadingPreviewPayload(source, "block", "Paragraph");
-    expect(payload).toEqual({ kind: "block", label: "Paragraph", html: "<p>Block text</p>" });
+    const payload = buildReadingPreviewPayload(source, "Paragraph");
+    expect(payload).toEqual({ label: "Paragraph", html: "<p>Block text</p>" });
   });
 });

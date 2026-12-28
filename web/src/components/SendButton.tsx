@@ -5,10 +5,9 @@ import Icon from "./Icon";
 import { useCloseOnComposerOverlay } from "../lib/composerOverlays";
 
 /**
- * Split Send button: idle sends are always direct prompts; the caret opens
- * the streaming-only mode dropdown (Immediate / Steer / Follow-up).
- * "Immediate" interrupts the current run and sends a new prompt; it does not
- * enqueue. The caret is grayed out (disabled) while idle.
+ * The caret always opens the settings for sending while a run is in progress.
+ * Idle sends are direct prompts. While streaming, "Immediate" interrupts the
+ * current run and sends a new prompt.
  */
 export default function SendButton({
   mode,
@@ -62,10 +61,11 @@ export default function SendButton({
         <Icon name="arrow-up" />
       </button>
       <button
-        className={`send-btn split-caret ${isStreaming ? "" : "split-caret-disabled"}`}
+        type="button"
+        className="send-btn split-caret"
         data-testid="send-mode-caret"
         aria-label={t("send.queueMode")}
-        disabled={!isStreaming}
+        aria-expanded={menuOpen}
         title={isStreaming ? t("send.queueMode") : t("send.queueModeHint")}
         onClick={() => setMenuOpen((o) => !o)}
       >
