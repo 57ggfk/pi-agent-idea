@@ -1,0 +1,42 @@
+[
+  {
+    "width": 360,
+    "height": 760,
+    "beforeWheel": 0,
+    "box": {
+      "x": 0,
+      "y": 73.5,
+      "width": 360,
+      "height": 47,
+      "top": 73.5,
+      "right": 360,
+      "bottom": 120.5,
+      "left": 0
+    },
+    "scrollbarHeight": 10,
+    "maximumScroll": 209,
+    "afterWheel": 25,
+    "pageClientWidth": 360,
+    "pageScrollWidth": 360
+  },
+  {
+    "width": 430,
+    "height": 760,
+    "beforeWheel": 0,
+    "box": {
+      "x": 0,
+      "y": 73.5,
+      "width": 430,
+      "height": 47,
+      "top": 73.5,
+      "right": 430,
+      "bottom": 120.5,
+      "left": 0
+    },
+    "scrollbarHeight": 10,
+    "maximumScroll": 139,
+    "afterWheel": 25,
+    "pageClientWidth": 430,
+    "pageScrollWidth": 430
+  }
+]

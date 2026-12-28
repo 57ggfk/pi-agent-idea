@@ -113,7 +113,7 @@
 ### R14 — 渲染内容放大查看必须可读、可选、可控（2026-12-25，P1）
 
 - **问题/反例**：把普通代码块源码模式也挂上放大入口；用 `pointerdown` 拖拽平移代替文本选择，导致用户拖选文字变成平移；放大后只显示截图或 `user-select: none` 文本，无法选中复制；全屏层不拦截滚轮导致背后 transcript 滚动；360px 工具窗下工具栏按钮溢出遮罩。
-- **规则**：①可渲染块与用户/Agent 整条消息必须有放大入口；普通代码块与可渲染块的源码模式不得显示放大入口；②全屏遮罩层沿用图片预览的放大/缩小/重置/ESC/遮罩关闭模型；③文本内容不做拖拽平移，使用原生滚动条访问放大区域，放大后必须保留原生文本选择与复制；④查看层与操作按钮四边必须在视口/`.app` 内，页面不得出现横向溢出。
+- **规则**：①可渲染块在渲染态显示放大入口；普通代码块与可渲染块的源码模式不得显示放大入口；②全屏遮罩层沿用图片预览的放大/缩小/重置/ESC/遮罩关闭模型；③文本内容不做拖拽平移，使用原生滚动条访问放大区域，放大后必须保留原生文本选择与复制；④查看层与操作按钮四边必须在视口/`.app` 内，页面不得出现横向溢出。
 - **验证**：`web/e2e/reading-experience.spec.ts` 在 360px / 430px 下断言 `reading-preview-dialog` 与工具栏按钮 rect 在视口内；点击放大后内容 rect 宽度增加；在放大层内拖选文本并点击选区工具条复制，剪贴板精确等于选区；切换源码模式后 `.block-zoom-btn` 消失；ESC/遮罩关闭且内容点击不关闭。
 
 ### R15 — 选区工具条只服务选区，不抢原生交互（2026-12-25，P1）
@@ -215,9 +215,9 @@
 ### R28 — 渲染块放大默认铺满并居中，适应窗口撑满预览框（2026-12-27，P1）
 
 - **问题/反例**：放大预览的 `.reading-preview-content` 固定 `width: min(760px, calc(100vw - 72px))`；对「渲染块」预览（如一张 350px 的 SVG 图）来说，760px 的内容列把图钉在左缘，虽然 canvas 在视口里 `margin:auto`，肉眼仍是上下居中、左右偏左。同时「适应窗口」按钮用 `Math.min(vw / baseWidth, vh / baseHeight, 1)` 且测的是 760px 内容列，导致对小块算出 100%（与「重置缩放」完全一样），既没有居中也没有撑满。
-- **规则**：① 块级预览（`data-preview-kind="block"`）的内容列按内容收缩（不套 760px 固定宽），使 canvas 宽度等于实际渲染内容宽度，由 `.reading-preview-canvas { margin: auto }` 同时完成水平与垂直居中；消息级预览（`data-preview-kind="message"`）维持 760px 阅读列；② 适应窗口按钮按**实际渲染内容**的边界计算缩放，目标是把内容放大到撑满预览视口（受 `ZOOM_MAX` 夹取），而不是 `min(..., 1)` 的只缩不放；③ 块级预览在打开后布局完成时**默认执行一次适应窗口**，使点开即铺满并居中，消息级预览仍从 100% 原始大小开始；「重置缩放」回到 100%，「适应窗口」按钮保留用于缩放后重新铺满；④ 缩放与居中不得破坏原生文本选中（无拖拽平移、不用 `overflow: hidden` 遮溢出），内容大于视口时四边仍可滚动到达。
+- **规则**：① 块级预览的内容列按内容收缩，使 canvas 宽度等于实际渲染内容宽度，由 `.reading-preview-canvas { margin: auto }` 完成水平与垂直居中；② 适应窗口按钮按**实际渲染内容**的边界计算缩放，目标是把内容放大到撑满预览视口（受 `ZOOM_MAX` 夹取）；③ 块级预览在打开后布局完成时**默认执行一次适应窗口**；「重置缩放」回到 100%，「适应窗口」按钮保留用于缩放后重新铺满；④ 缩放与居中保留原生文本选中和滚动行为，内容大于视口时四边仍可滚动到达。
 - **反例**：把小图塞进 760px 宽列再 `justify-content:center`；适应窗口只缩小不放大或与重置缩放等价；块级预览打开后仍停在 100% 要求用户再点一次；测量 canvas 尺寸（含缩放后的宽度）而非未缩放内容尺寸导致反复点击比例漂移。
-- **验证**：`web/e2e/reading-experience.spec.ts` 对渲染块预览断言打开即铺满（缩放 >100%、内容宽或高贴近视口 ≥85%）、左右到视口边缘距离差 ≤2px、上下差 ≤3px；点 `reading-reset` 回到 100%；点击 `reading-fit` 后缩放与初始值一致且重复点击不漂移；消息级预览断言打开为 100%；360 / 430px 下预览 Dialog 与工具栏仍在视口内且页面无横向溢出。
+- **验证**：`web/e2e/reading-experience.spec.ts` 对渲染块预览断言打开即铺满（缩放 >100%、内容宽或高贴近视口 ≥85%）、左右到视口边缘距离差 ≤2px、上下差 ≤3px；点 `reading-reset` 回到 100%；点击 `reading-fit` 后缩放与初始值一致且重复点击不漂移；360 / 430px 下预览 Dialog 与工具栏仍在视口内且页面无横向溢出。
 
 
 ### R30 — `jetbrains` 会话卡片可手动启停，但 IDE MCP Server 关闭时禁止手动启用（2026-12-28，P1，Issue #49）
@@ -240,6 +240,30 @@
 - **规则**：① `currentIdeEndpoint` 在默认配置目录下优先通过插件 ClassLoader 反射读取 `McpServerSettings.getInstance().getState().getEnableMcpServer()` 与 `getMcpServerPort()`（纯内存实时值），读不到再回退磁盘 XML；② 提供不跑 `pi mcp list` 的轻量接口 `manage.mcpSessionState`（毫秒级返回 session 行 JSON）；③ `McpPanel` 每 2 秒静默调用一次并用 `mergeSessionRow` 只替换/插入/移除 session 行（不动文件行、不置 `busy`/`loading`、不清 probe banner），点「刷新」也立即先拉一次 session 状态再跑全量 `refresh()`；④ 总闸勾选值（`jetbrainsMcpEnabled`）始终保持用户勾选意愿，IDE 开关只改变卡片注入开关与测试按钮的 `disabled` 与可用状态。
 - **反例**：只读 `mcpServer.xml` 判断内存开关；轮询时调 `manage.mcpList`；轮询时把 `loading` 设为 true 导致列表每 2 秒闪 loading 骨架；IDE 关一下就把 `jetbrainsMcpEnabled` 持久化改成 false。
 - **验证**：`web/src/lib/mcpPanelStates.test.ts`（`mergeSessionRow` 替换/插入/移除/undefined 保留）；Kotlin `JetBrainsMcpPortFallbackTest`（`liveEnabled=false` 覆盖 XML=true 与残留 discovery URL，`liveEnabled=true` 覆盖 XML 省略 enableMcpServer 且默认端口不在 XML 中）；E2E `mcp-auto-register.spec.ts` 几何与锁定断言。
+
+### R33 — 用户与 Agent 消息的悬浮工具条无放大按钮（2026-12-28，P2）
+
+- **反例**：在 `.msg-actions` 中给用户或 Agent 的整条消息显示放大按钮，把渲染块的预览入口混入消息操作。
+- **规则**：用户和 Agent 消息的操作矩阵移除整条消息的放大操作。渲染块的放大入口沿用 R14 和 R28 的块级规则。
+- **验证**：`web/src/store/types.test.ts` 断言两种角色的操作列表；`web/e2e/reading-experience.spec.ts` 悬浮两种消息后断言无 `act-zoom`，核对复制 Markdown、引用和适用的编辑入口，并点击两种消息内的渲染块放大按钮验证预览。
+
+### R34 — 发送模式下拉始终可以设置（2026-12-28，P2）
+
+- **反例**：空闲时禁用发送模式下拉，或让下拉跟随主发送按钮一起因草稿为空而禁用。
+- **规则**：发送模式下拉随 Composer 一起可用，空闲和运行时都能预设或更改模式。选择立即保存为偏好，只有用户主动发送消息时才执行发送。空闲时直接发送，运行时应用所选模式。
+- **验证**：`web/e2e/streaming-send-mode.spec.ts` 在空闲和运行中的空草稿状态断言主发送按钮禁用、下拉可打开，核对 360px 下菜单四边在视口内，验证空闲时的选择在运行中生效且刷新后保留。
+
+### R35 — 管理页子 Tab 响应小幅滚轮并显示原生横向滚动条（2026-12-28，P1）
+
+- **问题/反例**：Windows IDEA 2024.3.1 的 JCEF 将普通滚轮每格送成 `deltaY=±25`。先套用纵向滚动的 40px 门槛，会让已经声明 `data-wheel-axis="x"` 的子 Tab 完全不动。用 `scrollbar-width: none` 或 `::-webkit-scrollbar { display: none }` 隐藏滚动条，也会让窄窗中的 Tab 无法用滚动条访问。
+- **规则**：横向溢出的显式条带先尝试按普通滚轮的原方向横移，包括小幅输入。条带抵达边界时交还纵向滚动路径。管理页子 Tab 使用随溢出出现的原生滚动条。左右滚轮与 Shift+滚轮按 R18 处理。
+- **验证**：`web/e2e/wheel-horizontal.spec.ts` 在 360px 下断言普通滚轮 ±25px 的方向和位移，并用真实鼠标拖动横向滚动条，确认末尾 Tab 可达。用 Windows JCEF 原生滚轮探针复核普通滚轮、左右滚轮与 Shift+滚轮的方向。
+
+### R36 — Composer 撤销只触发一次，且只作用于草稿（2026-12-28，P0）
+
+- **反例**：IDE 仍有可撤销的文件操作时，输入框中的 Ctrl+Z 打开了 IDE 的撤销确认框。仅通过 CDP 向网页发按键会漏掉宿主抢先处理快捷键的情况。
+- **规则**：仅在当前 Pi 面板的 JCEF 组件及其 Composer 输入框同时获得焦点时，由该组件优先处理 Ctrl+Z（macOS 为 Cmd+Z）。离屏渲染将原始按键交给浏览器一次，窗口渲染拦住浏览器退回 IDE 的撤销。空草稿同样保护 IDE 历史。文本撤销仍按 R20 处理。
+- **验证**：在测试项目中产生一项 IDE 可撤销操作，再用系统原生按键撤销普通输入、折叠粘贴及空草稿，检查每次输入框收到的按键数、草稿内容和 IDE 操作状态。切回 IDE 验证原操作仍可撤销，切换面板及退出输入框时检查焦点释放。
 
 ## 6. 验证清单（交付前逐条过）
 

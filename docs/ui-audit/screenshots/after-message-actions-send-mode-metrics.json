@@ -1,0 +1,45 @@
+[
+  {
+    "width": 360,
+    "height": 760,
+    "menuBox": {
+      "x": 43,
+      "y": 568,
+      "width": 300,
+      "height": 118
+    },
+    "toolbarBox": {
+      "x": 264,
+      "y": 33.44000244140625,
+      "width": 86,
+      "height": 32
+    },
+    "actions": [
+      "act-copy",
+      "act-quote",
+      "act-edit"
+    ]
+  },
+  {
+    "width": 430,
+    "height": 760,
+    "menuBox": {
+      "x": 113,
+      "y": 568,
+      "width": 300,
+      "height": 118
+    },
+    "toolbarBox": {
+      "x": 307,
+      "y": 330.03375244140625,
+      "width": 113,
+      "height": 32
+    },
+    "actions": [
+      "act-copy",
+      "act-quote",
+      "act-fork",
+      "act-regenerate"
+    ]
+  }
+]
