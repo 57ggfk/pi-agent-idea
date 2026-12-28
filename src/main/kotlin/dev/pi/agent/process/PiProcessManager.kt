@@ -388,6 +388,7 @@ class PiProcessManager(private val project: Project) : Disposable {
                     enabled = enabled,
                     serverName = name,
                     exposure = exposure,
+                    manualPort = settings.jetbrainsMcpPort(),
                 )
                 pb.environment()["PI_JETBRAINS_MCP_CONFIG"] = dev.pi.agent.manage.JetBrainsMcpServer
                     .sessionConfigFile().absolutePath

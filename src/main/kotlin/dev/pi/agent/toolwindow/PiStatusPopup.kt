@@ -205,6 +205,21 @@ internal class PiStatusPopupPanel(
         constraints.insets = Insets(JBUI.scale(6), 0, JBUI.scale(6), 0)
         grid.add(JSeparator(), constraints)
 
+        fun addSectionTitle(title: String) {
+            constraints.gridwidth = 1
+            constraints.insets = Insets(JBUI.scale(3), 0, JBUI.scale(3), JBUI.scale(12))
+            constraints.gridx = 0
+            constraints.gridy = row++
+            constraints.weightx = 1.0
+            grid.add(
+                JBLabel(title).apply {
+                    foreground = JBColor.GRAY
+                    font = JBFont.small()
+                },
+                constraints,
+            )
+        }
+
         constraints.gridwidth = 1
         constraints.insets = Insets(JBUI.scale(3), 0, JBUI.scale(3), JBUI.scale(12))
         constraints.gridx = 0
@@ -219,6 +234,17 @@ internal class PiStatusPopupPanel(
         )
 
         view.options.forEach { option -> addRow(option.label, option.value) }
+
+        if (view.ideSettings.isNotEmpty()) {
+            constraints.gridx = 0
+            constraints.gridy = row++
+            constraints.gridwidth = 2
+            constraints.weightx = 1.0
+            constraints.insets = Insets(JBUI.scale(6), 0, JBUI.scale(6), 0)
+            grid.add(JSeparator(), constraints)
+            addSectionTitle(view.ideSettingsTitle)
+            view.ideSettings.forEach { rowItem -> addRow(rowItem.label, rowItem.value) }
+        }
         return grid
     }
 

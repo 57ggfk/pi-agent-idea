@@ -780,7 +780,7 @@ class JetBrainsMcpServerTest {
     }
 
     @Test
-    fun `a disabled IDE has no session entry at all`() {
+    fun `a master-switch-off row stays visible and disabled so it can be turned back on`() {
         val dir = tempDir()
 
         val entry = JetBrainsMcpServer.sessionEntry(
@@ -788,10 +788,14 @@ class JetBrainsMcpServerTest {
             ideCode = "IU",
             configFile = File(dir, "config.json"),
             markerFile = File(dir, "marker.json"),
-        )
+            mcpAvailable = false,
+        )!!
 
-        // An empty row would claim the session carries something it does not.
-        assertNull(entry)
+        // Issue #49: hiding the row left no card switch to turn back on.
+        assertEquals("false", entry["enabled"]!!.jsonPrimitive.content)
+        assertEquals("disabled", entry["state"]!!.jsonPrimitive.content)
+        assertEquals("false", entry["auto"]!!.jsonPrimitive.content)
+        assertEquals("false", entry["ideAvailable"]!!.jsonPrimitive.content)
     }
 
     @Test

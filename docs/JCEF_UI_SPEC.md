@@ -220,6 +220,27 @@
 - **验证**：`web/e2e/reading-experience.spec.ts` 对渲染块预览断言打开即铺满（缩放 >100%、内容宽或高贴近视口 ≥85%）、左右到视口边缘距离差 ≤2px、上下差 ≤3px；点 `reading-reset` 回到 100%；点击 `reading-fit` 后缩放与初始值一致且重复点击不漂移；消息级预览断言打开为 100%；360 / 430px 下预览 Dialog 与工具栏仍在视口内且页面无横向溢出。
 
 
+### R30 — `jetbrains` 会话卡片可手动启停，但 IDE MCP Server 关闭时禁止手动启用（2026-12-28，P1，Issue #49）
+
+- **问题/反例**：`jetbrains` 会话行早期被做成完全只读（开关隐藏，底部写「只读——由本 IDE 提供」），且总闸关闭时整行不渲染——用户一旦在 Settings 关掉总闸，MCP 面板里就再也找不到这个条目去打开；反之若做成可在卡片随意启用，又不区分 WebStorm 自身的 MCP Server（Settings | Tools | MCP Server）是否开启，会出现「IDE 服务都没开、却点开关去启用」的矛盾状态。自动接入提示文案也不得再写「要停用只能去 Settings」。
+- **规则**：① `jetbrains` 会话卡片显示启用/禁用开关（`role="switch"`），与 Settings 的总闸读写同一个持久化键（`PiAgentSettings.jetbrainsMcpEnabled`），两边状态一致；② 总闸关闭时卡片仍保留渲染（`enabled=false`、状态文案明确为已关闭），不得整行隐藏；③ 当 IDE 自身 MCP Server 关闭（行数据 `ideAvailable === false`，以 `mcpServer.xml` 的 `enableMcpServer == true` 为唯一判据——`enableMcpServer` 省略即默认关闭，XML 里残留的 `mcpServerPort` 与 discovery 里残留的 `mcpServerUrl` 都不算开启）时，卡片开关与「测试连接」直接禁用（`disabled`）并展示 `sessionHint.ideOff` 原因，Settings 设置页的总闸开关同样 `enabled=false` 置灰并在页内持续提示 `ideServerOff`；后端 `scope="session"` 的 `mcpSetEnabled` 拒绝写入并返回原因；④ 该卡片仍不显示 Remove / Edit / 登录登出等写配置文件的动作（`probe` 与 `tools` 保留）；⑤ 卡片内提示不溢出、不撑破按钮栏（遵循 R1/R7）。
+- **反例**：总闸关闭后 MCP 面板一行 `jetbrains` 都没有；开关只在卡片本地 state 翻转、不调 bridge；IDE MCP Server 已关但 `disabled=false` 允许点开启；用 `overflow: hidden` 裁掉开关。
+- **验证**：`web/src/lib/mcpPanelStates.test.ts`（`rowActions({readonly:true}).toggle === true`、`sessionCanTurnOn` 在 `ideAvailable=false` 且未启用时为 false）、`web/src/components/manage/McpPanel.scope.test.tsx`（卡片开关点击发送 `manage.mcpSetEnabled` 且 `scope="session"`；`ideAvailable=false` 时开启按钮 disabled；总闸关闭行仍渲染），Kotlin 侧 `JetBrainsMcpSessionToggleTest` 覆盖后端拒绝在 IDE MCP 关闭时启用。
+
+### R31 — MCP 面板按钮不得叠加触发慢子进程导致工具窗卡死（2026-12-28，P0，真机卡死反馈）
+
+- **问题/反例**：会话卡片每次启停都 `await refresh()` → 后端执行 `pi mcp list --json`（真实连接所有启用服务器，超时 120 秒）；`工具`（`loadTools`）不设 `busy`，与开关、测试连接交错点击时互斥失效，只靠异步 React state 判断 `disabled` 拦不住同帧连点；一旦堆起几十个阻塞在 `proc.waitFor` 的子进程占满 `Dispatchers.IO` 线程（64 上限），聊天 RPC 与 bridge 协程全部饥饿，表现为工具窗整体卡死。另外对 `url` 为空或 IDE MCP 已关的会话行点「测试连接」，会退化为按 `scope="session"` 查 `mcp.json`（文件里根本没有该条目）。
+- **规则**：① 前端 `McpPanel` 所有重操作入口（`refresh` / `act` / `toggle` / `testRow` / `testForm` / `loadTools` / `submit`）必须先过 `useRef` 同步锁（进函数第一行检查并置位，`finally` 释放），不得只靠 `busy` state；② 卡片开关、测试连接、工具目录、编辑、删除、登录登出统一受 `anyBusy` 禁用（纯折叠工具目录除外）；③ 会话行开关只调 `manage.mcpSetEnabled` 并本地更新 `result` 中的该行状态，**绝不触发 `mcpList`**；④ 会话行 `ideAvailable === false` 或 `url` 为空时，「测试连接」和「工具」按钮 `disabled` 并 `title` 说明原因，后端 `PiMcpProbe` 对 `scope="session"` 无 `url` 的请求也直接返回错误；⑤ 后端必须有非阻塞背压：`mcpList` 用 `tryLock()` 单飞（并发请求直接返回缓存，不排队），`PiMcpProbe` 用 `Semaphore` 限制并发（当前 2），超额立即返回 `errorKind="busy"` 并由前端 `describeProbeResult` 映射为 `manage.mcp.probe.busy` 文案，绝不无限排队占满 `Dispatchers.IO`。
+- **反例**：toggle 完 `await refresh()`；只用 `useState` 的 `busy` 不加 ref 锁；测试连接按钮 `disabled` 不看 `toolBusy`；后端用阻塞 `Semaphore.acquire()` 排队（把堆积从 IO 线程挪到许可队列，任务照样全跑）。
+- **验证**：`web/src/components/manage/McpPanel.sessionToggle.test.tsx`（连点开关多次只发一次 `manage.mcpSetEnabled` 且不发额外 `manage.mcpList`；IDE MCP 关闭时测试连接 disabled）；`web/src/lib/mcpPanelStates.test.ts`（`sessionProbeDisabled` 各分支）；Kotlin 侧 `PiMcpBackpressureTest`（并发 `mcpList` 单飞返回缓存、并发 probe 超额立即返回 `errorKind="busy"` 且许可不泄漏）。
+
+### R32 — IDE MCP 开关状态实时读内存 + 2s 轻量轮询，不靠磁盘 XML 与慢 mcpList（2026-12-28，P1，真机「太延迟」反馈）
+
+- **问题/反例**：用户通过 IDE 右下角浮窗（「启用 MCP 服务器」）关闭 MCP Server 后点我们 MCP 页的「刷新」，卡片仍显示 `已注册 / 已启用`。原因：① 浮窗开关立即改的是内存 `McpServerSettings` 的 `enableMcpServer`，`mcpServer.xml` 要等 IDE 异步 autosave 才落盘，只读磁盘 XML 必然滞后；② 卡片无轮询，且「刷新」把 session 状态更新绑在 `pi mcp list`（秒级到几十秒）后面。
+- **规则**：① `currentIdeEndpoint` 在默认配置目录下优先通过插件 ClassLoader 反射读取 `McpServerSettings.getInstance().getState().getEnableMcpServer()` 与 `getMcpServerPort()`（纯内存实时值），读不到再回退磁盘 XML；② 提供不跑 `pi mcp list` 的轻量接口 `manage.mcpSessionState`（毫秒级返回 session 行 JSON）；③ `McpPanel` 每 2 秒静默调用一次并用 `mergeSessionRow` 只替换/插入/移除 session 行（不动文件行、不置 `busy`/`loading`、不清 probe banner），点「刷新」也立即先拉一次 session 状态再跑全量 `refresh()`；④ 总闸勾选值（`jetbrainsMcpEnabled`）始终保持用户勾选意愿，IDE 开关只改变卡片注入开关与测试按钮的 `disabled` 与可用状态。
+- **反例**：只读 `mcpServer.xml` 判断内存开关；轮询时调 `manage.mcpList`；轮询时把 `loading` 设为 true 导致列表每 2 秒闪 loading 骨架；IDE 关一下就把 `jetbrainsMcpEnabled` 持久化改成 false。
+- **验证**：`web/src/lib/mcpPanelStates.test.ts`（`mergeSessionRow` 替换/插入/移除/undefined 保留）；Kotlin `JetBrainsMcpPortFallbackTest`（`liveEnabled=false` 覆盖 XML=true 与残留 discovery URL，`liveEnabled=true` 覆盖 XML 省略 enableMcpServer 且默认端口不在 XML 中）；E2E `mcp-auto-register.spec.ts` 几何与锁定断言。
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；

@@ -73,7 +73,21 @@ object PiMcpProbe {
      * an optional `timeoutMs`. The configuration is NOT written to mcp.json —
      * this tests exactly what the user typed.
      */
-    fun probe(params: JsonObject): JsonObject {
+    private val probeLimiter = NonBlockingLimiter(MAX_CONCURRENT_PROBES)
+
+    fun probe(params: JsonObject): JsonObject = probeLimiter.runOrReject(
+        onBusy = {
+            buildJsonObject {
+                put("ok", false)
+                put("state", "error")
+                put("errorKind", "busy")
+                put("error", "too many connection tests are running at once — try again in a moment")
+            }
+        },
+        block = { runProbeInternal(params) },
+    )
+
+    private fun runProbeInternal(params: JsonObject): JsonObject {
         val pi = PiLocator.locate()?.path
             ?: return error("pi CLI not found — set it up in Manage → Environment")
         val node = PiLocator.nodeInterpreterFor(pi)
@@ -96,6 +110,9 @@ object PiMcpProbe {
                 ?: return error("a server name is required to test a saved entry")
             val scope = (params["scope"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
                 ?: PiMcpConfig.SCOPE_GLOBAL
+            if (scope == JetBrainsMcpServer.SCOPE_SESSION) {
+                return error("this IDE's MCP server endpoint port is not known — no URL to probe")
+            }
             val projectPath = (params["projectPath"] as? JsonPrimitive)?.content
             val entry = PiMcpConfig.entryConfig(name, scope, projectPath)
                 ?: return error("no MCP server named \"$name\" in scope \"$scope\"")
@@ -194,4 +211,5 @@ object PiMcpProbe {
         put("errorKind", "unknown")
         put("error", message)
     }
+    private const val MAX_CONCURRENT_PROBES = 2
 }

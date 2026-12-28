@@ -333,6 +333,8 @@ object JetBrainsMcpServer {
         val endpoint: Endpoint? = null,
         /** Every endpoint that was found, in discovery order. */
         val candidates: List<Endpoint> = emptyList(),
+        /** Last configured/detected port even while the IDE switch is off (prefill only). */
+        val lastKnownPort: Int? = null,
     )
 
     /**
@@ -403,20 +405,16 @@ object JetBrainsMcpServer {
         pid: Long = ProcessHandle.current().pid(),
     ): IdeState {
         val record = File(discoveryDir, "$pid-ide-instance.json")
-        var enabled = false
-        var fromConfig: Endpoint? = null
         val configFile = File(configDir, "options/mcpServer.xml")
-        if (configFile.isFile) {
-            val xml = runCatching { configFile.readText() }.getOrDefault("")
-            if (isEnabled(xml)) enabled = true
-            readPort(xml)?.let { port ->
-                fromConfig = Endpoint(
-                    url = "http://127.0.0.1:$port$DEFAULT_PATH",
-                    port = port,
-                    path = DEFAULT_PATH,
-                    source = SOURCE_CONFIG,
-                )
-            }
+        val xmlPresent = configFile.isFile
+        val xml = if (xmlPresent) runCatching { configFile.readText() }.getOrDefault("") else ""
+        val fromConfig: Endpoint? = readPort(xml)?.let { port ->
+            Endpoint(
+                url = "http://127.0.0.1:$port$DEFAULT_PATH",
+                port = port,
+                path = DEFAULT_PATH,
+                source = SOURCE_CONFIG,
+            )
         }
         val fromRunning = if (record.isFile) {
             // #11: a broken/partial discovery record used to be swallowed
@@ -429,13 +427,217 @@ object JetBrainsMcpServer {
         } else {
             null
         }
-        val endpoint = fromRunning ?: fromConfig
-        return IdeState(
-            enabled = enabled || fromRunning != null,
-            endpoint = endpoint,
-            candidates = listOfNotNull(endpoint),
+        // Issue #49 (real-machine follow-up): whether the IDE's MCP server is
+        // switched ON is governed ONLY by `enableMcpServer` in mcpServer.xml.
+        // `mcpServerPort` stays in the XML even when off, and a discovery record
+        // can keep a stale `mcpServerUrl` after MCP is switched off (the IDE
+        // never rewrites that file on toggle).
+        val live = liveSettingsFor(configDir)
+        return composeCurrentIdeState(
+            xmlPresent = xmlPresent,
+            xmlEnabled = isEnabled(xml),
+            fromConfig = fromConfig,
+            fromRunning = fromRunning,
+            probed = if (fromRunning == null && fromConfig == null) probedCacheEndpoint(pid, configDir) else null,
+            liveEnabled = live?.first,
+            livePort = live?.second,
         )
     }
+
+    /**
+     * Pure state composition, testable without an IDE.
+     *
+     * [liveEnabled] is the IDE's IN-MEMORY `enableMcpServer` read straight from
+     * `McpServerSettings` inside this process: a floating MCP panel toggle
+     * changes memory immediately but only flushes `mcpServer.xml` on a later
+     * IDE autosave — so memory always outranks the XML/discovery files. When
+     * off, endpoint is null (lastKnownPort still carries the configured port).
+     */
+    internal fun composeCurrentIdeState(
+        xmlPresent: Boolean,
+        xmlEnabled: Boolean,
+        fromConfig: Endpoint?,
+        fromRunning: Endpoint?,
+        probed: Endpoint?,
+        liveEnabled: Boolean? = null,
+        livePort: Int? = null,
+    ): IdeState {
+        val enabled = liveEnabled ?: if (xmlPresent) xmlEnabled else (fromRunning != null)
+        val configEndpoint = livePort?.let { p ->
+            Endpoint(
+                url = "http://127.0.0.1:$p$DEFAULT_PATH",
+                port = p,
+                path = DEFAULT_PATH,
+                source = SOURCE_CONFIG,
+            )
+        } ?: fromConfig
+        val probeUsable = if (probed != null && fromConfig == null && fromRunning == null) probed else null
+        val endpoint = if (enabled) (fromRunning ?: configEndpoint ?: probeUsable) else null
+        return IdeState(
+            enabled = enabled,
+            endpoint = endpoint,
+            candidates = listOfNotNull(endpoint),
+            lastKnownPort = configEndpoint?.port ?: fromRunning?.port ?: probed?.port,
+        )
+    }
+
+    /** Reads live McpServerSettings from this process via reflection; null if unavailable. */
+    private fun liveSettingsFor(configDir: File): Pair<Boolean, Int?>? {
+        val defaultDir = runCatching { PathManager.getConfigDir().toFile().absolutePath }.getOrNull()
+        if (defaultDir == null || configDir.absolutePath != defaultDir) return null
+        return runCatching {
+            val pm = Class.forName("com.intellij.ide.plugins.PluginManagerCore")
+            val pidClass = Class.forName("com.intellij.openapi.extensions.PluginId")
+            val pluginId = pidClass.getMethod("getId", String::class.java).invoke(null, "com.intellij.mcpServer")
+            val desc = pm.getMethod("getPlugin", pidClass).invoke(null, pluginId) ?: return null
+            val cl = desc.javaClass.getMethod("getPluginClassLoader").invoke(desc) as ClassLoader
+            val settingsCls = Class.forName("com.intellij.mcpserver.settings.McpServerSettings", true, cl)
+            val instance = settingsCls.getMethod("getInstance").invoke(null) ?: return null
+            val state = instance.javaClass.getMethod("getState").invoke(instance) ?: return null
+            val enabled = state.javaClass.getMethod("getEnableMcpServer").invoke(state) as? Boolean
+                ?: return null
+            val port = runCatching {
+                (state.javaClass.getMethod("getMcpServerPort").invoke(state) as? Int)?.takeIf { it in 1..65535 }
+            }.getOrNull()
+            enabled to port
+        }.getOrNull()
+    }
+
+    // -- Issue #49: verified in-process probe fallback -----------------------
+    //
+    // The plugin runs inside this IDE, so the MCP server's socket belongs to
+    // ProcessHandle.current().pid(). When the IDE forgot to publish
+    // mcpServerUrl, enumerate this pid's listening ports and handshake each
+    // candidate with a real MCP `initialize` request. Never guess a port from
+    // an offset, and never touch another process's socket.
+
+    private data class ProbeCache(val pid: Long, val configPath: String, val endpoint: Endpoint)
+
+    @Volatile
+    private var probeCache: ProbeCache? = null
+
+    private fun probedCacheEndpoint(pid: Long, configDir: File): Endpoint? {
+        val cached = probeCache ?: return null
+        if (cached.pid != pid || cached.configPath != configDir.absolutePath) return null
+        return cached.endpoint
+    }
+
+    /**
+     * Probes this IDE process's own listening sockets for the MCP server and
+     * caches the verified endpoint. Meant to run on a pooled thread.
+     *
+     * A cached endpoint is re-checked cheaply (one localhost request); only
+     * when it stops answering do we enumerate sockets again.
+     *
+     * @return the verified endpoint, or null when no local MCP server answers
+     */
+    fun probeAndCacheLocalMcpEndpoint(
+        pid: Long = ProcessHandle.current().pid(),
+        configDir: File = PathManager.getConfigDir().toFile(),
+        timeoutMs: Int = 400,
+    ): Endpoint? {
+        val existing = probedCacheEndpoint(pid, configDir)
+        if (existing != null && probeOneEndpoint(existing, timeoutMs)) return existing
+
+        val ports = listeningPortsOfPid(pid)
+        if (ports.isEmpty()) return null
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(4)
+        try {
+            val futures = ports.take(24).map { port ->
+                pool.submit<Endpoint?> {
+                    val candidate = endpointForPort(port).copy(source = SOURCE_RUNNING, detected = true)
+                    if (probeOneEndpoint(candidate, timeoutMs)) candidate else null
+                }
+            }
+            val found = futures.firstNotNullOfOrNull { future ->
+                runCatching { future.get(1500, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull()
+            }
+            futures.forEach { it.cancel(true) }
+            if (found != null) {
+                probeCache = ProbeCache(pid, configDir.absolutePath, found)
+                LOG.info("jetbrains MCP endpoint found by local probe on port ${found.port}")
+            }
+            return found
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    /** Pure parser: pids' local listening TCP ports from Windows `netstat -ano -p tcp`. */
+    internal fun parseNetstatListenPorts(output: String, pid: Long): List<Int> {
+        val targetPid = pid.toString()
+        val ports = linkedSetOf<Int>()
+        for (line in output.lineSequence()) {
+            val parts = line.trim().split(Regex("\\s+"))
+            if (parts.size < 5) continue
+            if (!parts[0].equals("TCP", ignoreCase = true)) continue
+            if (!parts[3].equals("LISTENING", ignoreCase = true)) continue
+            if (parts[4] != targetPid) continue
+            val local = parts[1]
+            val port = local.substringAfterLast(':', "").toIntOrNull() ?: continue
+            if (port in 1..65535) ports += port
+        }
+        return ports.sorted()
+    }
+
+    /** Pure parser: `lsof -F n` output — `n127.0.0.1:64542` / `n*:64542` lines. */
+    internal fun parseLsofListenPorts(output: String): List<Int> {
+        val ports = linkedSetOf<Int>()
+        for (line in output.lineSequence()) {
+            if (!line.startsWith("n")) continue
+            val port = line.drop(1).substringAfterLast(':', "").toIntOrNull() ?: continue
+            if (port in 1..65535) ports += port
+        }
+        return ports.sorted()
+    }
+
+    private fun listeningPortsOfPid(pid: Long): List<Int> {
+        val os = System.getProperty("os.name").orEmpty().lowercase()
+        return runCatching {
+            val command = when {
+                os.contains("win") -> listOf("netstat", "-ano", "-p", "tcp")
+                else -> listOf("lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-a", "-p", pid.toString(), "-F", "n")
+            }
+            val proc = ProcessBuilder(command).redirectErrorStream(false).start()
+            val text = proc.inputStream.bufferedReader().use { it.readText() }
+            val finished = proc.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)
+            if (!finished) {
+                proc.destroyForcibly()
+                return emptyList()
+            }
+            if (os.contains("win")) parseNetstatListenPorts(text, pid) else parseLsofListenPorts(text)
+        }.getOrElse { emptyList() }
+    }
+
+    /** Fast localhost MCP `initialize` handshake; true only for an MCP server. */
+    private fun probeOneEndpoint(endpoint: Endpoint, timeoutMs: Int): Boolean = runCatching {
+        val conn = java.net.URL(endpoint.url).openConnection() as java.net.HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.doOutput = true
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.setRequestProperty("Accept", "application/json, text/event-stream")
+            conn.setRequestProperty("Connection", "close")
+            val payload = """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"pi-ide-probe","version":"1"}}}"""
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            if (conn.responseCode != 200) return false
+            val body = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+            isMcpInitializeResponse(body)
+        } finally {
+            conn.disconnect()
+        }
+    }.getOrDefault(false)
+
+    /** Pure check: a JSON-RPC initialize result naming an MCP server. */
+    internal fun isMcpInitializeResponse(body: String): Boolean = runCatching {
+        val root = Json.parseToJsonElement(body.trim()).jsonObject
+        val result = root["result"] as? JsonObject ?: return@runCatching false
+        val info = result["serverInfo"] as? JsonObject ?: return@runCatching false
+        val name = info["name"]?.jsonPrimitive?.content.orEmpty()
+        name.contains("mcp", ignoreCase = true) && name.contains("server", ignoreCase = true)
+    }.getOrDefault(false)
 
     /**
      * Writes (or removes) the session config the pi extension reads, so
@@ -462,6 +664,7 @@ object JetBrainsMcpServer {
         discoveryDir: File = discoveryDir(),
         pid: Long = ProcessHandle.current().pid(),
         tempDir: File = systemTempDir(),
+        manualPort: Int? = null,
     ): Pair<Boolean, Endpoint?> {
         // This process's own pair, and nothing else: enabling writes it,
         // disabling deletes exactly it — never another instance's files.
@@ -472,7 +675,13 @@ object JetBrainsMcpServer {
             runCatching { if (marker.isFile) marker.delete() }
             return false to null
         }
-        val endpoint = currentIdeEndpoint(configDir, discoveryDir, pid).endpoint
+        val ideState = currentIdeEndpoint(configDir, discoveryDir, pid)
+        if (!ideState.enabled) {
+            runCatching { if (config.isFile) config.delete() }
+            runCatching { if (marker.isFile) marker.delete() }
+            return false to null
+        }
+        val endpoint = effectiveEndpoint(ideState, manualPort)
         if (endpoint == null) {
             // #8: a pi restart that finds no endpoint must also clear the
             // stale marker — otherwise the manage row keeps reading it and
@@ -533,6 +742,7 @@ object JetBrainsMcpServer {
          * under a different code than the one it checked.
          */
         ideCode: String = ideCodeOrUnknown(),
+        manualPort: Int? = null,
     ): Pair<Boolean, Endpoint?> {
         val config = sessionConfigFile(ideCode, pid, tempDir)
         val marker = sessionMarkerFile(ideCode, pid, tempDir)
@@ -543,7 +753,9 @@ object JetBrainsMcpServer {
             runCatching { if (marker.isFile) marker.delete() }
             return false to null
         }
-        val endpoint = currentIdeEndpoint(configDir, discoveryDir, pid).endpoint
+        val ideState = currentIdeEndpoint(configDir, discoveryDir, pid)
+        if (!ideState.enabled) return false to null
+        val endpoint = effectiveEndpoint(ideState, manualPort)
             ?: return false to null
         val payload = buildJsonObject {
             put("serverName", serverName)
@@ -655,8 +867,17 @@ object JetBrainsMcpServer {
      * The IDE writes `<option name="enableMcpServer" value="true" />`;
      * anything other than an explicit "true" counts as off.
      */
-    internal fun isEnabled(xml: String): Boolean =
-        Regex("name=\"enableMcpServer\"\\s+value=\"true\"").containsMatchIn(xml)
+    internal fun isEnabled(xml: String): Boolean {
+        for (m in Regex("<option\\b[^>]*>").findAll(xml)) {
+            val tag = m.value
+            if (Regex("name=\"enableMcpServer\"").containsMatchIn(tag) &&
+                Regex("value=\"true\"").containsMatchIn(tag)
+            ) {
+                return true
+            }
+        }
+        return false
+    }
 
     /**
      * Reads mcpServerPort out of the IDE's settings XML.
@@ -722,6 +943,20 @@ object JetBrainsMcpServer {
             source = SOURCE_MANUAL,
             detected = false,
         )
+
+    /** Parses a manually entered port; blank or out of 1..65535 yields null (auto). */
+    fun manualPortFromText(text: String?): Int? =
+        text?.trim()?.toIntOrNull()?.takeIf { it in 1..65535 }
+
+    /**
+     * The endpoint this IDE should actually register (Issue #49).
+     *
+     * A valid manual port is an explicit instruction and wins; otherwise the
+     * auto-detected endpoint is used. Only substitutes for a missing port —
+     * whether the IDE's own MCP server switch is on stays [IdeState.enabled].
+     */
+    fun effectiveEndpoint(ideState: IdeState, manualPort: Int? = null): Endpoint? =
+        manualPort?.takeIf { it in 1..65535 }?.let(::endpointForPort) ?: ideState.endpoint
 
     /**
      * True when pi already has an entry for the IDE's server. The settings
@@ -958,7 +1193,9 @@ object JetBrainsMcpServer {
          */
         extensionFailure: String? = null,
     ): JsonObject? {
-        if (!enabled) return null
+        // Issue #49: even with the master switch off the row stays on screen
+        // (enabled=false) so the user can turn it back on from the panel —
+        // hiding it left no switch to turn back on outside Settings.
         // Only this process's own pair: another instance of the same product
         // has its own files, and a row built from them would point the user's
         // probes at the wrong IDE.
@@ -987,6 +1224,7 @@ object JetBrainsMcpServer {
         // #5/#6: the IDE's own MCP switch governs availability, not the
         // registration's existence. Off -> unavailable + a reason, files kept.
         val state = when {
+            !enabled -> "disabled"
             !mcpAvailable -> "unavailable"
             // Edge E: the extension never made it onto disk, so no session
             // can ever report in. "pending" would be a lie that never ends.
@@ -1002,7 +1240,10 @@ object JetBrainsMcpServer {
         return buildJsonObject {
             put("name", name)
             put("scope", SCOPE_SESSION)
-            put("enabled", true)
+            put("enabled", enabled)
+            // The IDE's own MCP switch state, so the panel can refuse a manual
+            // "turn on" when the IDE's MCP server itself is off (Issue #49).
+            put("ideAvailable", mcpAvailable)
             put("state", state)
             put("transport", "http")
             put("url", url)
@@ -1021,7 +1262,14 @@ object JetBrainsMcpServer {
             // Edge E: the hint says WHY the row is broken, in the panel's own
             // words. It outranks the "no port yet" hint — a broken extension
             // is not something that recovers by itself.
-            val hint = if (extensionFailure != null) EXTENSION_FAILED_HINT else hintKey
+            val hint = when {
+                !enabled -> if (mcpAvailable) null else "settings.jetbrainsMcp.notDetected"
+                extensionFailure != null -> EXTENSION_FAILED_HINT
+                // IDE MCP server is off: the off reason must ALWAYS travel to
+                // the card even when a stale/manual port number is still known.
+                !mcpAvailable -> "settings.jetbrainsMcp.notDetected"
+                else -> hintKey
+            }
             if (hint != null) put("hint", hint)
         }
     }

@@ -16,6 +16,7 @@ export type ProbeKind =
   | "spawn"
   | "protocol"
   | "layout"
+  | "busy"
   | "unknown";
 
 export interface ProbeLine {
@@ -61,6 +62,7 @@ export function normalizeKind(errorKind?: string): ProbeKind {
     case "spawn":
     case "protocol":
     case "layout":
+    case "busy":
       return errorKind;
     default:
       return "unknown";

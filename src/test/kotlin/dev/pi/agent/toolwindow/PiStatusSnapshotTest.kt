@@ -201,6 +201,33 @@ class PiStatusSnapshotTest {
     }
 
     @Test
+    fun `popup presenter includes the IDE settings entries when settings are available`() {
+        val view = PiStatusPopupPresenter.present(
+            snapshot = resolve(
+                state = PiConnectionState.Running(installation),
+                web = runningWeb,
+            ),
+            message = ::message,
+            ideSettings = PiIdeSettingsSnapshot(
+                envContextEnabled = true,
+                mcpEnabled = false,
+                mcpExposure = "deferred",
+                autoOpen = false,
+                customPiPath = null,
+                customNodePath = "D:/node/node.exe",
+            ),
+        )
+
+        assertEquals("status.popup.ideSettings", view.ideSettingsTitle)
+        assertEquals(6, view.ideSettings.size)
+        assertEquals("On", view.ideSettings[0].value)
+        assertEquals("Off", view.ideSettings[1].value)
+        assertEquals("deferred", view.ideSettings[2].value)
+        assertEquals("status.popup.autoDiscover", view.ideSettings[4].value)
+        assertEquals("D:/node/node.exe", view.ideSettings[5].value)
+    }
+
+    @Test
     fun `popup presenter shows unknown placeholders instead of assuming defaults`() {
         val view = PiStatusPopupPresenter.present(
             snapshot = resolve(

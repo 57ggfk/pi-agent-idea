@@ -101,6 +101,28 @@ class PiAgentSettings private constructor() {
         }
     }
 
+    /**
+     * Manual fallback port for this IDE's MCP server (Issue #49).
+     *
+     * Null (unset / blank) means "auto-detect from the running IDE". A valid
+     * value in 1..65535 is an explicit instruction and wins over auto-detection,
+     * so a discovery snapshot written before the MCP server bound its port
+     * never leaves the feature permanently unusable.
+     */
+    fun jetbrainsMcpPort(): Int? =
+        properties.getValue(JETBRAINS_MCP_PORT_KEY)
+            ?.trim()
+            ?.toIntOrNull()
+            ?.takeIf { it in 1..65535 }
+
+    fun setJetbrainsMcpPort(port: Int?) {
+        if (port == null || port !in 1..65535) {
+            properties.unsetValue(JETBRAINS_MCP_PORT_KEY)
+        } else {
+            properties.setValue(JETBRAINS_MCP_PORT_KEY, port.toString())
+        }
+    }
+
     fun setAutoOpen(value: Boolean) {
         properties.setValue(AUTO_OPEN_KEY, value, false)
     }
@@ -123,6 +145,7 @@ class PiAgentSettings private constructor() {
         private const val JETBRAINS_MCP_KEY = "dev.pi.agent.jetbrainsMcpEnabled"
         private const val JETBRAINS_MCP_NAME_KEY = "dev.pi.agent.jetbrainsMcpName"
         private const val JETBRAINS_MCP_EXPOSURE_KEY = "dev.pi.agent.jetbrainsMcpExposure"
+        private const val JETBRAINS_MCP_PORT_KEY = "dev.pi.agent.jetbrainsMcpPort"
         private const val ENV_CONTEXT_KEY = "dev.pi.agent.envContext"
 
         /**

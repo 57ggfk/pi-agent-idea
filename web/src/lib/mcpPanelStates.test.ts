@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   isSessionServer,
+  mergeSessionRow,
   rowActions,
   scopeTag,
   sessionAutoState,
   sessionHintKey,
+  sessionProbeDisabled,
+  sessionToggleLocked,
   showsEmptyState,
   showsLoadingState,
 } from "./mcpPanelStates";
@@ -43,13 +46,11 @@ describe("the session-level server row", () => {
     expect(scopeTag({})).toBe("user");
   });
 
-  it("offers only the read-only probes", () => {
-    // The user asked for it explicitly: no remove, no disable, no sign-in,
-    // and no edit — the row lives in no config file, so there is nothing to write.
+  it("offers the master-switch toggle plus read-only probes, and no file actions (Issue #49)", () => {
     const actions = rowActions({ readonly: true });
     expect(actions.probe).toBe(true);
     expect(actions.tools).toBe(true);
-    expect(actions.toggle).toBe(false);
+    expect(actions.toggle).toBe(true);
     expect(actions.login).toBe(false);
     expect(actions.logout).toBe(false);
     expect(actions.remove).toBe(false);
@@ -103,5 +104,38 @@ describe("the session-level server row", () => {
       remove: true,
       edit: true,
     });
+  });
+
+  it("mergeSessionRow replaces/inserts/removes only the session row (R32)", () => {
+    const rows: Array<{ name: string; scope?: string; readonly?: boolean; state?: string; enabled?: boolean }> =
+      [{ name: "fs", scope: "global" }, { name: "jetbrains", readonly: true, state: "connected" }];
+    const merged = mergeSessionRow(rows, { name: "jetbrains", readonly: true, state: "unavailable", enabled: true });
+    expect(merged.length).toBe(2);
+    expect(merged[1].state).toBe("unavailable");
+    // Undefined keeps rows untouched (transient bad response guard).
+    expect(mergeSessionRow(merged, undefined)).toBe(merged);
+    // Null removes session row; non-empty list inserts it.
+    expect(mergeSessionRow(merged, null).length).toBe(1);
+    expect(mergeSessionRow([{ name: "fs" }], { name: "jetbrains", readonly: true }).length).toBe(2);
+  });
+
+  it("locks the switch whenever the IDE's own MCP server is off (R30)", () => {
+    expect(sessionToggleLocked({ readonly: true, enabled: false, ideAvailable: false })).toBe(true);
+    expect(sessionToggleLocked({ readonly: true, enabled: true, ideAvailable: false })).toBe(true);
+    expect(sessionToggleLocked({ readonly: true, enabled: false, ideAvailable: true })).toBe(false);
+    expect(sessionToggleLocked({ readonly: true, enabled: false })).toBe(false);
+    expect(sessionToggleLocked({ scope: "global", enabled: false, ideAvailable: false })).toBe(false);
+  });
+
+  it("disables Test connection / Tools on a session row when IDE MCP is off or port is unknown", () => {
+    expect(sessionProbeDisabled({ readonly: true, ideAvailable: false, url: "http://127.0.0.1:64542/stream" })).toBe(true);
+    expect(sessionProbeDisabled({ readonly: true, ideAvailable: true, url: "" })).toBe(true);
+    expect(sessionProbeDisabled({ readonly: true, ideAvailable: true })).toBe(true);
+    expect(sessionProbeDisabled({ readonly: true, ideAvailable: true, url: "http://127.0.0.1:64542/stream" })).toBe(false);
+  });
+
+  it("reports disabled state and no hint when the master switch is off", () => {
+    expect(sessionAutoState({ readonly: true, enabled: false, state: "connected" })).toBe("disabled");
+    expect(sessionHintKey({ readonly: true, enabled: false, hint: "settings.jetbrainsMcp.enabledPortUnknown" })).toBeNull();
   });
 });

@@ -38,6 +38,12 @@ export function isSessionServer(server: McpRowLike): boolean {
 
 export interface McpSessionRowLike extends McpRowLike {
   state?: string;
+  /** The master-switch value (kept visible even when false — Issue #49). */
+  enabled?: boolean;
+  /** Whether the IDE's own MCP server switch is currently on. */
+  ideAvailable?: boolean;
+  /** Session endpoint URL (empty while the port is unknown). */
+  url?: string;
   /** True when the backend registered this row automatically and it is live. */
   auto?: boolean;
   /** The settings hint key when no port is known yet; null/absent otherwise. */
@@ -45,7 +51,7 @@ export interface McpSessionRowLike extends McpRowLike {
 }
 
 /** What the panel announces about the IDE's own server. */
-export type SessionAutoState = "connected" | "pending" | "unavailable" | "error";
+export type SessionAutoState = "connected" | "pending" | "unavailable" | "error" | "disabled";
 
 /**
  * Which of the four states a session row is in, or null when the row is not
@@ -53,6 +59,7 @@ export type SessionAutoState = "connected" | "pending" | "unavailable" | "error"
  */
 export function sessionAutoState(server: McpSessionRowLike): SessionAutoState | null {
   if (!isSessionServer(server)) return null;
+  if (server.enabled === false) return "disabled";
   const state = String(server.state ?? "");
   if (state === "connected") return "connected";
   if (state === "error") return "error";
@@ -76,6 +83,11 @@ export function sessionHintKey(
   | "manage.mcp.sessionHint.extensionFailed"
   | null {
   if (!isSessionServer(server)) return null;
+  // Off + IDE's own MCP server off: the switch is locked, and the banner must
+  // say WHY it is locked rather than only "turned off".
+  if (server.enabled === false) {
+    return server.ideAvailable === false ? "manage.mcp.sessionHint.ideOff" : null;
+  }
   const hint = typeof server.hint === "string" ? server.hint : "";
   if (hint.endsWith("enabledPortUnknown")) return "manage.mcp.sessionHint.portUnknown";
   if (hint.endsWith("notDetected")) return "manage.mcp.sessionHint.ideOff";
@@ -118,13 +130,55 @@ export interface McpRowActions {
 /**
  * The actions a row may offer.
  *
- * A session-level server has no config file to write, so every action that
- * would write one is off: it cannot be removed, disabled, signed in to or
- * edited. The two probes stay — they only read.
+ * A session-level server has no mcp.json file, so it still cannot be removed,
+ * edited or signed in to. Its manual switch (Issue #49, R30) is allowed and
+ * drives the plugin master switch shared with Settings.
  */
 export function rowActions(server: McpRowLike): McpRowActions {
   if (isSessionServer(server)) {
-    return { probe: true, tools: true, toggle: false, login: false, logout: false, remove: false, edit: false };
+    return { probe: true, tools: true, toggle: true, login: false, logout: false, remove: false, edit: false };
   }
   return { probe: true, tools: true, toggle: true, login: true, logout: true, remove: true, edit: true };
+}
+
+/**
+ * Whether the session row's switch control itself is locked (R30 / Issue #49):
+ * a manual "turn on" is forbidden while the IDE's own MCP server is off.
+ * Turning OFF is never locked.
+ */
+export function sessionToggleLocked(server: McpSessionRowLike): boolean {
+  if (!isSessionServer(server)) return false;
+  return server.ideAvailable === false;
+}
+
+/**
+ * Whether "Test connection" / "Tools" on a row must be disabled right now:
+ * a session row whose IDE MCP server is off or whose port is unknown cannot
+ * be probed (probing would either hit nothing or fall back to mcp.json).
+ */
+/**
+ * Merges a lightweight `manage.mcpSessionState` answer into the current row
+ * list without touching file-based rows — used by the 2s silent poller so the
+ * `jetbrains` card reflects IDE MCP on/off within 2s without `pi mcp list`.
+ */
+export function mergeSessionRow<T extends McpRowLike>(servers: T[], session: T | null | undefined): T[] {
+  if (session === undefined) return servers;
+  if (session === null) return servers.filter((s) => !isSessionServer(s));
+  let replaced = false;
+  const next: T[] = [];
+  for (const s of servers) {
+    if (isSessionServer(s)) {
+      if (!replaced) next.push(session);
+      replaced = true;
+    } else {
+      next.push(s);
+    }
+  }
+  if (!replaced) next.push(session);
+  return next;
+}
+
+export function sessionProbeDisabled(server: McpSessionRowLike): boolean {
+  if (!isSessionServer(server)) return false;
+  return server.ideAvailable === false || !server.url || server.url.trim() === "";
 }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { OutcomeBanner } from "../ManageView";
 import type { manageApi, McpListResult, McpServerInfo, McpToolsResult } from "../../manage";
 import { useT } from "../../i18n/useT";
@@ -7,10 +7,13 @@ import { buildMcpEditPayload, mcpEntryToForm, type McpEntryConfig } from "../../
 import { isFieldRequired, isFieldVisible, type McpProtocol } from "../../lib/mcpProtocol";
 import {
   isSessionServer,
+  mergeSessionRow,
   rowActions,
   scopeTag,
   sessionAutoState,
   sessionHintKey,
+  sessionProbeDisabled,
+  sessionToggleLocked,
   showsEmptyState,
   showsLoadingState,
 } from "../../lib/mcpPanelStates";
@@ -49,6 +52,12 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   // collapses it back to the server row only.
   const [toolCatalogOpen, setToolCatalogOpen] = useState<Record<string, boolean>>({});
   const [toolBusy, setToolBusy] = useState<string | null>(null);
+  // Synchronous locks (React state updates are async — rapid clicks within
+  // one frame or before re-render must still not spawn duplicate jobs).
+  const refreshInFlightRef = useRef(false);
+  const opInFlightRef = useRef(false);
+  const probeInFlightRef = useRef(false);
+  const toolInFlightRef = useRef(false);
   // Edit (2026-12-12): one server's form at a time, opened from its row and
   // prefilled with what the backend reports for the file that defines it.
   // `entry` is null while loading, `undefined` when nothing is open.
@@ -72,17 +81,19 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   });
 
   const refresh = useCallback(async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
     setBusy(true);
     setLoading(true);
-    // A list refresh means the user is looking at fresh data: a probe banner
-    // left over from the previous list (or the previous add attempt) reads as
-    // if it described the servers now on screen. It does not — drop it.
     setProbe(null);
     try {
-      setResult(await api.mcpList());
+      const res = await api.mcpList();
+      if (res?.busy) return;
+      setResult(res);
     } catch (e) {
       setOutcome({ ok: false, error: (e as Error).message });
     } finally {
+      refreshInFlightRef.current = false;
       setBusy(false);
       setLoading(false);
     }
@@ -91,6 +102,35 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  // Fast session-only sync (~5ms, never runs `pi mcp list`): polls every 2s and
+  // runs immediately on Refresh click so toggling the IDE's own MCP server
+  // from its floating widget reflects here without IDE restart or slow re-list.
+  const applySessionEntry = useCallback((session: McpServerInfo | null | undefined) => {
+    setResult((cur) =>
+      cur && cur.raw
+        ? { ...cur, raw: { ...cur.raw, servers: mergeSessionRow(cur.raw.servers ?? [], session) } }
+        : cur,
+    );
+  }, []);
+
+  useEffect(() => {
+    let stopped = false;
+    const tick = async () => {
+      try {
+        const res = await api.mcpSessionState();
+        if (!stopped && res.ok) applySessionEntry(res.session);
+      } catch {
+        // Keep the last known session row on transient bridge hiccups.
+      }
+    };
+    void tick();
+    const timer = setInterval(() => void tick(), 2000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [api, applySessionEntry]);
 
   const servers = result?.raw?.servers ?? [];
 
@@ -101,18 +141,21 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   const sessionState = sessionRow ? sessionAutoState(sessionRow) : null;
   const sessionHint = sessionRow ? sessionHintKey(sessionRow) : null;
 
-  const act = async (action: Promise<{ ok: boolean; error?: string; output?: string }>) => {
+  const act = async (run: () => Promise<{ ok: boolean; error?: string; output?: string }>) => {
+    if (opInFlightRef.current || refreshInFlightRef.current) return;
+    opInFlightRef.current = true;
     setBusy(true);
     setOutcome(null);
     setNotice(null);
     setProbe(null);
     try {
-      const res = await action;
+      const res = await run();
       setOutcome(res);
-      await refresh();
+      if (res.ok) await refresh();
     } catch (e) {
       setOutcome({ ok: false, error: (e as Error).message });
     } finally {
+      opInFlightRef.current = false;
       setBusy(false);
     }
   };
@@ -130,6 +173,8 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
     enabled: boolean;
     wasConnected: boolean;
   }) => {
+    if (opInFlightRef.current || probeInFlightRef.current || toolInFlightRef.current) return;
+    opInFlightRef.current = true;
     setBusy(true);
     setOutcome(null);
     setNotice(null);
@@ -141,7 +186,31 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
       });
       if (!res.ok) {
         setOutcome({ ok: false, error: res.error || t("manage.mcp.stateError") });
-      } else if (res.warning) {
+        return;
+      }
+      if (args.scope === "session") {
+        // Session-level switch: update the row locally right now. Running a
+        // full `pi mcp list` here made every toggle spawn a 60s+ CLI call and
+        // let rapid clicks pile up child processes until the UI froze.
+        setResult((cur) =>
+          cur && cur.raw
+            ? {
+                ...cur,
+                raw: {
+                  ...cur.raw,
+                  servers: (cur.raw.servers ?? []).map((item) =>
+                    isSessionServer(item)
+                      ? { ...item, enabled: args.enabled, state: args.enabled ? "pending" : "disabled", auto: false, hint: undefined }
+                      : item,
+                  ),
+                },
+              }
+            : cur,
+        );
+        if (!args.enabled) setNotice(t("manage.mcp.sessionDisabled"));
+        return;
+      }
+      if (res.warning) {
         setNotice(res.warning);
       } else if (!args.enabled && args.wasConnected) {
         setNotice(t("manage.mcp.offNextSession", { name: args.name }));
@@ -150,6 +219,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
     } catch (e) {
       setOutcome({ ok: false, error: (e as Error).message });
     } finally {
+      opInFlightRef.current = false;
       setBusy(false);
     }
   };
@@ -161,6 +231,9 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
    * instead; see [probeParams].
    */
   const testRow = async (args: { name: string; scope: string; url?: string }) => {
+    if (probeInFlightRef.current || opInFlightRef.current || toolInFlightRef.current) return;
+    if (args.scope === "session" && (!args.url || args.url.trim() === "")) return;
+    probeInFlightRef.current = true;
     setBusy(true);
     setProbe(null);
     setProbing(args.name);
@@ -170,6 +243,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
     } catch (e) {
       setProbe({ ok: false, kind: "unknown", textKey: "manage.mcp.probe.unknown", params: { detail: (e as Error).message } });
     } finally {
+      probeInFlightRef.current = false;
       setProbing(null);
       setBusy(false);
     }
@@ -177,6 +251,8 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
 
   /** Tests the unsaved form values directly (nothing is written to mcp.json). */
   const testForm = async () => {
+    if (probeInFlightRef.current) return;
+    probeInFlightRef.current = true;
     setBusy(true);
     setFormProbe(null);
     setFormProbing(true);
@@ -203,6 +279,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
     } catch (e) {
       setFormProbe({ ok: false, kind: "unknown", textKey: "manage.mcp.probe.unknown", params: { detail: (e as Error).message } });
     } finally {
+      probeInFlightRef.current = false;
       setFormProbing(false);
       setBusy(false);
     }
@@ -216,6 +293,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
    * one, or failed (with the reason the extension reported).
    */
   const sessionStatus = (s: McpServerInfo): string => {
+    if (s.enabled === false) return t("manage.mcp.sessionDisabled");
     const state = String(s.state ?? "");
     if (state === "connected") return t("manage.mcp.sessionActive");
     if (state === "error") {
@@ -238,11 +316,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
 
   /** Loads one server's tool catalog; the saved entry is probed by name+scope. */
   const loadTools = async (args: { name: string; scope: string; url?: string; exposure?: string }) => {
-    // The catalog has its own failure banner now; a probe banner left from
-    // the previous click would be read as this click's result.
-    setProbe(null);
-    // Collapsed: drop the cached result with the view (the row stays; the
-    // catalog is fetched again on the next open).
+    // Collapse is pure UI: never blocked by a running probe, never spawns one.
     if (toolCatalogOpen[args.name]) {
       setToolCatalogOpen((cur) => {
         const next = { ...cur };
@@ -251,6 +325,10 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
       });
       return;
     }
+    if (toolInFlightRef.current || probeInFlightRef.current || opInFlightRef.current) return;
+    if (args.scope === "session" && (!args.url || args.url.trim() === "")) return;
+    toolInFlightRef.current = true;
+    setProbe(null);
     setToolCatalogOpen((cur) => ({ ...cur, [args.name]: true }));
     setToolBusy(args.name);
     try {
@@ -267,6 +345,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
         [args.name]: { ok: false, error: (e as Error).message } as McpToolsResult,
       }));
     } finally {
+      toolInFlightRef.current = false;
       setToolBusy(null);
     }
   };
@@ -391,6 +470,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
   };
 
   const submit = async () => {
+    if (opInFlightRef.current) return;
     const { payload, error } = buildMcpAddPayload(form);
     if (!payload) {
       // A field-level refusal carries a translation key; a bad line carries
@@ -418,10 +498,14 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
       // user fixes the name (or closes the form and edits the row) in place.
       return;
     }
-    await act(api.mcpAdd(payload));
+    await act(() => api.mcpAdd(payload));
     setShowForm(false);
     setForm({ name: "", protocol: "", command: "", args: "", url: "", cwd: "", headers: "", env: "", description: "", exposure: "" });
   };
+
+  // One heavy operation at a time in this panel: while any CLI/probe/list is
+  // in flight, all mutating and probing buttons stay inert (plus ref guards).
+  const anyBusy = busy || probing !== null || toolBusy !== null || formProbing || editProbing;
 
   return (
     <div data-testid="mcp-panel">
@@ -456,7 +540,19 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
         </div>
       ) : null}
       <div className="panel-toolbar">
-        <button className="btn" data-testid="mcp-refresh" onClick={() => void refresh()} disabled={busy}>
+        <button
+          className="btn"
+          data-testid="mcp-refresh"
+          onClick={() => {
+            void api.mcpSessionState()
+              .then((res) => {
+                if (res.ok) applySessionEntry(res.session);
+              })
+              .catch(() => {});
+            void refresh();
+          }}
+          disabled={anyBusy}
+        >
           {t("manage.mcp.refresh")}
         </button>
         <button className="btn" data-testid="mcp-add-toggle" onClick={() => setShowForm((s) => !s)}>
@@ -565,10 +661,10 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
             />
           ) : null}
           <div className="panel-form-actions">
-            <button className="btn btn-send" data-testid="mcp-add-submit" onClick={() => void submit()}>
+            <button className="btn btn-send" data-testid="mcp-add-submit" onClick={() => void submit()} disabled={anyBusy}>
               {t("manage.mcp.add")}
             </button>
-            <button className="btn" data-testid="mcp-probe-form" onClick={() => void testForm()} disabled={formProbing}>
+            <button className="btn" data-testid="mcp-probe-form" onClick={() => void testForm()} disabled={anyBusy}>
               {formProbing ? t("manage.mcp.probe.testing") : t("manage.mcp.probe.runForm")}
             </button>
           </div>
@@ -682,8 +778,13 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
                   aria-label={`${enabled ? t("manage.mcp.disable") : t("manage.mcp.enable")} ${name}`}
                   className={`btn mcp-toggle ${enabled ? "mcp-toggle-on" : "mcp-toggle-off"}`}
                   data-testid={`mcp-toggle-${name}`}
-                  disabled={busy}
-                  onClick={() => void toggle({ name, scope, enabled: !enabled, wasConnected: s.state === "connected" })}
+                  disabled={anyBusy || (session && sessionToggleLocked(s))}
+                  title={
+                    session && sessionToggleLocked(s)
+                      ? t("manage.mcp.sessionHint.ideOff")
+                      : undefined
+                  }
+                  onClick={() => void toggle({ name, scope: session ? "session" : scope, enabled: !enabled, wasConnected: s.state === "connected" })}
                 >
                   {enabled ? t("manage.mcp.enabled") : t("manage.mcp.disabled")}
                 </button>
@@ -693,8 +794,12 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
                   className="btn"
                   data-testid={`mcp-probe-${name}`}
                   onClick={() => void testRow({ name, scope: session ? "session" : scope, url: session ? s.url : undefined })}
-                  disabled={busy || probing !== null}
-                  title={t("manage.mcp.probe.title")}
+                  disabled={anyBusy || (session && sessionProbeDisabled(s))}
+                  title={
+                    session && s.ideAvailable === false
+                      ? t("manage.mcp.sessionHint.ideOff")
+                      : t("manage.mcp.probe.title")
+                  }
                 >
                   {probing === name ? t("manage.mcp.probe.testing") : t("manage.mcp.probe.run")}
                 </button>
@@ -709,7 +814,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
                     url: session ? s.url : undefined,
                     exposure: session ? s.exposure : undefined,
                   })}
-                  disabled={busy || toolBusy !== null}
+                  disabled={anyBusy || (session && sessionProbeDisabled(s))}
                   title={toolCatalogOpen[name] ? t("manage.mcp.hideToolsTitle") : t("manage.mcp.viewToolsTitle")}
                 >
                   {toolBusy === name
@@ -722,15 +827,15 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
               {actions.login ? (
                 <button
                   className="btn"
-                  onClick={() => void act(api.mcpLogin({ name }))}
+                  onClick={() => void act(() => api.mcpLogin({ name }))}
                   title={t("manage.mcp.loginTitle")}
-                  disabled={!enabled}
+                  disabled={!enabled || anyBusy}
                 >
                   {t("manage.mcp.login")}
                 </button>
               ) : null}
               {actions.logout ? (
-                <button className="btn" onClick={() => void act(api.mcpLogout({ name }))} disabled={!enabled}>
+                <button className="btn" onClick={() => void act(() => api.mcpLogout({ name }))} disabled={!enabled || anyBusy}>
                   {t("manage.mcp.logout")}
                 </button>
               ) : null}
@@ -739,7 +844,7 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
                   className="btn"
                   data-testid={`mcp-edit-${name}`}
                   onClick={() => void openEdit({ name, scope })}
-                  disabled={busy}
+                  disabled={anyBusy}
                   title={t("manage.mcp.editTitleTitle")}
                 >
                   {t("manage.mcp.edit")}
@@ -749,7 +854,8 @@ export default function McpPanel({ api }: { api: ReturnType<typeof manageApi> })
                 <button
                   className="btn btn-abort"
                   data-testid={`mcp-remove-${name}`}
-                  onClick={() => void act(api.mcpRemove(removeParams({ name, scope })))}
+                  onClick={() => void act(() => api.mcpRemove(removeParams({ name, scope })))}
+                  disabled={anyBusy}
                 >
                   {t("manage.mcp.remove")}
                 </button>

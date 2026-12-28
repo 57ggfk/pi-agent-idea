@@ -81,12 +81,22 @@ class PiJetbrainsMcpAutoRegister : Disposable {
     fun syncNow() {
         runCatching {
             val settings = PiAgentSettings.getInstance()
+            // Issue #49: when the IDE never published mcpServerUrl to its
+            // discovery file, find the port from this process's own listening
+            // sockets (we are on a pooled thread, so the handshake is cheap).
+            runCatching {
+                val state = JetBrainsMcpServer.currentIdeEndpoint()
+                if (state.enabled && state.endpoint == null) {
+                    JetBrainsMcpServer.probeAndCacheLocalMcpEndpoint()
+                }
+            }.onFailure { LOG.warn("jetbrains MCP local probe failed", it) }
             val written = syncJetbrainsMcpSession(
                 capable = PiAgentSettingsJetBrainsMcp.currentIdeMcpCapable(),
                 productCode = JetBrainsMcpServer.ideProductCode(),
                 enabled = settings.jetbrainsMcpEnabled(),
                 serverName = JetBrainsMcpServer.resolveServerName(settings.jetbrainsMcpName()),
                 exposure = settings.jetbrainsMcpExposure() ?: JetBrainsMcpServer.DEFAULT_EXPOSURE,
+                manualPort = settings.jetbrainsMcpPort(),
             )
             if (written) LOG.debug("jetbrains MCP session config is on disk for this IDE")
         }.onFailure { LOG.warn("jetbrains MCP auto-registration sync failed", it) }
@@ -131,6 +141,7 @@ internal fun syncJetbrainsMcpSession(
     discoveryDir: File = JetBrainsMcpServer.discoveryDir(),
     pid: Long = ProcessHandle.current().pid(),
     tempDir: File = File(System.getProperty("java.io.tmpdir")),
+    manualPort: Int? = null,
 ): Boolean {
     if (!capable) return false
     if (productCode.isNullOrBlank()) return false
@@ -144,6 +155,7 @@ internal fun syncJetbrainsMcpSession(
         tempDir = tempDir,
         // The same code the gate above checked — never a second source.
         ideCode = productCode,
+        manualPort = manualPort,
     )
     return written
 }

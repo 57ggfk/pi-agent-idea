@@ -85,13 +85,32 @@ test("an IDE whose MCP server is off says where to turn it on", async ({ page })
   await page.screenshot({ path: "test-results/mcp-auto-ide-off-430.png" });
 });
 
-test("with the master switch off there is no automatic-connection banner", async ({ page }) => {
+test("with the master switch off the card stays visible, off, and can be turned back on", async ({ page }) => {
   await page.setViewportSize({ width: 430, height: 760 });
   await openMcp(page, "off");
 
-  await expect(page.getByTestId("mcp-auto-state")).toHaveCount(0);
-  await expect(page.getByTestId("mcp-readonly-jetbrains")).toHaveCount(0);
+  await expect(page.getByTestId("mcp-auto-state")).toHaveAttribute("data-state", "disabled");
+  await expect(page.getByTestId("mcp-readonly-jetbrains")).toBeVisible();
+  const toggle = page.getByTestId("mcp-toggle-jetbrains");
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect(page.getByTestId("mcp-toggle-jetbrains")).toHaveAttribute("aria-checked", "true");
+  // Local immediate update reports pending (no pi marker yet), without a slow re-list.
+  await expect(page.getByTestId("mcp-auto-state")).toHaveAttribute("data-state", "pending");
   // The file-based rows are untouched by the master switch.
   await expect(page.getByTestId("mcp-server-row").first()).toBeVisible();
   await page.screenshot({ path: "test-results/mcp-auto-switch-off-430.png" });
+});
+
+test("while the IDE's MCP server is off, the switch and Test connection are locked with a visible reason", async ({ page }) => {
+  await page.setViewportSize({ width: 430, height: 760 });
+  await openMcp(page, "ideoff");
+
+  const toggle = page.getByTestId("mcp-toggle-jetbrains");
+  await expect(toggle).toBeDisabled();
+  await expect(page.getByTestId("mcp-probe-jetbrains")).toBeDisabled();
+  await expect(page.getByTestId("mcp-auto-hint")).toBeVisible();
+  await expect(page.getByTestId("mcp-auto-hint")).toContainText("MCP Server");
+  await expectBannerInside(page);
 });

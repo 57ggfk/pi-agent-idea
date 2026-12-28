@@ -200,6 +200,35 @@ data class PiStatusPopupRow(
     val value: String,
 )
 
+/**
+ * The IDE-side settings shown in the status popup's "IDE settings" section
+ * (Issue #49): Settings → Tools → Pi Agent values, read live each time the
+ * popup renders so the two places never disagree.
+ */
+data class PiIdeSettingsSnapshot(
+    val envContextEnabled: Boolean,
+    val mcpEnabled: Boolean,
+    val mcpExposure: String,
+    val autoOpen: Boolean,
+    val customPiPath: String?,
+    val customNodePath: String?,
+) {
+    companion object {
+        fun readOrNull(): PiIdeSettingsSnapshot? = runCatching {
+            val s = dev.pi.agent.settings.PiAgentSettings.getInstance()
+            PiIdeSettingsSnapshot(
+                envContextEnabled = s.envContextEnabled(),
+                mcpEnabled = s.jetbrainsMcpEnabled(),
+                mcpExposure = s.jetbrainsMcpExposure()
+                    ?: dev.pi.agent.manage.JetBrainsMcpServer.DEFAULT_EXPOSURE,
+                autoOpen = s.autoOpen(),
+                customPiPath = s.customPiPath(),
+                customNodePath = s.nodePath(),
+            )
+        }.getOrNull()
+    }
+}
+
 data class PiStatusPopupView(
     val title: String,
     val status: PiStatusPopupRow,
@@ -210,6 +239,8 @@ data class PiStatusPopupView(
     val options: List<PiStatusPopupRow>,
     val openPiAgent: String,
     val settingsTooltip: String,
+    val ideSettingsTitle: String = "",
+    val ideSettings: List<PiStatusPopupRow> = emptyList(),
 )
 
 internal object PiStatusPopupPresenter {
@@ -219,6 +250,7 @@ internal object PiStatusPopupPresenter {
         message: (String, Array<out Any?>) -> String = { key, args ->
             PiAgentBundle.message(key, *args)
         },
+        ideSettings: PiIdeSettingsSnapshot? = PiIdeSettingsSnapshot.readOrNull(),
     ): PiStatusPopupView = PiStatusPopupView(
         title = message("status.popup.title", emptyArray()),
         status = PiStatusPopupRow(
@@ -257,6 +289,33 @@ internal object PiStatusPopupPresenter {
         ),
         openPiAgent = message("status.popup.open", emptyArray()),
         settingsTooltip = message("status.popup.settings", emptyArray()),
+        ideSettingsTitle = message("status.popup.ideSettings", emptyArray()),
+        ideSettings = if (ideSettings == null) emptyList() else listOf(
+            PiStatusPopupRow(
+                label = message("status.popup.envContext", emptyArray()),
+                value = booleanLabel(ideSettings.envContextEnabled, message),
+            ),
+            PiStatusPopupRow(
+                label = message("status.popup.mcpInject", emptyArray()),
+                value = booleanLabel(ideSettings.mcpEnabled, message),
+            ),
+            PiStatusPopupRow(
+                label = message("status.popup.mcpExposure", emptyArray()),
+                value = ideSettings.mcpExposure,
+            ),
+            PiStatusPopupRow(
+                label = message("status.popup.autoOpen", emptyArray()),
+                value = booleanLabel(ideSettings.autoOpen, message),
+            ),
+            PiStatusPopupRow(
+                label = message("status.popup.piPath", emptyArray()),
+                value = ideSettings.customPiPath ?: message("status.popup.autoDiscover", emptyArray()),
+            ),
+            PiStatusPopupRow(
+                label = message("status.popup.nodePath", emptyArray()),
+                value = ideSettings.customNodePath ?: message("status.popup.autoDiscover", emptyArray()),
+            ),
+        ),
     )
 
     fun approvalLabel(

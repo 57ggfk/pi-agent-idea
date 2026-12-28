@@ -63,10 +63,12 @@ export interface McpServerInfo {
   error?: string;
   /**
    * The plugin's own session-level server (spec 20261211-145322): it is
-   * registered at runtime and lives in no mcp.json, so the row is read-only —
-   * no removal, no disable, no sign-in. Only the read-only probes apply.
+   * registered at runtime and lives in no mcp.json — no removal, edit or
+   * sign-in; the enable/disable switch drives the IDE master switch (Issue #49).
    */
   readonly?: boolean;
+  /** Session-level only: whether the IDE's own MCP server switch is on. */
+  ideAvailable?: boolean;
   /** The endpoint of a session-level server; the direct-probe target. */
   url?: string;
   /** The exposure a session-level server was registered with. */
@@ -105,6 +107,8 @@ export interface McpToolsResult extends CliOutcome {
 }
 
 export interface McpListResult extends CliOutcome {
+  /** True when a previous mcpList is still running (backend single-flight). */
+  busy?: boolean;
   raw?: { servers?: McpServerInfo[]; errors?: unknown[]; note?: string };
   text?: string;
 }
@@ -528,6 +532,8 @@ export function manageApi(bridge: Bridge) {
     /** 028: the explicit Node interpreter; empty clears back to discovery. */
     envSetNodePath: (p: { path: string }) => call<EnvInstallResult>("manage.envSetNodePath", p),
     mcpList: () => call<McpListResult>("manage.mcpList"),
+    /** Fast session-only status (no `pi mcp list` subprocess) for polling. */
+    mcpSessionState: () => call<{ ok: boolean; session?: McpServerInfo | null }>("manage.mcpSessionState"),
     /** spec 20261209-110300 US4: one-shot connection test; never writes mcp.json. */
     mcpProbe: (p: { name?: string; command?: string; args?: string[]; url?: string; env?: Record<string, string>; headers?: Record<string, string>; cwd?: string; timeoutMs?: number }) =>
       call<McpProbeResult>("manage.mcpProbe", p),

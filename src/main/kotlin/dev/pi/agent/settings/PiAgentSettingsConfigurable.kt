@@ -26,6 +26,7 @@ class PiAgentSettingsConfigurable : Configurable {
     private var nodePathField: TextFieldWithBrowseButton? = null
     private var autoOpenBox: JBCheckBox? = null
     private var envContextBox: JBCheckBox? = null
+    private var jetbrainsMcpBlock: PiAgentSettingsJetBrainsMcp? = null
 
     override fun getDisplayName(): String = "Pi Agent"
 
@@ -89,7 +90,9 @@ class PiAgentSettingsConfigurable : Configurable {
         panel.add(JSeparator(), c)
         c.gridy = 6
         c.gridwidth = 2
-        panel.add(PiAgentSettingsJetBrainsMcp.build(), c)
+        val mcpBlock = PiAgentSettingsJetBrainsMcp()
+        jetbrainsMcpBlock = mcpBlock
+        panel.add(mcpBlock.content(), c)
         return panel
     }
 
@@ -100,7 +103,8 @@ class PiAgentSettingsConfigurable : Configurable {
         return path != (settings.customPiPath() ?: "") ||
             nodePath != (settings.nodePath() ?: "") ||
             autoOpenBox?.isSelected != settings.autoOpen() ||
-            envContextBox?.isSelected != settings.envContextEnabled()
+            envContextBox?.isSelected != settings.envContextEnabled() ||
+            (jetbrainsMcpBlock?.isPortModified() == true)
     }
 
     override fun apply() {
@@ -115,6 +119,7 @@ class PiAgentSettingsConfigurable : Configurable {
         settings.setNodePath(nodePath.takeIf { it.isNotBlank() }, onChanged = {})
         settings.setAutoOpen(autoOpenBox?.isSelected ?: false)
         settings.setEnvContextEnabled(envContextBox?.isSelected ?: true)
+        jetbrainsMcpBlock?.applyPort()
         if (envContextBefore != settings.envContextEnabled()) {
             // 032 FR-010: the flag reaches pi WITHOUT a restart — the snapshot
             // file is re-flagged and the extension re-reads it every turn.
@@ -139,6 +144,7 @@ class PiAgentSettingsConfigurable : Configurable {
         nodePathField?.text = settings.nodePath() ?: ""
         autoOpenBox?.isSelected = settings.autoOpen()
         envContextBox?.isSelected = settings.envContextEnabled()
+        jetbrainsMcpBlock?.resetPort()
     }
 
     override fun disposeUIResources() {
@@ -146,5 +152,6 @@ class PiAgentSettingsConfigurable : Configurable {
         nodePathField = null
         autoOpenBox = null
         envContextBox = null
+        jetbrainsMcpBlock = null
     }
 }

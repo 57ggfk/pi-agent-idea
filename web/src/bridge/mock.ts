@@ -556,6 +556,7 @@ export class MockBridge implements Bridge {
       url: "http://127.0.0.1:64342/stream",
       exposure: "deferred",
       readonly: true,
+      ideAvailable: true,
       auto: true,
       source: "JetBrains IDE (this session)",
     },
@@ -629,6 +630,8 @@ export class MockBridge implements Bridge {
    *  - `off`: the master switch is off — there is no session row at all.
    */
   private readonly mcpSessionKnob = query()?.get("mcpsession") ?? "";
+  /** Session-level master switch (mutable via the card toggle — Issue #49). */
+  private sessionMasterEnabled = query()?.get("mcpsession") !== "off";
   /** Reported by manage.env; bumped by a successful manage.envUpdate. */
   private piVersion = "1.4.0-mock";
   /** Installed packages as `pi list` source lines; the structured entries the
@@ -1493,21 +1496,35 @@ export class MockBridge implements Bridge {
    */
   private mcpServersWithSessionState(): Array<Record<string, unknown>> {
     const knob = this.mcpSessionKnob;
-    if (knob === "") return this.mcpServers;
-    if (knob === "off") return this.mcpServers.filter((s) => s.readonly !== true);
+    const masterOn = this.sessionMasterEnabled;
     return this.mcpServers.map((s) => {
       if (s.readonly !== true) return s;
-      if (knob === "portunknown") {
-        return { ...s, state: "pending", auto: false, url: "", hint: "settings.jetbrainsMcp.enabledPortUnknown" };
+      const ideAvailable = knob !== "ideoff";
+      if (!masterOn) {
+        return {
+          ...s,
+          enabled: false,
+          state: "disabled",
+          auto: false,
+          ideAvailable,
+          hint: undefined,
+        };
       }
-      // "ideoff": the registration survives, the row is only unavailable.
-      return {
-        ...s,
-        state: "unavailable",
-        auto: false,
-        error: "MCP is off in this IDE",
-        hint: "settings.jetbrainsMcp.notDetected",
-      };
+      if (knob === "portunknown") {
+        return { ...s, enabled: true, ideAvailable, state: "pending", auto: false, url: "", hint: "settings.jetbrainsMcp.enabledPortUnknown" };
+      }
+      if (knob === "ideoff") {
+        return {
+          ...s,
+          enabled: true,
+          ideAvailable,
+          state: "unavailable",
+          auto: false,
+          error: "MCP is off in this IDE",
+          hint: "settings.jetbrainsMcp.notDetected",
+        };
+      }
+      return { ...s, enabled: true, ideAvailable, state: "connected", auto: true };
     });
   }
 
@@ -1931,6 +1948,10 @@ export class MockBridge implements Bridge {
         this.nodePathSet = String((params as { path?: string } | undefined)?.path ?? "");
         return { ok: true, found: this.nodePathSet !== "", path: this.nodePathSet, version: "v22.19.0" };
       }
+      case "manage.mcpSessionState": {
+        const session = this.mcpServersWithSessionState().find((s) => s.readonly === true) ?? null;
+        return { ok: true, session: session ? { ...session } : null };
+      }
       case "manage.mcpList":
         return {
           ok: true,
@@ -1996,6 +2017,13 @@ export class MockBridge implements Bridge {
       }
       case "manage.mcpSetEnabled": {
         const p = (params ?? {}) as { name?: string; scope?: string; enabled?: boolean };
+        if (p.scope === "session") {
+          if (p.enabled !== false && this.mcpSessionKnob === "ideoff") {
+            return { ok: false, scope: "session", enabled: false, error: "IDE MCP server is off; enable it in Settings | Tools | MCP Server first" };
+          }
+          this.sessionMasterEnabled = p.enabled !== false;
+          return { ok: true, name: p.name ?? "jetbrains", scope: "session", enabled: this.sessionMasterEnabled, error: "", warning: "" };
+        }
         if (this.shouldFail("mcp")) {
           return { ok: false, error: "mcp.json is not valid JSON (unexpected token at line 3)" };
         }

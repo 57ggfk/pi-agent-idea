@@ -74,16 +74,21 @@ test.describe("manage view (MockBridge)", () => {
     await expect(page.getByTestId("mcp-add-name")).toHaveValue("docs");
   });
 
-  test("the plugin's session-level server is shown read-only", async ({ page }) => {
+  test("the plugin's session-level server has a manual switch but no file actions (Issue #49)", async ({ page }) => {
     await openMcp(page);
-    // The user asked for exactly this: visible, but no remove / disable /
-    // sign-in — those belong to the IDE's switch, not to this panel.
+    // Manual enable/disable lives on the card and syncs with the master switch;
+    // file-level actions (remove / edit / sign-in) stay absent.
     const row = page.locator('[data-testid="mcp-server-row"]', { hasText: "jetbrains" });
     await expect(row).toBeVisible();
     await expect(row).toContainText("this IDE's session");
     await expect(page.getByTestId("mcp-remove-jetbrains")).toHaveCount(0);
-    await expect(page.getByTestId("mcp-toggle-jetbrains")).toHaveCount(0);
+    await expect(page.getByTestId("mcp-toggle-jetbrains")).toBeVisible();
     await expect(page.getByTestId("mcp-readonly-jetbrains")).toBeVisible();
+    await expect(page.getByTestId("mcp-toggle-jetbrains")).toHaveAttribute("aria-checked", "true");
+    await page.getByTestId("mcp-toggle-jetbrains").click();
+    await expect(page.getByTestId("mcp-toggle-jetbrains")).toHaveAttribute("aria-checked", "false");
+    await page.getByTestId("mcp-toggle-jetbrains").click();
+    await expect(page.getByTestId("mcp-toggle-jetbrains")).toHaveAttribute("aria-checked", "true");
     // The read-only probes are still there.
     await expect(page.getByTestId("mcp-probe-jetbrains")).toBeVisible();
     await expect(page.getByTestId("mcp-tools-jetbrains")).toBeVisible();

@@ -35,6 +35,23 @@ object PiManage {
      * never listed (the child would inherit the IDE process cwd).
      */
     fun mcpList(projectPath: String? = null): JsonObject {
+        // Rapid clicks / overlapping refreshes must never spawn a fleet of
+        // `pi mcp list` child processes (each connects to every server, up to
+        // 120s). Fail-fast single-flight: return the last list immediately.
+        return mcpListFlight.runOrCached(
+            key = projectPath.orEmpty(),
+            onConcurrent = {
+                mcpListFlight.cached(projectPath.orEmpty()) ?: buildJsonObject {
+                    put("ok", false)
+                    put("busy", true)
+                    put("error", "")
+                }
+            },
+            action = { mcpListUncached(projectPath) },
+        )
+    }
+
+    private fun mcpListUncached(projectPath: String? = null): JsonObject {
         val result = PiCliRunner.run(
             listOf("mcp", "list", "--json"),
             // pi really connects every enabled server to list its tools, so an
@@ -91,6 +108,38 @@ object PiManage {
         }.getOrDefault(false),
     ): JsonObject {
         if (!mcpCapable) return raw
+        val entry = sessionRowOrNull(mcpCapable) ?: return raw
+        val servers = raw["servers"] as? JsonArray ?: return raw
+        // pi already lists a server of this name only if a stale config file
+        // says so; the session entry is the truth for this IDE, so it wins
+        // over the file-based one instead of showing the user two rows.
+        val kept = servers.filterNot { server ->
+            (server as? JsonObject)?.get("name")?.jsonPrimitive?.content == entry["name"]?.jsonPrimitive?.content
+        }
+        return buildJsonObject {
+            raw.forEach { (key, value) -> if (key != "servers") put(key, value) }
+            put("servers", buildJsonArray {
+                kept.forEach { add(it) }
+                add(entry)
+            })
+        }
+    }
+
+    /**
+     * Lightweight session-row snapshot for the manage panel's 2s poller and
+     * instant Refresh feedback — never spawns `pi mcp list` (milliseconds).
+     */
+    fun mcpSessionState(): JsonObject = buildJsonObject {
+        put("ok", true)
+        val capable = runCatching {
+            dev.pi.agent.settings.PiAgentSettingsJetBrainsMcp.currentIdeMcpCapable()
+        }.getOrDefault(false)
+        val entry = sessionRowOrNull(capable)
+        if (entry != null) put("session", entry) else put("session", kotlinx.serialization.json.JsonNull)
+    }
+
+    private fun sessionRowOrNull(mcpCapable: Boolean): JsonObject? {
+        if (!mcpCapable) return null
         val settings = runCatching { PiAgentSettings.getInstance() }.getOrNull()
         // 2026-12-14: the master switch defaults to on, so an install that
         // never touched it still shows the row — that is the whole point of
@@ -107,17 +156,19 @@ object PiManage {
         // 2026-12-14: no port yet is not a silent failure — the row says which
         // of the two reasons applies (IDE MCP off / port not published yet),
         // so the user knows what to do and that it recovers by itself.
+        val manualPort = runCatching { settings?.jetbrainsMcpPort() }.getOrNull()
+        val effectiveUrl = liveState?.let { JetBrainsMcpServer.effectiveEndpoint(it, manualPort)?.url }
         val hint = JetBrainsMcpServer.hintKey(
             enabled = liveState?.enabled ?: false,
-            endpoint = liveState?.endpoint?.url,
+            endpoint = effectiveUrl,
         )
-        val entry = JetBrainsMcpServer.sessionEntry(
+        return JetBrainsMcpServer.sessionEntry(
             enabled = enabled,
-            mcpAvailable = liveState?.enabled ?: true,
+            mcpAvailable = liveState?.enabled ?: false,
             // The temp session config may have been cleared by the OS; the
             // endpoint and the exposure the user picked are still known, so
             // the row keeps working (its read-only probes need the URL).
-            endpointUrl = liveState?.endpoint?.url,
+            endpointUrl = effectiveUrl,
             exposureOverride = runCatching { settings?.jetbrainsMcpExposure() }.getOrNull(),
             hintKey = hint,
             // Edge E (2026-12-20): a failed extraction of the bundled
@@ -126,21 +177,7 @@ object PiManage {
             extensionFailure = runCatching {
                 dev.pi.agent.process.PiJetbrainsMcpExtension.readFailure()
             }.getOrNull(),
-        ) ?: return raw
-        val servers = raw["servers"] as? JsonArray ?: return raw
-        // pi already lists a server of this name only if a stale config file
-        // says so; the session entry is the truth for this IDE, so it wins
-        // over the file-based one instead of showing the user two rows.
-        val kept = servers.filterNot { server ->
-            (server as? JsonObject)?.get("name")?.jsonPrimitive?.content == entry["name"]?.jsonPrimitive?.content
-        }
-        return buildJsonObject {
-            raw.forEach { (key, value) -> if (key != "servers") put(key, value) }
-            put("servers", buildJsonArray {
-                kept.forEach { add(it) }
-                add(entry)
-            })
-        }
+        )
     }
 
     /**
@@ -225,6 +262,11 @@ object PiManage {
         val name = params.string("name") ?: return error("missing name")
         val scope = params.string("scope") ?: PiMcpConfig.SCOPE_GLOBAL
         val enabled = params.boolean("enabled") ?: return error("missing enabled")
+        // Issue #49: the session-level row has no mcp.json file. Its switch
+        // drives the plugin's own master switch (shared with Settings).
+        if (scope == JetBrainsMcpServer.SCOPE_SESSION) {
+            return mcpSetSessionEnabled(enabled)
+        }
         val outcome = PiMcpConfig.setEnabled(
             name = name,
             scope = scope,
@@ -238,6 +280,69 @@ object PiManage {
             outcome.enabled?.let { put("enabled", it) }
             put("error", outcome.error ?: "")
             put("warning", outcome.warning ?: "")
+        }
+    }
+
+    /**
+     * Why a manual toggle of the session-level server must be refused, or null
+     * when it is allowed (Issue #49).
+     *
+     * Pure rule, shared by the unit tests and the bridge handler:
+     *  - an IDE that cannot host the MCP Server never registers it;
+     *  - turning ON while the IDE's own MCP server is switched OFF is refused —
+     *    the user must open it in Settings | Tools | MCP Server first;
+     *  - turning OFF is always allowed (and needs nothing from the IDE).
+     */
+    internal fun sessionToggleRefusalKey(enabled: Boolean, capable: Boolean, ideServerOn: Boolean): String? = when {
+        !capable -> "settings.jetbrainsMcp.unsupported"
+        enabled && !ideServerOn -> "settings.jetbrainsMcp.notDetected"
+        else -> null
+    }
+
+    /**
+     * Enables/disables the session-level `jetbrains` server from the manage card.
+     * Writes the same master switch `PiAgentSettings.jetbrainsMcpEnabled` as
+     * Settings → Tools → Pi Agent, then syncs the session config immediately so
+     * running pi sessions register/unregister without waiting for the poll.
+     */
+    fun mcpSetSessionEnabled(
+        enabled: Boolean,
+        capable: Boolean = runCatching {
+            dev.pi.agent.settings.PiAgentSettingsJetBrainsMcp.currentIdeMcpCapable()
+        }.getOrDefault(false),
+        liveState: JetBrainsMcpServer.IdeState? = runCatching {
+            JetBrainsMcpServer.currentIdeEndpoint()
+        }.getOrNull(),
+        applyMasterSwitch: (Boolean) -> Unit = { value ->
+            PiAgentSettings.getInstance().setJetbrainsMcpEnabled(value)
+        },
+        syncNow: () -> Unit = {
+            dev.pi.agent.process.PiJetbrainsMcpAutoRegister.getInstance().syncNow()
+        },
+        storedName: String? = runCatching { PiAgentSettings.getInstance().jetbrainsMcpName() }.getOrNull(),
+    ): JsonObject {
+        val errorKey = sessionToggleRefusalKey(
+            enabled = enabled,
+            capable = capable,
+            ideServerOn = liveState?.enabled ?: false,
+        )
+        if (errorKey != null) {
+            return buildJsonObject {
+                put("ok", false)
+                put("scope", JetBrainsMcpServer.SCOPE_SESSION)
+                put("enabled", !enabled)
+                put("error", dev.pi.agent.PiAgentBundle.message(errorKey))
+            }
+        }
+        applyMasterSwitch(enabled)
+        runCatching { syncNow() }
+        return buildJsonObject {
+            put("name", JetBrainsMcpServer.resolveServerName(storedName))
+            put("ok", true)
+            put("scope", JetBrainsMcpServer.SCOPE_SESSION)
+            put("enabled", enabled)
+            put("error", "")
+            put("warning", "")
         }
     }
 
@@ -1263,4 +1368,6 @@ object PiManage {
 
     private fun JsonObject.objectEntries(key: String): Map<String, String> =
         (this[key] as? JsonObject)?.mapValues { (_, v) -> (v as? JsonPrimitive)?.content ?: "" } ?: emptyMap()
+
+    private val mcpListFlight = SingleFlightCache<String, JsonObject>()
 }

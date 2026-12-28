@@ -312,7 +312,10 @@ class PiStatusWidget(private val project: Project) :
             val owner = activeAnchorOwner
             val anchor = activeAnchorBounds
             if (popup != null && panel != null && owner != null && anchor != null && !popup.isDisposed) {
-                val view = PiStatusPopupPresenter.present(snapshot)
+                val view = PiStatusPopupPresenter.present(
+                    snapshot,
+                    ideSettings = PiIdeSettingsSnapshot.readOrNull(),
+                )
                 if (view != activePopupView) {
                     activePopupView = view
                     panel.updateView(view)
@@ -330,7 +333,10 @@ class PiStatusWidget(private val project: Project) :
         val anchor = popupAnchorFor(event) ?: return
         val snapshot = snapshot()
         val actions = PiStatusActions.forProject(project)
-        val initialView = PiStatusPopupPresenter.present(snapshot)
+        val initialView = PiStatusPopupPresenter.present(
+            snapshot,
+            ideSettings = PiIdeSettingsSnapshot.readOrNull(),
+        )
         val panel = PiStatusPopupPanel(
             onOpenSettings = {
                 closePopupThen { actions.openSettings() }
