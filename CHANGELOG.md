@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.6.0 — 2026-12-31
+
+**新增**
+- 输入框新增加号菜单触发入口：在行首或空白后键入 `+` 即可打开加号菜单，中文/日文/韩文输入法下也可靠触发；进入或返回子菜单时触发按钮保持可见，选择任意菜单项后菜单完整关闭，触发用的 `+` 在需要时自动移除（按 Esc 或点外面关闭菜单则保留）；输入框占位文字加入 `+` 菜单入口说明。
+- 聊天体验升级：渲染块与整条消息支持全屏放大查看（可缩放、重置、选中复制），提供复制 Markdown，选中文本弹出复制与引用工具条；Composer 新增灰色推荐语（按 Tab 或点击徽标填入，不自动发送）。
+- 新增字体大小与聊天区宽度设置：字体可在小/中/大/跟随 IDE 间切换（跟随 IDE 时正文、输入框与代码块取编辑器字号，其余 UI 取 IDE UI 字号）；聊天区宽度可在适中/窄/宽间切换（约 900 / 720px / 撑满）。
+- 诊断页新增 Maven / Gradle、Python 与 WebStorm 技术栈环境识别；状态栏 Pi 图标新增只读状态弹层（运行状态、版本、实例、当前模型、自动压缩/重试/工具批准模式）与 IDE 设置分组。
+- 终端 / 运行控制台与 IDE Problems 可右键「添加到 Pi Agent」，作为可移除来源标注的上下文块加入 Composer（不自动发送、不覆盖草稿）。
+
+**变更**
+- 阅读体验更聚焦：普通段落与表格不再有独立放大条和复制 Markdown，放大只保留在渲染块；渲染块预览默认适应窗口并居中；write / edit 工具卡默认折叠，点标题展开 diff。
+- 发送模式只用于流式场景：空闲时始终直接发送，流式时可选立即发送（打断）/插话（默认）/追加并记住选择；新会话不再显示输入建议。
+- MCP 管理页的 `jetbrains` 卡片支持直接启停并与设置页总闸同步，IDE 自身 MCP Server 关闭时禁止手动开启并给出提示；历史会话列表随聊天宽度自适应列数。
+
+**修复**
+- Composer 编辑行为：`Ctrl+Z`（macOS `Cmd+Z`）只作用于草稿，不再触发 IDE 全局撤销或偶尔无效；取回排队消息草稿立即回填，紧接着输入不会拼接旧草稿。
+- MCP 可靠性：修复 WebStorm 等 IDE 端口识别不到（新增进程内握手探测兜底与设置页手动端口）；关闭 IDE 自身 MCP Server 后开关置灰锁定并持续提示；反复启停或连点测试不再堆积子进程卡死工具窗。
+- 其它修复：横向滚轮与 Shift+滚轮方向及管理页子标签滚动；终端「添加到 Pi Agent」右键菜单正确挂载（不再泄漏到工具栏）；状态栏 Pi 小部件加载崩溃；发送模式下拉的勾选、高亮与键盘导航；跟随 IDE 字号下文件引用与折叠粘贴标签对齐；建议条与占位文字不再重叠。
+
+**Added**
+- New plus-menu trigger in the composer: type `+` at a line start or after whitespace to open the plus menu, reliably under Chinese/Japanese/Korean IME; the trigger stays visible through submenu entry and return, both menus close after any selection, and the typed `+` is removed when a menu item runs (kept on Esc or an outside click). The placeholder now mentions the `+` menu.
+- Chat experience upgrade: fullscreen zoom for rendered blocks and whole messages (scale, reset, selectable copy), Copy Markdown, and a floating Copy / Quote toolbar for selected text; the composer shows a grey inline suggestion (Tab or badge to fill, never auto-sent).
+- New font-size and chat-width settings: font offers small / medium / large / follow IDE (body, input and code follow the editor font while the rest follows the IDE UI font); chat width offers medium / narrow / wide (about 900 / 720px / fills with gutters).
+- Diagnostics now detect Maven / Gradle, Python and WebStorm toolchains; the status-bar Pi widget opens a read-only popup (run state, version, instance, current model, auto-compaction/retry/tool-approval modes) plus an IDE settings section.
+- Terminal / run-console output and IDE Problems can be added to the composer as removable, source-labelled context blocks from the right-click menu, without auto-send or overwriting the draft.
+
+**Changed**
+- Reading is more focused: paragraphs and tables no longer show a separate zoom bar or Copy Markdown — zoom stays on rendered blocks; block previews open fit-to-window and centered; write / edit tool cards start folded (click the header for the diff).
+- Send mode now applies only while streaming: idle sends are always direct; streaming offers Send now (interrupt) / Steer (default) / Follow-up, remembered; new sessions no longer show an inline suggestion.
+- The MCP panel's `jetbrains` card toggles on/off in sync with the Settings master switch and blocks manual turn-on with an explanation while the IDE's own MCP server is off; the session list adapts its columns to the chat width.
+
+**Fixed**
+- Composer editing: `Ctrl+Z` (Cmd+Z on macOS) affects only the draft, no longer triggering the IDE's global undo or occasionally doing nothing; taking a queued message back restores the draft immediately without appending old text.
+- MCP reliability: fixed JetBrains port detection (in-process handshake fallback and a manual port in Settings); switches lock with a reason when the IDE's own MCP server is off; repeated toggles or test clicks no longer pile up subprocesses or freeze the tool window.
+- Other fixes: horizontal wheel and Shift+wheel direction and manage-page subtab scrolling; terminal "Add to Pi Agent" menu mounts correctly without leaking to the toolbar; status-bar widget load crash; send-mode dropdown checkmark, highlight and keyboard navigation; file-reference and folded-paste alignment under follow-IDE fonts; suggestion no longer overlapping the placeholder.
+
 ## 0.5.12 — 2026-12-22
 
 **新增**
