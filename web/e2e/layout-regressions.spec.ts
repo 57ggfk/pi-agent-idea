@@ -167,6 +167,73 @@ for (const width of [360, 430, 900]) {
   });
 }
 
+test("session columns follow the chat width and reflow in session order", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await gotoWithRunningPi(page, "/?pistate=1");
+  await page.getByTestId("tab-sessions").click();
+  const rows = page.getByTestId("session-row");
+  await expect(rows).toHaveCount(2);
+  // Fork the offline session so every card, including its actions, is live.
+  for (let count = 3; count <= 6; count++) {
+    await rows.last().getByTestId("session-fork").click();
+    await expect(rows).toHaveCount(count);
+  }
+  const order = await rows.evaluateAll((cards) => cards.map((card) => card.getAttribute("title")));
+
+  async function checkGrid(columns: number, width: number) {
+    const list = await boxOf(page, ".sessions-list");
+    const filter = await boxOf(page, ".sessions-filter-input");
+    expect(list!.width).toBeCloseTo(width, 0);
+    expect(filter!.left).toBeCloseTo(list!.left, 0);
+    const grid = await rows.evaluateAll((cards) => cards.map((card) => {
+      const rect = card.getBoundingClientRect();
+      const title = card.querySelector(".session-name")!.getBoundingClientRect();
+      const time = card.querySelector(".session-time")!.getBoundingClientRect();
+      const actions = card.querySelector(".session-actions")!.getBoundingClientRect();
+      return {
+        file: card.getAttribute("title"),
+        left: rect.left,
+        top: rect.top,
+        titleWidth: title.width,
+        fits: card.scrollWidth <= card.clientWidth && time.right <= rect.right &&
+          actions.right <= rect.right && (time.bottom <= actions.top || time.right <= actions.left),
+      };
+    }));
+    expect(grid.map((card) => card.file)).toEqual(order);
+    expect(grid.filter((card) => card.top === grid[0].top)).toHaveLength(columns);
+    for (const [index, card] of grid.entries()) {
+      expect(card.titleWidth).toBeGreaterThan(60);
+      expect(card.fits).toBe(true);
+      if (index % columns) expect(card.left).toBeGreaterThan(grid[index - 1].left);
+      if (index >= columns) {
+        expect(card.left).toBeCloseTo(grid[index - columns].left, 0);
+        expect(card.top).toBeGreaterThan(grid[index - columns].top);
+      }
+    }
+  }
+
+  await checkGrid(3, 900);
+  for (const tier of ["narrow", "wide"]) {
+    await page.getByTestId("tab-chat").click();
+    await page.getByTestId("options-btn").click();
+    await page.getByTestId(`opt-chat-width-${tier}`).click();
+    await page.keyboard.press("Escape");
+    await page.getByTestId("tab-sessions").click();
+    await expect(rows).toHaveCount(6);
+    if (tier === "narrow") await checkGrid(2, 720);
+  }
+  for (const [width, columns] of [[1920, 6], [1600, 5], [1280, 4], [960, 3], [760, 2], [430, 1], [260, 1]]) {
+    await page.setViewportSize({ width, height: 800 });
+    await checkGrid(columns, width - 20);
+  }
+  await rows.first().getByTestId("session-rename").click();
+  const editor = await page.getByTestId("session-rename-input").boundingBox();
+  const actions = await rows.first().locator(".session-actions").boundingBox();
+  expect(editor!.y + editor!.height).toBeLessThanOrEqual(actions!.y);
+  await page.getByTestId("session-rename-input").press("Escape");
+  await expect(page.getByTestId("session-rename-input")).toHaveCount(0);
+});
+
 /** Found on the real machine (20+ sessions): auto rows inside a
  *  definite-height grid got COMPRESSED to fit — every card shrank to ~36px
  *  and the name/preview lines clipped. Rows must keep their content height

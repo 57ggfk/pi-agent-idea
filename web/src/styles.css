@@ -1848,20 +1848,60 @@ button {
 
 .send-mode-menu {
   position: absolute;
-  bottom: calc(100% + 6px);
-  right: 0;
-  width: 300px;
-  background: var(--bg-input);
+  background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-pop);
   z-index: 60;
-  overflow: hidden;
-  padding: 4px 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
 }
 
-.mode-disabled {
-  opacity: 0.45;
+.send-mode-item {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 1px 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.send-mode-check {
+  display: flex;
+}
+
+.send-mode-label {
+  font-weight: 600;
+}
+
+.send-mode-hint {
+  grid-column: 2;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+}
+
+.send-mode-item[aria-checked="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.send-mode-item:hover {
+  background: color-mix(in srgb, var(--text) 9%, var(--bg-elevated));
+}
+
+.send-mode-item[aria-checked="true"]:hover {
+  background: color-mix(in srgb, var(--accent) 13%, var(--accent-soft));
+}
+
+.send-mode-item:focus-visible {
+  outline-offset: -2px;
 }
 
 /* Error boundary fallback */
@@ -3920,12 +3960,19 @@ button {
   overflow: hidden;
 }
 
+/* Match the chat column: the gutter sits outside the preferred width. */
+.sessions-toolbar,
+.sessions-list {
+  width: calc(100% - 20px);
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 10px 0;
+}
+
 .sessions-toolbar {
   display: flex;
   align-items: center;
   gap: 8px;
-  /* 与管理页/聊天列同口径：10px 留白。 */
-  padding: 10px;
   flex: 0 0 auto;
 }
 
@@ -3960,18 +4007,11 @@ button {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  width: 100%;
   overflow-y: auto;
-  overflow-x: hidden;
   display: grid;
-  /* 与聊天列同口径：全宽撑满 + 10px 留白，封顶 `--content-max`（900px）
-     并居中，宽面板不撑太宽。 */
-  max-width: var(--content-max);
-  margin: 0 auto;
-  /* `1fr` implies `minmax(auto, 1fr)`: a long session name/preview raised the
-     column's min-content width, widened the track and pushed the action
-     buttons out of the clipped area. `minmax(0, 1fr)` lets the track shrink. */
-  grid-template-columns: minmax(0, 1fr);
+  /* Fit tracks to the list itself. One card may shrink below 280px in a
+     narrow tool window, and sparse results share the available space. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   /* Auto rows inside a definite-height grid get *compressed* once there are
      more sessions than fit: every card shrank to ~36px and the name/preview
      lines clipped (found on the real machine with 20+ sessions). Rows keep
@@ -3979,10 +4019,10 @@ button {
   grid-auto-rows: min-content;
   align-content: start;
   gap: 8px;
-  padding: 10px;
 }
 
 .sessions-empty {
+  grid-column: 1 / -1;
   color: var(--text-secondary);
   text-align: center;
   padding: 24px 0;
@@ -3990,11 +4030,11 @@ button {
 
 .session-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: 6px;
   min-width: 0;
   width: 100%;
-  overflow: hidden;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: var(--r-md);
@@ -4025,7 +4065,8 @@ button {
 }
 
 .session-row-main {
-  flex: 1;
+  /* Let the actions move below the text before they crowd out the title. */
+  flex: 1 1 180px;
   min-width: 0;
   text-align: left;
   background: none;
@@ -4038,8 +4079,23 @@ button {
 
 .session-row-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
+}
+
+.session-row-top .session-name {
+  flex-basis: 8em;
+}
+
+.session-row-top .session-title-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.session-row-top .session-title-error {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .session-name {
@@ -4092,7 +4148,7 @@ button {
 .session-actions {
   display: flex;
   gap: 1px;
-  margin-left: 2px;
+  margin-left: auto;
   align-items: center;
   flex-shrink: 0;
 }
@@ -4567,21 +4623,6 @@ button {
 @container (min-width: 720px) {
   .empty-logo {
     font-size: 44px;
-  }
-
-  .sessions-list {
-    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-    gap: 10px;
-  }
-
-  .session-row {
-    margin: 0;
-  }
-}
-
-@container (min-width: 1100px) {
-  .sessions-list {
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   }
 }
 
@@ -6814,16 +6855,6 @@ button {
   color: var(--error);
   font-size: var(--fs-xs);
   word-break: break-word;
-}
-
-/* The queue-mode menu entries are real buttons: a <div onMouseDown> is
-   unreachable with the keyboard and swallows Enter. */
-.send-mode-menu button.slash-item {
-  width: 100%;
-  border: none;
-  background: none;
-  color: inherit;
-  text-align: left;
 }
 
 /* The file path in a tool card used to be a real <button>; it is now an

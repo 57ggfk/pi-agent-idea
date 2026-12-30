@@ -1321,7 +1321,8 @@ export default function Composer() {
    * The list is fetched on open, not at startup: it can be long, and nobody
    * needs it before they ask for it (plan.md §2.7).
    */
-  const openPlusMenu = () => {
+  const openPlusMenu = (triggerPos: number | null = null) => {
+    plusTriggerPosRef.current = triggerPos;
     // A typed `+` opens the menu without a mousedown, so the other composer
     // popovers would otherwise stay open behind it.
     closeComposerOverlays();
@@ -1334,32 +1335,29 @@ export default function Composer() {
     void loadSkills();
   };
 
-  /** Returns the draft with the trigger `+` removed, without committing yet. */
-  const withoutPlusTrigger = (): string => {
+  /** All selections, including entry into a submenu, consume the trigger once. */
+  const runPlusItem = (item: PlusMenuItem) => {
     const pos = plusTriggerPosRef.current;
     plusTriggerPosRef.current = null;
+    plusCharGuardRef.current = null;
     const current = textRef.current;
-    if (pos === null || current[pos] !== "+") return current;
-    return current.slice(0, pos) + current.slice(pos + 1);
-  };
+    if (pos !== null && current[pos] === "+") {
+      pendingCaretRef.current = pos;
+      applyText(current.slice(0, pos) + current.slice(pos + 1));
+    }
 
-  /**
-   * Runs a "+" menu entry.
-   *
-   * Every kind reuses the channel the typed path uses — a picture goes
-   * through the file input, a file reference through the "@" completion, a
-   * skill through the text pi parses, a command through the command path.
-   * "Added from the menu" and "typed" must not be two different things
-   * (spec US2).
-   */
-  const runPlusItem = (item: PlusMenuItem) => {
+    if (hasPlusSubmenu(item.kind)) {
+      setPlusSubmenu(item.kind === "skill-submenu" ? "skill" : "command");
+      setPlusSearch("");
+      setPlusSubmenuHighlight(0);
+      return;
+    }
+
     setPlusOpen(false);
     setPlusHighlight(0);
-    const base = withoutPlusTrigger();
-    // Whatever the entry does next (command, skill, @ query, IDE file
-    // chooser), the + that opened the menu must not survive in the draft.
-    if (base !== textRef.current) applyText(base);
-    plusCharGuardRef.current = null;
+    setPlusSubmenu("none");
+    setPlusSearch("");
+    setPlusSubmenuHighlight(-1);
     if (item.kind === "attach") {
       // The IDE's own file chooser — see attachFromIde. The browser's file
       // input cannot serve this entry: Chromium hides the path of every
@@ -1368,37 +1366,23 @@ export default function Composer() {
       return;
     }
     if (item.kind === "file-ref") {
-      // The "@" completion menu is the only way to pick a project file in
-      // this version — there is no IDE file chooser (that would need a new
-      // bridge method, and the feature adds none).
-      insertAtQuery("@", base);
+      insertAtQuery("@");
       return;
     }
     if (item.kind === "skill") {
-      insertSkill(item.label, base);
+      insertSkill(item.label);
       return;
     }
     // A command: pi's built-ins run on the plugin's own surfaces, the rest
     // are inserted as text — the same split the slash menu makes.
     const builtin = BUILTIN_COMMANDS.find((c) => c.name === item.id);
     if (builtin) {
-      applyText(base);
       setSlashDismissed(false);
       runBuiltinCommand(builtin.action);
       return;
     }
-    applyText(`${base}/${item.id} `);
+    applyText(`${textRef.current}/${item.id} `);
     taRef.current?.focus();
-  };
-
-  /**
-   * Opens a submenu of the "+" menu — the skills or the commands (FR-2).
-   * The search field clears so the first query starts from nothing.
-   */
-  const openPlusSubmenu = (kind: "skill" | "command") => {
-    setPlusSubmenu(kind);
-    setPlusSearch("");
-    setPlusSubmenuHighlight(0);
   };
 
   /** Closes the submenu and hands the caret back to the textarea. The focus moves
@@ -1408,33 +1392,6 @@ export default function Composer() {
     setPlusSubmenu("none");
     setPlusSearch("");
     setPlusSubmenuHighlight(-1);
-    taRef.current?.focus();
-  };
-
-  /**
-   * Runs an entry of an open submenu — the same channels the typed paths use
-   * (spec US4), so the menu path and the typed path never diverge.
-   */
-  const runPlusSubmenuItem = (item: PlusMenuItem) => {
-    setPlusOpen(false);
-    setPlusSubmenu("none");
-    setPlusSearch("");
-    setPlusSubmenuHighlight(-1);
-    const base = withoutPlusTrigger();
-    applyText(base);
-    plusCharGuardRef.current = null;
-    if (item.kind === "skill") {
-      insertSkill(item.label, base);
-      return;
-    }
-    const builtin = BUILTIN_COMMANDS.find((c) => c.name === item.id);
-    if (builtin) {
-      applyText(base);
-      setSlashDismissed(false);
-      runBuiltinCommand(builtin.action);
-      return;
-    }
-    applyText(`${base}/${item.id} `);
     taRef.current?.focus();
   };
 
@@ -1480,7 +1437,8 @@ export default function Composer() {
    * BEFORE it, never after: a trailing space would put the caret outside the
    * query and the menu would not open at all.
    */
-  const insertAtQuery = (query: string, base: string = text) => {
+  const insertAtQuery = (query: string) => {
+    const base = textRef.current;
     // A draft that already ends in an @-query keeps it: the user asked for
     // the file menu, and their query is the filter they want it filtered by.
     // Appending a second "@" would leave the old query behind as stray text
@@ -1518,7 +1476,8 @@ export default function Composer() {
    * those switch pi off the mid-prompt form. So the token goes to the end
    * normally, and to the front when the draft starts with one of those.
    */
-  const insertSkill = (name: string, base: string = text) => {
+  const insertSkill = (name: string) => {
+    const base = textRef.current;
     const token = `/skill:${name} `;
     const startsWithCommand = /^(\/|!|\$)/.test(base.trimStart());
     const next = startsWithCommand ? token + base : base + token;
@@ -2241,7 +2200,7 @@ export default function Composer() {
             }
           }}
           onKeyDown={(e) => {
-            plusTriggerPosRef.current = null;
+            plusCharGuardRef.current = null;
             // Issue #34: the Composer owns Ctrl+Z only while its textarea has
             // focus. Native typing/paste undo stays with Chromium; controlled
             // writes (folded paste, IME commit, injected drafts) are restored
@@ -2318,7 +2277,7 @@ export default function Composer() {
               if (e.key === "Enter") {
                 e.preventDefault();
                 const item = plusSubmenuItems[Math.min(plusSubmenuHighlight, plusSubmenuItems.length - 1)];
-                if (item) runPlusSubmenuItem(item);
+                if (item) runPlusItem(item);
                 return;
               }
               if (e.key === "Escape" || e.key === "ArrowLeft") {
@@ -2346,22 +2305,14 @@ export default function Composer() {
                 if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
                   e.preventDefault();
                   const item = items[Math.min(plusHighlight, items.length - 1)];
-                  if (!item) return;
-                  // A submenu trigger opens its submenu instead of "running"
-                  // — runPlusItem has no branch for the trigger kinds and
-                  // used to swallow the Enter silently.
-                  if (hasPlusSubmenu(item.kind)) {
-                    openPlusSubmenu(item.kind === "skill-submenu" ? "skill" : "command");
-                    return;
-                  }
-                  runPlusItem(item);
+                  if (item) runPlusItem(item);
                   return;
                 }
                 if (e.key === "ArrowRight") {
                   const item = items[Math.min(plusHighlight, items.length - 1)];
                   if (item && hasPlusSubmenu(item.kind)) {
                     e.preventDefault();
-                    openPlusSubmenu(item.kind === "skill-submenu" ? "skill" : "command");
+                    runPlusItem(item);
                   }
                   return;
                 }
@@ -2453,7 +2404,6 @@ export default function Composer() {
               const base = plusTrigger.text;
               const caret = plusTrigger.caret;
               const withPlus = base.slice(0, caret) + "+" + base.slice(caret);
-              plusTriggerPosRef.current = caret;
               if (withPlus !== textRef.current) {
                 pendingCaretRef.current = caret + 1;
                 applyText(withPlus);
@@ -2462,7 +2412,7 @@ export default function Composer() {
                 caret: caret + 1,
                 expectedText: withPlus,
               };
-              openPlusMenu();
+              openPlusMenu(caret);
               return;
             }
             // One Backspace at a pill's right edge removes the whole token
@@ -2544,7 +2494,6 @@ export default function Composer() {
               highlight={plusHighlight}
               onHighlightChange={setPlusHighlight}
               onSelect={runPlusItem}
-              onOpenSubmenu={openPlusSubmenu}
             >
               {/* The open submenu — its own popover with a search field (FR-2). */}
               {plusOpen && plusSubmenu !== "none" ? (
@@ -2556,7 +2505,7 @@ export default function Composer() {
                   onQueryChange={setPlusSearch}
                   highlight={plusSubmenuHighlight}
                   onHighlightChange={setPlusSubmenuHighlight}
-                  onSelect={runPlusSubmenuItem}
+                  onSelect={runPlusItem}
                   onClose={() => closePlusSubmenu()}
                   notice={plusSubmenu === "skill" ? plusSubmenuNotice : plusCommandNotice}
                   noticeCopy={plusNoticeCopy(

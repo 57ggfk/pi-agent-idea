@@ -117,12 +117,11 @@ test("model picker filters with space-separated keywords and switches model", as
   await page.keyboard.press("Escape");
 });
 
-test("queue mode lives on the send button dropdown, grayed out when idle", async ({ page }) => {
-  // idle: caret visible but disabled
+test("queue mode stays configurable before, during and after a run", async ({ page }) => {
   await expect(page.getByTestId("send-mode-caret")).toBeVisible();
-  await expect(page.getByTestId("send-mode-caret")).toBeDisabled();
+  await expect(page.getByTestId("send-mode-caret")).toBeEnabled();
 
-  // while streaming the caret enables and picks follow-up
+  // Choose follow-up during a run.
   await page.getByTestId("composer-input").fill("long task");
   await page.getByTestId("send-btn").click();
   await page.waitForSelector('[data-testid="abort-btn"]', { timeout: 15_000 });
@@ -132,7 +131,7 @@ test("queue mode lives on the send button dropdown, grayed out when idle", async
   await expect(page.getByTestId("send-mode-menu")).toBeVisible();
   await expect(page.getByTestId("send-mode-immediate")).toBeVisible();
   await expect(page.getByTestId("send-mode-auto")).toHaveCount(0);
-  await expect(page.getByTestId("send-mode-steer")).toHaveAttribute("aria-disabled", "false");
+  await expect(page.getByTestId("send-mode-steer")).toHaveAttribute("aria-checked", "true");
   await page.getByTestId("send-mode-followUp").click();
   await expect(page.getByTestId("send-mode-menu")).toBeHidden();
 
@@ -145,7 +144,10 @@ test("queue mode lives on the send button dropdown, grayed out when idle", async
   await expect(row).toContainText("afterwards summarize");
   await expect(row).toHaveAttribute("data-mode", "followUp");
   await page.getByTestId("abort-btn").click();
-  await expect(page.getByTestId("send-mode-caret")).toBeDisabled({ timeout: 20_000 });
+  await expect(page.getByTestId("abort-btn")).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.getByTestId("send-mode-caret")).toBeEnabled();
+  await page.getByTestId("send-mode-caret").click();
+  await expect(page.getByTestId("send-mode-followUp")).toHaveAttribute("aria-checked", "true");
 });
 
 test("auto-approve is on by default", async ({ page }) => {

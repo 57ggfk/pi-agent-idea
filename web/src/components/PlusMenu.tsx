@@ -34,8 +34,6 @@ export interface PlusMenuProps {
   highlight: number;
   onHighlightChange(index: number): void;
   onSelect(item: PlusMenuItem): void;
-  /** The user asked for the skill / command submenu. */
-  onOpenSubmenu(kind: "skill" | "command"): void;
   /** The open submenu — rendered INSIDE the root so a click outside the
    *  whole plus menu closes it in ONE place (FR-2). */
   children?: ReactNode;
@@ -48,7 +46,6 @@ export default function PlusMenu({
   highlight,
   onHighlightChange,
   onSelect,
-  onOpenSubmenu,
   children,
 }: PlusMenuProps) {
   const { t } = useT();
@@ -151,7 +148,7 @@ export default function PlusMenu({
           ref={menuRef}
         >
           {items.map((item, index) => {
-            const submenu = item.kind === "skill-submenu" || item.kind === "command-submenu";
+            const submenu = hasPlusSubmenu(item.kind);
             return (
               <div
                 key={item.kind + "-" + item.id}
@@ -168,11 +165,7 @@ export default function PlusMenu({
                   // mousedown, not click: the textarea must not lose
                   // focus before the entry runs.
                   e.preventDefault();
-                  if (submenu) {
-                    onOpenSubmenu(item.kind === "skill-submenu" ? "skill" : "command");
-                  } else {
-                    onSelect(item);
-                  }
+                  onSelect(item);
                 }}
                 onMouseEnter={() => onHighlightChange(index)}
               >
@@ -182,7 +175,7 @@ export default function PlusMenu({
                 {/* The expand hint: only submenu triggers carry it, so a plain
                     entry never shows an arrow it cannot honour. The span owns
                     the test id — Icon renders the glyph only. */}
-                {hasPlusSubmenu(item.kind) ? (
+                {submenu ? (
                   <span className="plus-menu-item-arrow" data-testid="plus-menu-item-arrow" aria-hidden="true">
                     <Icon name="chev-right" />
                   </span>
