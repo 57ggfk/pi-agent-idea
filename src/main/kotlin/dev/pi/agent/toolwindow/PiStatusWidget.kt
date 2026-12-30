@@ -77,6 +77,18 @@ class PiStatusWidget(private val project: Project) :
     @Volatile
     private var attachedContentManager: ContentManager? = null
 
+    /**
+     * `ToolWindowImpl.getContentManager()` touches the content manager, which the platform only
+     * allows on the EDT. Status-bar widgets can be constructed / read from pooled threads
+     * (e.g. `IdeStatusBarImpl.init` runs on a background dispatcher), so live reads are taken
+     * on the EDT and off-EDT callers fall back to this cache.
+     */
+    @Volatile
+    private var cachedContentIds: List<Int> = emptyList()
+
+    @Volatile
+    private var cachedSelectedId: Int? = null
+
     private var messageBusConnection: MessageBusConnection? = null
     private val refreshScheduled = AtomicBoolean(false)
     private var refreshingOnEdt = false
@@ -103,14 +115,17 @@ class PiStatusWidget(private val project: Project) :
 
     private val contentListener = object : ContentManagerListener {
         override fun selectionChanged(event: ContentManagerEvent) {
+            refreshContentCache()
             requestRefresh()
         }
 
         override fun contentAdded(event: ContentManagerEvent) {
+            refreshContentCache()
             requestRefresh()
         }
 
         override fun contentRemoved(event: ContentManagerEvent) {
+            refreshContentCache()
             requestRefresh()
         }
     }
@@ -126,12 +141,16 @@ class PiStatusWidget(private val project: Project) :
         override fun toolWindowUnregistered(toolWindowId: String, toolWindow: ToolWindow) {
             if (toolWindowId == TOOL_WINDOW_ID) {
                 detachContentManager()
+                cachedContentIds = emptyList()
+                cachedSelectedId = null
                 requestRefresh()
             }
         }
     }
 
     init {
+        // `attachContentManager()` must run on the EDT: `createWidget` can be invoked from a
+        // background dispatcher, and tool-window content is EDT-only.
         attachContentManager()
         messageBusConnection = project.messageBus.connect().also { connection ->
             connection.subscribe(ToolWindowManagerListener.TOPIC, toolWindowListener)
@@ -195,11 +214,14 @@ class PiStatusWidget(private val project: Project) :
         lastSnapshot ?: buildSnapshot().also { lastSnapshot = it }
 
     private fun buildSnapshot(): PiStatusSnapshot {
-        val contentIds = toolWindowPiInstanceIds()
+        // Live tool-window reads are EDT-only; off-EDT callers (`getText` / `getTooltipText`
+        // invoked by the status bar) use the cache refreshed on the EDT.
+        if (SwingUtilities.isEventDispatchThread()) refreshContentCache()
+        val contentIds = cachedContentIds
         val managerIds = manager.liveInstanceIds()
         val liveIds = if (contentIds.isNotEmpty()) contentIds.toSet() else managerIds.toSet()
         val total = if (contentIds.isNotEmpty()) contentIds.size else managerIds.size.coerceAtLeast(1)
-        val selected = selectedPiInstanceId()
+        val selected = cachedSelectedId
         val lastSelected = PiAgentToolWindowFactory.lastSelectedPiInstanceId(project)
         val activeId = selected
             ?: lastSelected?.takeIf { it in liveIds }
@@ -476,11 +498,16 @@ class PiStatusWidget(private val project: Project) :
 
     private fun attachContentManager() {
         if (disposed) return
+        if (!SwingUtilities.isEventDispatchThread()) {
+            ApplicationManager.getApplication().invokeLater { attachContentManager() }
+            return
+        }
         val contentManager = toolWindow()?.contentManager ?: return
         if (attachedContentManager === contentManager) return
         detachContentManager()
         contentManager.addContentManagerListener(contentListener)
         attachedContentManager = contentManager
+        refreshContentCache()
     }
 
     private fun detachContentManager() {
@@ -489,6 +516,12 @@ class PiStatusWidget(private val project: Project) :
         if (contentManager != null) {
             runCatching { contentManager.removeContentManagerListener(contentListener) }
         }
+    }
+
+    /** Refreshes [cachedContentIds] / [cachedSelectedId]; call on the EDT only. */
+    private fun refreshContentCache() {
+        cachedContentIds = toolWindowPiInstanceIds()
+        cachedSelectedId = selectedPiInstanceId()
     }
 
     private data class PopupAnchor(

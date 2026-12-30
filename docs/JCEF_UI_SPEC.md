@@ -265,6 +265,12 @@
 - **规则**：仅在当前 Pi 面板的 JCEF 组件及其 Composer 输入框同时获得焦点时，由该组件优先处理 Ctrl+Z（macOS 为 Cmd+Z）。离屏渲染将原始按键交给浏览器一次，窗口渲染拦住浏览器退回 IDE 的撤销。空草稿同样保护 IDE 历史。文本撤销仍按 R20 处理。
 - **验证**：在测试项目中产生一项 IDE 可撤销操作，再用系统原生按键撤销普通输入、折叠粘贴及空草稿，检查每次输入框收到的按键数、草稿内容和 IDE 操作状态。切回 IDE 验证原操作仍可撤销，切换面板及退出输入框时检查焦点释放。
 
+### R37 — 状态栏小部件只允许在 EDT 上碰工具窗内容（2026-12-30，P0）
+
+- **反例**：`PiStatusWidget` 的构造函数里直接调 `toolWindow()?.contentManager`，在 2026.2 上 `IdeStatusBarImpl.init` 会从后台调度器（`DefaultDispatcher-worker`）创建状态栏小部件，触发 `RuntimeExceptionWithAttachments: Access is allowed from Event Dispatch Thread (EDT) only`，插件加载即崩。
+- **规则**：状态栏小部件（`StatusBarWidgetFactory.createWidget`）不能假定自己在 EDT 上被创建或读取。凡是会触碰工具窗 `contentManager`（`getContentManager()` 内部会 `createContentIfNeeded`）的操作，先判 `SwingUtilities.isEventDispatchThread()`：在 EDT 就同步做，不在就 `ApplicationManager.getApplication().invokeLater { … }` 推迟到 EDT。`getText()` / `getTooltipText()` 这类可能从后台线程被调用的读取路径，改为使用由 EDT 上的内容监听与刷新流程维护的缓存，绝不在后台线程直读内容列表。
+- **验证**：在 2026.2 冷启动打开带 Pi 插件的项目，检查日志无 `RuntimeExceptionWithAttachments` / `ThreadingAssertions` 堆栈；状态栏文字能随工具窗实例增删与选中变化刷新（`Pi X / N` 与选中实例一致），关闭工具窗再开、重启 IDE 后仍正常。
+
 ## 6. 验证清单（交付前逐条过）
 
 - [ ] `npm test`（vitest）与 `npm run typecheck` 通过；
