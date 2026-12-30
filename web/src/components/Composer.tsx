@@ -3,6 +3,7 @@ import { usePiStore, type SendMode } from "../store/store";
 import { getBridge } from "../bridge";
 import { needsRefresh } from "../store/sources";
 import { autosize, autosizeAndReveal, clampComposerHeight, resetComposerHeight } from "../lib/autosize";
+import { fontSizeVariables } from "../lib/fontSizeWidth";
 import { collectPathRefs, parseUriList, pathLikeTextRef, type PathRef } from "../lib/clipboardRefs";
 import { findTokens, removeRange, tokenBackspaceAt } from "../lib/inlineChips";
 import { injectionTrailing, trailingFor } from "../lib/injectionTrailing";
@@ -840,6 +841,9 @@ export default function Composer() {
     void loadFiles();
   }, [loadFiles]);
 
+  // A live IDE font change can rewrap a draft without resizing the app.
+  const editorFontSize = usePiStore((s) => fontSizeVariables(s.fontSizePreference, s.fontSizes)["--fs-editor"]);
+
   // Keep the cap and the CSS variable current: the textarea's cap is
   // `min(320, 45% × app height)` (FR-007), so a tool-window resize re-derives
   // both. Fonts finishing loading changes metrics, so re-measure once then.
@@ -861,13 +865,20 @@ export default function Composer() {
       autosize(ta, app);
     };
     remeasure();
-    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(remeasure);
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver((entries) => {
+      if (entries.some((entry) => entry.target === app)) remeasure();
+      // The capped textarea may lose content width to a native scrollbar.
+      const mirror = mirrorRef.current;
+      if (mirror) mirror.style.right = `${ta.offsetWidth - ta.clientWidth}px`;
+      syncMirrorScroll();
+    });
     if (app) ro?.observe(app);
+    ro?.observe(ta);
     void document.fonts?.ready.then(remeasure).catch(() => {});
     return () => {
       ro?.disconnect();
     };
-  }, []);
+  }, [editorFontSize, syncMirrorScroll]);
 
   // Editor actions ("Explain with Pi" etc.) push a pre-filled prompt through
   // the ide event; quote / edit reuse the same channel with a different mode.

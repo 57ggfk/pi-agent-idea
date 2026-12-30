@@ -934,10 +934,6 @@ button {
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 7px 10px;
-  /* Issue #37: the input is chat content. */
-  font-size: var(--fs-editor);
-  font-family: inherit;
   outline: none;
   max-height: 160px;
 }
@@ -3218,6 +3214,18 @@ button {
   margin-left: 1px;
 }
 
+/* Both layers lay out the same draft, including when IDE editor and UI
+   sizes differ. Keep the line breaks and baselines identical. */
+.composer-input,
+.composer-mirror {
+  padding: 4px 5px 6px;
+  font: inherit;
+  font-size: var(--fs-editor);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
 .composer-input {
   display: block;
   width: 100%;
@@ -3226,14 +3234,11 @@ button {
      `autosize()` (spec 010 US3): JS and CSS read one variable instead of two
      hard-coded values that used to disagree (JS 160 / CSS 140). */
   max-height: var(--composer-max-h, 160px);
-  padding: 4px 5px 6px;
   border: 0;
   outline: none;
   resize: none;
   background: transparent;
   color: var(--text);
-  font-size: var(--fs-editor);
-  line-height: 1.5;
 }
 
 .composer-input::placeholder {
@@ -3257,11 +3262,6 @@ button {
   z-index: 1;
   overflow: hidden;
   pointer-events: none;
-  padding: 4px 5px 6px;
-  font-size: var(--fs-base);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
   color: transparent;
   user-select: none;
 }

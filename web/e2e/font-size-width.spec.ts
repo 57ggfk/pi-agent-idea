@@ -137,6 +137,82 @@ test("follow IDE splits editor and UI font sizes and reacts to font events immed
   expect(live.fsUi).toBe("14px");
 });
 
+test("composer references and folded pastes follow editor metrics across wraps and live font changes", async ({ page }) => {
+  await open(page, "?editorFontSize=16&uiFontSize=13");
+  await openOptions(page);
+  await page.getByTestId("opt-font-size-ide").click();
+  await closeOptions(page);
+  const input = page.getByTestId("composer-input");
+  const draft = "Check @D:/code/github/jetbrains-cc-gui/build/distributions/idea-claude-code-gui-0.6.8.zip! please ";
+  await input.fill(draft);
+  await input.evaluate((ta) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "one\ntwo\nthree\nfour\nfive");
+    ta.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(page.getByTestId("paste-chip")).toHaveCount(1);
+
+  for (const [width, size] of [[1280, 16], [360, 16], [360, 22], [260, 22]]) {
+    await page.setViewportSize({ width, height: width === 260 ? 430 : 620 });
+    await page.evaluate((editorFontSize) => {
+      (window as unknown as { __piMockFont: (data: unknown) => void }).__piMockFont({ editorFontSize });
+    }, size);
+    await expect(input).toHaveCSS("font-size", `${size}px`);
+    await expect(async () => {
+      const { lines, top, bottom, scrollTop } = await input.evaluate((ta: HTMLTextAreaElement, scroll) => {
+        if (scroll) ta.scrollTop = ta.scrollHeight;
+        const box = ta.getBoundingClientRect();
+        // Range cannot read a textarea's internal text. Lay out its raw value
+        // with the input style and the actual width left by its scrollbar.
+        const mirror = ta.parentElement!.querySelector<HTMLElement>(".composer-mirror")!;
+        const plain = document.createElement("div");
+        plain.className = ta.className;
+        plain.style.cssText = `position:absolute; left:0; top:${-ta.scrollTop}px; visibility:hidden; width:${ta.clientWidth}px`;
+        plain.style.whiteSpace = getComputedStyle(ta).whiteSpace;
+        plain.style.overflowWrap = getComputedStyle(ta).overflowWrap;
+        plain.textContent = ta.value;
+        ta.after(plain);
+        const rects = (node: Node, start: number, length: number) => {
+          const range = document.createRange();
+          range.setStart(node, start);
+          range.setEnd(node, start + length);
+          return Array.from(range.getClientRects(), ({ left, top, right, bottom }) => ({ left, top, right, bottom }));
+        };
+        const pairs = Array.from(mirror.children, (chip) => {
+          const label = chip.textContent!;
+          const expected = rects(plain.firstChild!, ta.value.indexOf(label), label.length);
+          const actual = rects(chip.firstChild!, 0, label.length);
+          return { expected, actual };
+        });
+        plain.remove();
+        return { lines: pairs, top: box.top, bottom: box.bottom, scrollTop: ta.scrollTop };
+      }, width === 260);
+      expect(lines).toHaveLength(2);
+      if (width <= 360) expect(lines[0].expected.length).toBeGreaterThan(1);
+      for (const { expected, actual } of lines) {
+        expect(actual).toHaveLength(expected.length);
+        expected.forEach((rect, index) => {
+          for (const edge of ["left", "top", "right", "bottom"] as const) {
+            const diff = Math.abs(actual[index][edge] - rect[edge]);
+            expect(diff, `${width}px / ${size}px line ${index} ${edge}`).toBeLessThan(0.5);
+          }
+        });
+      }
+      if (width === 260) {
+        expect(scrollTop).toBeGreaterThan(0);
+        expect(lines[0].actual[0].top).toBeLessThan(top);
+        for (const rect of lines[1].actual) {
+          expect(rect.top).toBeGreaterThanOrEqual(top);
+          expect(rect.bottom).toBeLessThanOrEqual(bottom);
+        }
+      }
+    }).toPass({ timeout: 2000 });
+  }
+  await input.press("Control+Home");
+  await input.press("X");
+  expect(await input.inputValue()).toMatch(/^XCheck @/);
+});
+
 test("chat width tiers share the --content-max axis and preserve 10px gutter", async ({ page }) => {
   await open(page);
   await page.setViewportSize({ width: 1280, height: 800 });
