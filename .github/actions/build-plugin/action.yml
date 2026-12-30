@@ -1,0 +1,33 @@
+name: Build plugin
+description: Build and test the plugin and retain Gradle test reports.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 21
+
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+
+    - uses: gradle/actions/setup-gradle@v6
+
+    - name: Build and test
+      if: runner.os != 'Windows'
+      shell: bash
+      run: ./gradlew build --console=plain --no-daemon --max-workers=2
+
+    - name: Build and test
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: .\gradlew.bat build --console=plain --no-daemon --max-workers=2
+
+    - name: Upload test reports
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: test-reports-${{ runner.os }}
+        path: build/reports/tests/test/
+        retention-days: 7

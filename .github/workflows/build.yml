@@ -5,65 +5,32 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 4
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    # Public macOS runners are frequently queue-starved on this account and
-    # get cancelled after ~15m with zero steps executed. If macos-15 is also
-    # unavailable, ubuntu-latest still compiles/tests the JVM + Kotlin side;
-    # Windows + Ubuntu + web + verifyPlugin cover the release-critical paths.
-    continue-on-error: ${{ matrix.os == 'macos-15' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/build-plugin
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - uses: gradle/actions/setup-gradle@v4
-
-      # No local IntelliJ on CI: the build falls back to the remote
-      # IntelliJ IDEA Community artifact (see build.gradle.kts).
-      - name: Build and test
-        if: runner.os != 'Windows'
-        run: ./gradlew build --console=plain --no-daemon --max-workers=2
-
-      - name: Build and test
-        if: runner.os == 'Windows'
-        run: .\gradlew.bat build --console=plain --no-daemon --max-workers=2
-
-      # Marketplace rejection-criteria check (compatibility + internal API
-      # usage) — once on the fastest leg is enough.
       - name: Verify plugin
         if: runner.os == 'Linux'
         run: ./gradlew verifyPlugin --console=plain --no-daemon --max-workers=2
-
-      - name: Upload test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-reports-${{ matrix.os }}
-          path: build/reports/tests/test/
-          retention-days: 7
 
   web:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -80,8 +47,21 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: E2E tests (Playwright, MockBridge)
+        id: e2e
         working-directory: web
-        run: npx playwright test
+        env:
+          PLAYWRIGHT_HTML_OPEN: never
+        run: npx playwright test --reporter=list,html
+
+      - name: Upload Playwright failure report and screenshots
+        if: failure() && steps.e2e.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-failures-${{ github.run_attempt }}
+          path: |
+            web/playwright-report/
+            web/test-results/
+          retention-days: 7
 
   # Release-note fragments are written while a change lands and folded into
   # CHANGELOG.md by `./gradlew collectChangelog` at release time. A malformed
@@ -90,7 +70,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Validate changelog.d fragments
         shell: bash
@@ -128,32 +108,4 @@ jobs:
           done
           echo "changelog.d：校验 $count 个碎片"
           exit $fail
-
-  # macos-15 is best-effort (continue-on-error on the build matrix). Rerun it
-  # while GitHub cancels it before assigning a runner, without blocking green.
-  macos-retry:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Rerun cancelled macOS build jobs in this run
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_ID: ${{ github.run_id }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          for attempt in 1 2 3 4 5 6; do
-            sleep 60
-            # Only touch the current run's cancelled macOS job. Once it starts
-            # on a runner, its status becomes in_progress and we stop.
-            job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
-              --jq '.jobs[] | select(.name == "build (macos-15)" and .status == "completed" and .conclusion == "cancelled") | .id' \
-              | head -n 1)
-            if [ -z "$job" ]; then
-              echo "macOS job is no longer cancelled (running or finished)"
-              exit 0
-            fi
-            echo "Attempt $attempt: rerunning cancelled macOS job $job"
-            gh api -X POST "repos/$REPO/actions/jobs/$job/rerun" >/dev/null
-          done
 
