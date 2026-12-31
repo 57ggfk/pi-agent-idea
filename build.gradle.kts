@@ -11,7 +11,7 @@ plugins {
 }
 
 group = "dev.pi"
-version = "0.5.12"
+version = "0.6.0"
 
 repositories {
     mavenCentral()
